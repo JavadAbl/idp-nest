@@ -83,6 +83,9 @@ authUrl.searchParams.set('nonce', b64url(crypto.randomBytes(16)));
 authUrl.searchParams.set('code_challenge', challenge);
 authUrl.searchParams.set('code_challenge_method', 'S256');
 authUrl.searchParams.set('resource', RESOURCE);
+// offline_access requires prompt=consent per spec (checkScope drops it otherwise);
+// our login-only policy consumes this without ever showing a consent page.
+authUrl.searchParams.set('prompt', 'consent');
 
 const authRes = await req('GET', authUrl.href);
 const interactionPath = new URL(authRes.headers.get('location'), BASE);

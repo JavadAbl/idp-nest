@@ -34,10 +34,17 @@ export function createOidcProvider(deps: ProviderDeps): Provider {
 
   const jwks = JSON.parse(fs.readFileSync(config.jwksPath, 'utf-8'));
 
-  // Login-only interaction policy — drop the consent prompt (internal IdP).
-  const { base } = interactionPolicy;
+  // Internal IdP — no consent screen, but the consent PROMPT must stay
+  // registered: oidc-provider drops `offline_access` from the requested scope
+  // unless the request carries prompt=consent (spec, actions/authorization/
+  // scopes.js), and rejects prompt=consent outright when no consent prompt is
+  // in the policy. We keep the prompt with zero checks — it is then always
+  // resolved by the `consent: { grantId }` result our login interaction
+  // submits (finishLogin), so the end-user never sees a consent page.
+  const { base, Prompt } = interactionPolicy;
   const policy = base();
   policy.remove('consent');
+  policy.add(new Prompt({ name: 'consent', requestable: true }));
 
   // 'Client' model reads from Prisma (OidcClient table); everything else uses
   // the runtime store (memory in dev; Redis-backed class later).

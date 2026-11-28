@@ -1,6 +1,6 @@
-# 10 — Implementation Status (Phase 0 + Phase 1 core)
+# 10 — Implementation Status (Phase 0 + Phase 1)
 
-Status as of 2026-11-28. Branch `dev`. The Phase 1 core is implemented and E2E-verified except one known issue (refresh tokens, see below).
+Status as of 2026-11-28. Branch `dev`. **Phase 1 core complete and fully E2E-verified** — including refresh-token rotation with reuse detection (family revocation).
 
 ## What is implemented
 
@@ -28,17 +28,27 @@ Status as of 2026-11-28. Branch `dev`. The Phase 1 core is implemented and E2E-v
 4. Resume → callback with `code`, `state` round-trips ✅
 5. Code exchange (client_secret_basic) → 200 ✅
 6. **JWT access token verified**: `aud` = `http://localhost:3000/rs/inventory`, `claims: ["inventory"]` (service-level grant travels raw), `sid` present, `sub` = canonical user UUID, `iss` correct ✅
-7. Wrong password → error re-render (no 500) ✅
-8. Unit-verified: `hasClaim` dot-boundary matching (`inventory` ≠ `inventory2`) ✅
+7. **Refresh lifecycle verified** (request carries `prompt=consent` + `offline_access`):
+   - 8a. rotation — every refresh returns a new token ✅
+   - 8b. refreshed JWT still carries `claims[]` ✅
+   - 8c. replaying the consumed refresh token → 400 ✅
+   - 8d. replay **revokes the family** — the rotated successor token is also dead ✅
+8. Wrong password → error re-render (no 500) ✅
+9. Unit-verified: `hasClaim` dot-boundary matching (`inventory` ≠ `inventory2`) ✅
 
-## Known open issue (next session's first task)
+## Resolved: refresh tokens (was the Phase 1 open issue)
 
-**Refresh tokens are not issued.** Token response contains no `refresh_token`; the AT `scope` shows only `openid`. `issueRefreshToken` (default) requires `offline_access` in the grant's scopes. The login interaction in `finishLogin()` creates the Grant (consent prompt removed) and calls `grant.addOIDCScope(requestedScope)` — but the resulting grant still lacks `offline_access`. Suspects to check next:
+Root cause was a three-way spec interaction, not the grant construction:
 
-- Whether `interactionDetails().params.scope` at login time actually contains `offline_access`, or whether the resource-indicator flow routes scope into `details.missingResourceScopes` (resource-scoped grant, `grant.addResourceScope`) instead of the OIDC scope bucket — likely, since a `resource` param was present. Fix probably: in `finishLogin`, add `offline_access` explicitly: `grant.addOIDCScope('openid offline_access profile email')` AND/OR mirror `details.missingResourceScopes` per resource indicator with `offline_access` included.
-- Once refresh works, re-run `scripts/e2e-login-flow.mjs` — steps 8a–8d already assert rotation, replay rejection and family revocation.
+1. oidc-provider **drops `offline_access` from the requested scope** unless the request carries `prompt=consent` (`lib/actions/authorization/scopes.js:33`) — so it never even reached the login interaction.
+2. The provider **rejects `prompt=consent`** (`unsupported prompt value requested`) when no consent prompt is registered in the interaction policy — and we had removed it.
+3. `shouldIssueRefreshToken` (default) requires `offline_access` in the code's combined scope.
 
-Also unimplemented (planned, by design, later phases): Redis adapter (in-memory runtime adapter is dev-only), RabbitMQ broker consumers/publisher, admin claims guard (`idp.admin.*`), rate limiting on the login page, AD-group→claim mapping rules, back-channel logout registration, audit log.
+**Fix:** keep the consent prompt registered but with **zero checks** (`policy.add(new Prompt({ name: 'consent', requestable: true }))`). It is then always resolved by the `consent: { grantId }` result our `finishLogin()` submits alongside `login` — the end-user never sees a consent page, but `prompt=consent` stays a legal (and, for `offline_access`, required) request parameter. Relying services must send `prompt=consent` when they want a refresh token; the SDK (Phase 3) will do this automatically.
+
+Also confirmed along the way: `params.scope` in the interaction is a plain string (the `Set`-handling in `finishLogin` is defensive), and code scope = OIDC bucket ∪ resource bucket, both intersected with the requested scope.
+
+Still unimplemented (planned, by design, later phases): Redis adapter (in-memory runtime adapter is dev-only), RabbitMQ broker consumers/publisher, admin claims guard (`idp.admin.*`), rate limiting on the login page, AD-group→claim mapping rules, back-channel logout registration, audit log.
 
 ## How to run (dev)
 
@@ -63,10 +73,11 @@ Admin API: `http://localhost:3000/api` (Swagger UI in dev). Discovery: `http://l
 5. **Interaction cookies are path-scoped** to the `interactions.url` destination — login routes must live at exactly `/interaction/:uid` (excluded from the global `api` prefix).
 6. SQLite (dev) has no scalar lists — `redirectUris`/`clientIds` are JSON-encoded strings; parse at the edges.
 7. The provider is a **Koa app** in v9; mounting into Express goes through `provider.callback()` (a Node req/res handler) with the `/oidc` prefix stripped from `req.url` before it (see `main.ts`).
+8. **`offline_access` needs `prompt=consent`, and `prompt=consent` needs a registered consent prompt** — removing the consent prompt from the interaction policy silently disables refresh tokens. Keep a zero-checks consent prompt and resolve it via the `consent: { grantId }` interaction result (see factory + `finishLogin`).
 
 ## Sandbox verification summary
 
 - `npm run build` → 0 errors
 - `npm run lint` → 0 errors (2 pre-existing warnings in template's `get-many-reply.ts`)
 - `npm run test:e2e` → 5/5 passed
-- `scripts/e2e-login-flow.mjs` → all assertions passed except refresh-token block (skipped — the open issue above)
+- `scripts/e2e-login-flow.mjs` → **all 17 assertions passed**, including the full refresh lifecycle (rotation, replay rejection, family revocation)
