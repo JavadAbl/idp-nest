@@ -1,0 +1,148 @@
+# 06 — Data Model (Prisma)
+
+Planned Prisma schema, mapped onto this template's Prisma 7 setup (SQLite dev / MSSQL prod, generated client into `src/common/infrastructure/database/generated/prisma`). Field-level details may shift during implementation; the *entities and relations* are the design.
+
+```prisma
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/common/infrastructure/database/generated/prisma"
+  moduleFormat = "esm"
+}
+
+datasource db {
+  provider = "sqlite"   // template default; MSSQL via Dockerfile.external-db path in prod
+}
+
+// ─────────────────────────────────────────────────────────────
+// Identity
+// ─────────────────────────────────────────────────────────────
+
+/// Canonical user — the JWT "sub". One row per human, regardless of source.
+model User {
+  id          String    @id @default(uuid())
+  source      String                         // 'ad' | 'local' (future: 'google' | ...)
+  externalId  String?                        // AD objectSid; null for local
+  username    String    @unique
+  email       String?
+  displayName String?
+  status      String    @default("active")   // active | disabled
+  createdBy   String?                        // admin user id (local users)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  localCredential LocalCredential?
+  grants          Grant[]
+  sessions        Session[]
+  auditEvents     AuditEvent[]
+
+  @@unique([source, externalId])
+}
+
+/// Credentials for source='local' users only. argon2id, never plaintext.
+model LocalCredential {
+  userId        String  @id
+  passwordHash  String
+  mustChangePw  Boolean @default(true)
+  failedAttempts Int   @default(0)
+  lockedUntil   DateTime?
+  changedAt     DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id])
+}
+
+// ─────────────────────────────────────────────────────────────
+// Claims catalog & grants
+// ─────────────────────────────────────────────────────────────
+
+/// The action catalog published by services via the broker.
+/// (service, controller) levels are implied by claim keys; one row per leaf action.
+model ClaimCatalogEntry {
+  id          String   @id @default(uuid())
+  service     String                        // 'inventory'
+  controller  String                        // 'products'
+  action      String                        // 'delete'
+  key         String   @unique              // 'inventory.products.delete'
+  title       String?                       // human label from catalog sync
+  status      String   @default("pending")  // pending | approved | retired
+  syncedAt    DateTime @default(now())
+  approvedBy  String?
+  approvedAt  DateTime?
+
+  grants Grant[]
+}
+
+/// Admin-granted claims. Raw grant strings ('inventory' | 'inventory.products' | full key).
+model Grant {
+  id         String   @id @default(uuid())
+  userId     String
+  claimKey   String                        // 'inventory' | 'inventory.products' | 'inventory.products.delete'
+  grantedBy  String                        // admin user id | 'svc:<service>' for broker events
+  reason     String?
+  createdAt  DateTime @default(now())
+
+  user   User            @relation(fields: [userId], references: [id])
+  claim   ClaimCatalogEntry? @relation(fields: [claimKey], references: [key])
+
+  @@unique([userId, claimKey])
+  @@index([userId])
+}
+
+// ─────────────────────────────────────────────────────────────
+// OIDC clients & sessions
+// ─────────────────────────────────────────────────────────────
+
+/// Registered relying services. oidc-provider's client metadata, persisted here.
+model OidcClient {
+  clientId           String   @id
+  clientName         String
+  redirectUris       String[]
+  backchannelLogoutUri String?
+  serviceNamespace   String   @unique       // 'inventory' — for broker auth & audience
+  brokerKeyHash      String?                // per-service HMAC key for broker events
+  createdAt          DateTime @default(now())
+}
+
+/// The "who's logged in" registry (see docs/05).
+model Session {
+  id            String    @id               // sid
+  userId        String
+  clientIds     String[]
+  ip            String?
+  userAgent     String?
+  createdAt     DateTime  @default(now())
+  lastRefreshAt DateTime  @default(now())
+  status        String    @default("active") // active | revoked | expired
+  revokedBy     String?
+  revokedAt     DateTime?
+  expiresAt     DateTime
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@index([userId, status])
+}
+
+// ─────────────────────────────────────────────────────────────
+// Audit
+// ─────────────────────────────────────────────────────────────
+
+/// Append-only. Every login, failed login, grant change, revocation, broker event.
+model AuditEvent {
+  id         String   @id @default(uuid())
+  actorId    String?                       // admin/service user, null = system
+  targetUser String?
+  type       String                        // 'user.login' | 'session.revoked' | ...
+  detail     String                        // JSON payload
+  ip         String?
+  createdAt  DateTime @default(now())
+
+  @@index([type, createdAt])
+}
+```
+
+## Notes
+
+- **Runtime state is not here.** Authorization codes, `oidc-provider` grants, rotated refresh-token families and the deny-list live in **Redis** (via an `oidc-provider` adapter); Postgres/SQLite holds only durable data. The existing `prisma.seed.ts` seeds an initial admin + a demo client.
+- **`Grant.claimKey` vs catalog FK**: grants at `service` / `service.controller` level have no catalog leaf, so the FK is optional; full-key grants resolve to catalog rows. Validation: a grant must be either a known `service`, a known `service.controller` pair, or an **approved** full key.
+- **No groups table yet** — AD groups arrive via `memberOf` at login (cached on the user), local groups are a later addition. An AD-group→claim *mapping rule* table (`GroupClaimRule`) is a planned Phase 2 extension so bulk provisioning can reuse existing AD groups.
+- **SQLite dev / MSSQL prod** — the template's dual-adapter setup (`better-sqlite3` / `mssql`) is kept as-is; the schema above uses only portable types (MSSQL arrays map to JSON strings — same approach the template uses for list columns).
+- Migrations: `prisma migrate dev` for dev; prod migration strategy follows the template's `docker-entrypoint.sh` flow.
