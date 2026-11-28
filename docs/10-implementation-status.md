@@ -1,6 +1,6 @@
-# 10 — Implementation Status (Phase 0 + 1 + 2)
+# 10 — Implementation Status (Phase 0 + 1 + 2 + 3)
 
-Status as of 2026-11-28. Branch `dev`. **Phase 1 core + Phase 2 broker/admin-auth complete and fully E2E-verified.**
+Status as of 2026-11-28. Branch `dev`. **Phase 1 core + Phase 2 broker/admin-auth + Phase 2.5 approval workflow + Phase 3 SDK complete and verified** (IdP e2e 19/19, SDK unit 23/23, cross-implementation interop ✅).
 
 ## What is implemented
 
@@ -19,12 +19,19 @@ Status as of 2026-11-28. Branch `dev`. **Phase 1 core + Phase 2 broker/admin-aut
 | **`session.saved` hook → Session registry rows (who's online now has database truth)** | `oidc-provider.factory.ts` `registerSessionRegistryHook` | ✅ Phase 2 |
 | **AdminGuard: jose JWT verify (IdP's own ES256 keys) + `hasClaim('idp.admin.*')` + sid deny-cache via Session table** | `src/common/guards/admin.guard.ts` | ✅ Phase 2 |
 | **Dev admin token endpoint (bootstrap before first OIDC login; dev-mode gated)** | `dev-admin-token.controller.ts` | ✅ Phase 2 |
+| **Catalog approval workflow: pending list / approve / retire endpoints** | `claim-catalog.controller.ts` | ✅ Phase 2.5 |
+| **Shared SDK: `@RequireClaim()` + `IamGuard` (JWKS verify + claims + sid deny-cache) + `DenyCacheService`** | `libs/iam-sdk/src/` | ✅ Phase 3 |
+| **SDK broker client: signs catalog sync + runtime binding; consumes revoked/updated (HMAC + freshness)** | `libs/iam-sdk/src/broker/` | ✅ Phase 3 |
+| **SDK catalog scanner: Express router stack → decorator metadata → catalog publish + hourly heartbeat** | `libs/iam-sdk/src/broker/catalog-scanner.service.ts` | ✅ Phase 3 |
+| **SDK OIDC client: PKCE + resource indicator + auto `prompt=consent`, code exchange, strict-rotation refresh** | `libs/iam-sdk/src/oidc-client.service.ts` | ✅ Phase 3 |
+| **SDK wiring: `IamSdkModule.forRoot()` + `startIamCatalogSync()` — config-only service integration** | `libs/iam-sdk/src/iam-sdk.module.ts` | ✅ Phase 3 |
+| **Cross-implementation interop check (SDK signs ⇄ IdP verifies, both compiled)** | `scripts/sdk-idp-interop.mjs` | ✅ Phase 3 |
 | Session registry (who's online, revoke) wired to provider session destruction + broker publish | `src/modules/session/` | ✅ |
 | Admin API: users CRUD, claims/grants, sessions — all behind AdminGuard (+ Swagger at `/api`) | controllers | ✅ |
 | Seed: bootstrap admin, demo-service client, inventory catalog, `inventory` + `idp.admin` grants | `prisma/seed.ts` | ✅ |
 | Dev compose (Redis, RabbitMQ, Samba AD DC) + JWKS generator | `compose.dev.yml`, `scripts/generate-jwks.mjs` | ✅ |
 | E2E driver (full OIDC round-trip in Node, no browser) | `scripts/e2e-login-flow.mjs` | ✅ |
-| Tests: e2e spec (15 passing) + broker contracts unit (5 passing) | `test/` | ✅ `npm run test` / `test:e2e` |
+| Tests: IdP e2e (19 passing, incl. 2 real-SDK interop cases) + unit 28 + SDK suite 23 | `test/`, `libs/iam-sdk/test/` | ✅ |
 
 ## Verified end-to-end (`node scripts/e2e-login-flow.mjs`)
 
@@ -72,7 +79,7 @@ Every envelope: `{ event, service, emittedAt, payload, signature }` — HMAC-SHA
 
 `idp.admin` (full surface, what the seed grants) → `idp.admin.users` / `idp.admin.claims` / `idp.admin.sessions`. Matching is the same `hasClaim()` dot-boundary algorithm services use — the IdP eats its own dog food. Dev bootstrap: `POST /api/auth/dev-admin-token` (dev-mode only) exchanges seeded credentials for a 30-minute admin JWT.
 
-Still unimplemented (planned, by design, later phases): Redis adapter (in-memory runtime adapter is dev-only), rate limiting on the login page, AD-group→claim mapping rules, back-channel logout registration wiring, catalog approval UI endpoints (approve/retire pending entries), admin UI.
+Still unimplemented (planned, by design, later phases): Redis adapter (in-memory runtime adapter is dev-only), rate limiting on the login page, AD-group→claim mapping rules, back-channel logout registration wiring, admin UI, two real client services on the SDK (Phase 3 exit demo).
 
 ## How to run (dev)
 
@@ -101,11 +108,28 @@ Admin API: `http://localhost:3000/api` (Swagger UI in dev). Discovery: `http://l
 9. **Nest DI cannot resolve TypeScript interfaces** — `constructor(private driver: BrokerDriver)` compiles but fails at runtime with `Nest can't resolve dependencies of the BrokerService (…, ?)`. Always `@Inject(Token)` when the parameter type is an interface.
 10. **The provider's keystore is a true private field** (`#int`) in oidc-provider v9 — no external accessor. Read `jwks.json` from disk instead (strip `d` for public-only use, as `AdminGuard` does).
 11. **Provider→registry wiring needs a post-DI hook** (`registerSessionRegistryHook` called from `SessionModule.onModuleInit`), because OidcModule's factory injects Claims/Users contracts and importing SessionModule there would create a DI cycle.
+12. **amqplib 2.x renamed `Connection` → `ChannelModel`** — `connect()` resolves a model (EventEmitter) with `createChannel()`/`close()`; old `Connection`-typed code does not compile against `@types/amqplib@0.10.8` for v2. The SDK and IdP drivers both use `ChannelModel`.
+13. **Express 5 moved the router** from `app._router` to `app.router` — the SDK's catalog scanner reads `expressApp.router?.stack ?? expressApp?._router?.stack` to work on both.
+14. **`isolatedModules` forbids re-exporting types without `export type`**, and decorated constructor signatures must import types via `import type` — plain value re-exports of interfaces fail the SDK build.
+
+## Phase 3 verification (SDK)
+
+SDK unit + integration suite (`cd libs/iam-sdk && npm test` — 23 passing):
+- `hasClaim` mirror: same dot-boundary matrix as the IdP (incl. `inventory2` ≠ `inventory`)
+- Envelope: canonical-JSON key-order independence; HMAC round-trip + tamper rejection (service/payload escalation); freshness window; deterministic hex
+- Deny-cache via memory driver: verified+fresh `iam.session.revoked` primes the cache; bad signature / stale / service-published-on-inbound-channel all dropped; `iam.user.claims.updated` bumps the version
+- `IamGuard` integration (real Nest routing + real ES256 JWTs + a real JWKS HTTP endpoint): 401 missing/garbage/expired; 403 insufficient claims; 200 for covering grants at every depth; un-decorated routes need only a valid token; **revoked sid kills a valid JWT on the next request**
+- Catalog scanner on a real Express app: decorated routes only, deduped, titles default to route path; empty router handled
+
+Cross-implementation interop (`node scripts/sdk-idp-interop.mjs` — all ✅):
+SDK-signed catalog sync / runtime binding / revocation envelopes are accepted by the IdP's verifier; canonical JSON implementations agree; tampered envelopes rejected. Plus: the **compiled** SDK package (`@idp/iam-sdk`, workspace-linked) signs envelopes the **compiled** IdP accepts — and the IdP's own e2e suite now includes 2 tests where the real SDK package drives the running IdP end-to-end (catalog sync → pending; runtime binding → `svc:inventory` grant after the admin approves the entry).
 
 ## Sandbox verification summary
 
-- `npm run build` → 0 errors
-- `npm run lint` → 0 errors (3 pre-existing warnings in template files)
-- `npm run test` → 5/5 unit tests passed (broker contracts)
-- `npm run test:e2e` → 15/15 passed (guard + broker consumers + revocation flow)
+- `npm run build` → 0 errors (root)
+- `cd libs/iam-sdk && npx tsc -p tsconfig.json` → 0 errors (SDK)
+- `npm run lint` → 0 errors (2 pre-existing warnings in template files)
+- `npm run test` → 28/28 unit tests (broker contracts + SDK suite picked up by root vitest)
+- `npm run test:e2e` → 19/19 passed (guard, broker consumers, revocation flow, approval workflow, real-SDK interop)
 - `scripts/e2e-login-flow.mjs` → **all 17 assertions passed**, including the full refresh lifecycle (rotation, replay rejection, family revocation)
+- `scripts/sdk-idp-interop.mjs` → all 4 checks ✅

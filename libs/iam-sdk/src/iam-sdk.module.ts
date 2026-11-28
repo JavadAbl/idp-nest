@@ -1,0 +1,112 @@
+import { DynamicModule, Module, Provider } from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
+import { DenyCacheService } from './deny-cache.service.js';
+import { IamGuard } from './iam.guard.js';
+import { IamOidcClientService } from './oidc-client.service.js';
+import type { IamOidcClientOptions } from './oidc-client.service.js';
+import { IamBrokerService } from './broker/broker.service.js';
+import { AmqpBrokerDriver } from './broker/amqp.driver.js';
+import { MemoryBrokerDriver } from './broker/memory.driver.js';
+import type { BrokerDriver } from './broker/driver.js';
+import { BrokerDriverToken } from './broker/driver.js';
+import { CatalogScannerService } from './broker/catalog-scanner.service.js';
+
+/**
+ * Everything a client service needs, from config only (docs/09 Phase 3
+ * exit criteria): "a new service reaches login + enforced claims with
+ * config only — no bespoke auth code."
+ *
+ *   IamSdkModule.forRoot({
+ *     service: 'inventory',
+ *     issuer: 'https://sso.corp.local',
+ *     resource: 'https://sso.corp.local/rs/inventory',
+ *     clientId: 'inventory', clientSecret: '…',
+ *     redirectUri: 'https://inventory.corp.local/oidc/callback',
+ *     brokerKey: '…',           // issued by the IdP (OidcClient.brokerKey)
+ *     idpBrokerKey: '…',        // the IdP's public broker key
+ *     brokerUrl: 'amqp://…',    // omit in dev → memory driver
+ *   })
+ *
+ * Then decorate routes with @RequireClaim('inventory.products.delete') and
+ * put @UseGuards(IamGuard) on controllers (or as APP_GUARD).
+ *
+ * After app.listen(), call iamSdk.catalogScanStart(app.getHttpServer()) —
+ * the scanner walks the Express router, derives the catalog from the
+ * decorators, and publishes it to the IdP (heartbeat re-syncs hourly).
+ */
+export interface IamSdkOptions extends IamOidcClientOptions {
+  /** Broker settings: service namespace, our broker key, the IdP's key. */
+  service: string;
+  serviceKey: string;
+  idpBrokerKey: string;
+  /** RabbitMQ URL; omit for the in-memory dev driver. */
+  brokerUrl?: string;
+}
+
+@Module({})
+export class IamSdkModule {
+  static forRoot(options: IamSdkOptions): DynamicModule {
+    const providers: Provider[] = [
+      Reflector,
+      DenyCacheService,
+      {
+        provide: IamGuard,
+        inject: [DenyCacheService, Reflector],
+        useFactory: (denyCache: DenyCacheService, reflector: Reflector) =>
+          new IamGuard(denyCache, reflector, {
+            issuer: options.issuer,
+            audience: options.resource,
+            jwksUrl: new URL('/oidc/jwks', options.issuer).toString(),
+          }),
+      },
+      {
+        provide: IamOidcClientService,
+        useFactory: () => new IamOidcClientService(options),
+      },
+      {
+        provide: BrokerDriverToken,
+        useFactory: () =>
+          options.brokerUrl
+            ? (new AmqpBrokerDriver(options.brokerUrl, options.service) satisfies BrokerDriver)
+            : new MemoryBrokerDriver(),
+      },
+      {
+        provide: IamBrokerService,
+        inject: [BrokerDriverToken, DenyCacheService],
+        useFactory: (driver: BrokerDriver, denyCache: DenyCacheService) =>
+          new IamBrokerService(driver, denyCache, {
+            service: options.service,
+            serviceKey: options.serviceKey,
+            idpKey: options.idpBrokerKey,
+          }),
+      },
+      CatalogScannerService,
+    ];
+
+    return {
+      module: IamSdkModule,
+      providers,
+      exports: [
+        DenyCacheService,
+        IamGuard,
+        IamOidcClientService,
+        IamBrokerService,
+        CatalogScannerService,
+      ],
+    };
+  }
+}
+
+/**
+ * Post-listen convenience: derive + publish the catalog from a running
+ * HTTP server's router and start the heartbeat. Returns the stop handle.
+ */
+export async function startIamCatalogSync(
+  scanner: CatalogScannerService,
+  server: import('node:http').Server | import('node:https').Server,
+): Promise<() => void> {
+  scanner.extractRoutes(server);
+  await scanner.publish();
+  scanner.startHeartbeat();
+  return () => scanner.stopHeartbeat();
+}

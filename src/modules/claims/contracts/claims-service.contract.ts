@@ -39,4 +39,18 @@ export abstract class ClaimsServiceContract {
     grantedBy: string,
     reason?: string,
   ): Promise<void>;
+
+  /**
+   * Admin approval workflow (docs/04 broker rule 3): pending entries from
+   * broker catalog sync land here until an admin approves them. Only
+   * approved entries appear in the tree / are grantable.
+   */
+  abstract claimCatalogListPending(): Promise<
+    Array<{ key: string; service: string; controller: string; action: string; title: string | null; syncedAt: Date }>
+  >;
+  abstract claimCatalogSetStatus(
+    key: string,
+    status: 'approved' | 'retired',
+    approvedBy: string,
+  ): Promise<void>;
 }

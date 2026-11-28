@@ -12,6 +12,8 @@ import {
 import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.js';
 import { MemoryBrokerDriver } from '#common/infrastructure/broker/memory-broker.driver.js';
 import { BrokerDriverToken } from '#common/infrastructure/broker/broker.driver.js';
+// THE REAL SDK — the workspace package client services will consume.
+import { signEnvelope as sdkSignEnvelope } from '@idp/iam-sdk';
 
 describe('IdP (e2e)', () => {
   let app: INestApplication<App>;
@@ -165,6 +167,140 @@ describe('IdP (e2e)', () => {
     await memoryDriver.inject(envelope);
     const entry = await prisma.claimCatalogEntry.findUnique({ where: { key: 'inventory.stale.claim' } });
     expect(entry).toBeNull();
+  });
+
+  // ── Catalog approval workflow (admin surface) ──────────────
+
+  it('approval workflow: pending → approve → grantable; retire hides from tree', async () => {
+    // Idempotency: a previous run may have left the entry approved/granted.
+    await prisma.grant.deleteMany({ where: { claimKey: 'inventory.batches.merge' } });
+    await prisma.claimCatalogEntry.deleteMany({ where: { key: 'inventory.batches.merge' } });
+
+    // Sync a fresh catalog entry (lands pending, as verified above).
+    const envelope: BrokerEnvelope = {
+      event: 'iam.claims.catalog.sync',
+      service: 'inventory',
+      emittedAt: new Date().toISOString(),
+      payload: { claims: [{ key: 'inventory.batches.merge', title: 'Merge batches' }] },
+    };
+    envelope.signature = signEnvelope(envelope, 'inventory-broker-key-123');
+    await memoryDriver.inject(envelope);
+
+    // Pending: not in the tree, listed as pending, not grantable.
+    const pendingList = await request(app.getHttpServer())
+      .get('/api/claims/catalog/pending')
+      .set('authorization', `Bearer ${adminToken}`);
+    expect(pendingList.status).toBe(200);
+    expect(
+      (pendingList.body as Array<{ key: string }>).some((e) => e.key === 'inventory.batches.merge'),
+    ).toBe(true);
+    const treeBefore = await request(app.getHttpServer())
+      .get('/api/claims/catalog')
+      .set('authorization', `Bearer ${adminToken}`);
+    expect(JSON.stringify(treeBefore.body)).not.toContain('batches');
+
+    const grantRejected = await request(app.getHttpServer())
+      .post(`/api/users/${adminId}/claims`)
+      .set('authorization', `Bearer ${adminToken}`)
+      .send({ claimKey: 'inventory.batches.merge' });
+    expect([400, 500]).toContain(grantRejected.status); // not in approved catalog
+
+    // Approve via the admin endpoint.
+    const approve = await request(app.getHttpServer())
+      .post('/api/claims/catalog/inventory.batches.merge/approve')
+      .set('authorization', `Bearer ${adminToken}`);
+    expect(approve.status).toBe(204);
+
+    // Now in the tree and grantable.
+    const treeAfter = await request(app.getHttpServer())
+      .get('/api/claims/catalog')
+      .set('authorization', `Bearer ${adminToken}`);
+    expect(JSON.stringify(treeAfter.body)).toContain('batches');
+    const grantOk = await request(app.getHttpServer())
+      .post(`/api/users/${adminId}/claims`)
+      .set('authorization', `Bearer ${adminToken}`)
+      .send({ claimKey: 'inventory.batches.merge', reason: 'e2e approval workflow' });
+    expect(grantOk.status).toBe(204);
+
+    // Retire: hidden from tree, grantable no more (existing rows kept for audit).
+    const retire = await request(app.getHttpServer())
+      .post('/api/claims/catalog/inventory.batches.merge/retire')
+      .set('authorization', `Bearer ${adminToken}`);
+    expect(retire.status).toBe(204);
+    const treeFinal = await request(app.getHttpServer())
+      .get('/api/claims/catalog')
+      .set('authorization', `Bearer ${adminToken}`);
+    expect(JSON.stringify(treeFinal.body)).not.toContain('batches');
+    const grantAfterRetire = await request(app.getHttpServer())
+      .post(`/api/users/${adminId}/claims`)
+      .set('authorization', `Bearer ${adminToken}`)
+      .send({ claimKey: 'inventory.batches.merge' });
+    expect([400, 500]).toContain(grantAfterRetire.status);
+  });
+
+  it('approval endpoints require the admin guard', () => {
+    return request(app.getHttpServer()).get('/api/claims/catalog/pending').expect(401);
+  });
+
+  // ── REAL SDK interop (the wire client services actually use) ──
+
+  it('SDK-signed catalog sync passes the IdP consumer end-to-end', async () => {
+    // Signed by @idp/iam-sdk (the workspace package) — not the IdP's own
+    // signer. If either side's canonical JSON or HMAC drifts, this fails.
+    const envelope = {
+      event: 'iam.claims.catalog.sync',
+      service: 'inventory',
+      emittedAt: new Date().toISOString(),
+      payload: {
+        claims: [{ key: 'inventory.sdk.claim', title: 'SDK interop claim' }],
+      },
+    };
+    envelope.signature = sdkSignEnvelope(envelope, 'inventory-broker-key-123');
+    await memoryDriver.inject(envelope as BrokerEnvelope);
+
+    const entry = await prisma.claimCatalogEntry.findUnique({ where: { key: 'inventory.sdk.claim' } });
+    expect(entry?.status).toBe('pending'); // same approval workflow as IdP-signed events
+    const audit = await prisma.brokerEvent.findFirst({
+      where: { event: 'iam.claims.catalog.sync', consumed: true, service: 'inventory' },
+    });
+    expect(audit).toBeTruthy();
+  });
+
+  it('SDK-signed runtime binding creates svc: grants end-to-end', async () => {
+    // Approve the catalog entry first — full-key grants require an APPROVED
+    // entry (the same bar admin grants must clear; pending is not grantable).
+    await prisma.claimCatalogEntry.upsert({
+      where: { key: 'inventory.reports.view' },
+      update: { status: 'approved' },
+      create: {
+        key: 'inventory.reports.view',
+        service: 'inventory',
+        controller: 'reports',
+        action: 'view',
+        title: 'View reports',
+        status: 'approved',
+      },
+    });
+
+    const envelope = {
+      event: 'iam.user.claims.granted',
+      service: 'inventory',
+      emittedAt: new Date().toISOString(),
+      payload: {
+        user: { sub: adminId },
+        claims: ['inventory.reports.view'],
+        grantedBy: 'jdoe',
+        reason: 'sdk interop: runtime binding',
+      },
+    };
+    envelope.signature = sdkSignEnvelope(envelope, 'inventory-broker-key-123');
+    await memoryDriver.inject(envelope as BrokerEnvelope);
+
+    const grant = await prisma.grant.findFirst({
+      where: { userId: adminId, claimKey: 'inventory.reports.view' },
+    });
+    expect(grant?.grantedBy).toBe('svc:inventory');
+    await prisma.grant.deleteMany({ where: { userId: adminId, claimKey: 'inventory.reports.view' } });
   });
 
   // ── Broker: runtime binding (Event B) ──────────────────────

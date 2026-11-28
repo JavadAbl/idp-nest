@@ -64,3 +64,7 @@ pids
 
 # Diagnostic reports (https://nodejs.org/api/report.html)
 report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
+
+# SDK compiled output
+/libs/iam-sdk/dist
+/libs/iam-sdk/node_modules

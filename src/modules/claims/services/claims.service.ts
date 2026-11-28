@@ -214,4 +214,40 @@ export class ClaimsService extends ClaimsServiceContract {
     // Services granted claims → their profile caches must flush (docs/04).
     await this.notifyClaimsUpdated(sub);
   }
+
+  async claimCatalogListPending() {
+    return this.prisma.claimCatalogEntry.findMany({
+      where: { status: 'pending' },
+      orderBy: [{ service: 'asc' }, { controller: 'asc' }, { action: 'asc' }],
+      select: {
+        key: true,
+        service: true,
+        controller: true,
+        action: true,
+        title: true,
+        syncedAt: true,
+      },
+    });
+  }
+
+  async claimCatalogSetStatus(key: string, status: 'approved' | 'retired', approvedBy: string): Promise<void> {
+    const entry = await this.prisma.claimCatalogEntry.findUnique({ where: { key } });
+    if (!entry) throw new Error(`catalog entry '${key}' not found`);
+
+    // An admin can approve pending entries, retire approved ones (services
+    // stop being grantable / disappear from the tree), or un-retire. Retiring
+    // a pending entry is the "reject" path — same row, terminal state.
+    await this.prisma.claimCatalogEntry.update({
+      where: { key },
+      data: {
+        status,
+        approvedBy: status === 'approved' ? approvedBy : entry.approvedBy,
+        approvedAt: status === 'approved' ? new Date() : entry.approvedAt,
+      },
+    });
+
+    // Users holding grants for a just-retired claim keep their rows (audit
+    // trail), but claimGrant re-checks the catalog — the key stops being
+    // grantable; existing tokens age out with their TTL (docs/04).
+  }
 }

@@ -1,0 +1,99 @@
+import { Inject, Injectable, Logger, type OnModuleInit } from '@nestjs/common';
+import type {
+  BrokerEnvelope,
+  SessionRevokedPayload,
+  UserClaimsGrantedPayload,
+  UserClaimsUpdatedPayload,
+  CatalogSyncPayload,
+  BrokerEventName,
+} from '../envelope.js';
+import {
+  isEnvelopeFresh,
+  signEnvelope,
+  verifyEnvelopeSignature,
+} from '../envelope.js';
+import { DenyCacheService } from '../deny-cache.service.js';
+import type { BrokerDriver } from './driver.js';
+import { BrokerDriverToken } from './driver.js';
+
+export interface IamBrokerServiceOptions {
+  /** This service's namespace, e.g. 'inventory'. */
+  service: string;
+  /** Broker key issued by the IdP (OidcClient.brokerKey) — signs outbound. */
+  serviceKey: string;
+  /** The IdP's public broker key — verifies iam.session.revoked etc. */
+  idpKey: string;
+}
+
+/**
+ * Service-side broker client (docs/04, docs/05):
+ *
+ * Outbound (signed with OUR key):
+ *   - iam.claims.catalog.sync   ← catalog scanner at bootstrap + heartbeat
+ *   - iam.user.claims.granted   ← business-driven bindings
+ *
+ * Inbound (verified against the IdP's key, freshness-checked):
+ *   - iam.session.revoked  → DenyCacheService (revoked sid set)
+ *   - iam.user.claims.updated → DenyCacheService (claims version tick)
+ */
+@Injectable()
+export class IamBrokerService implements OnModuleInit {
+  private readonly logger = new Logger(IamBrokerService.name);
+
+  constructor(
+    @Inject(BrokerDriverToken) private readonly driver: BrokerDriver,
+    private readonly denyCache: DenyCacheService,
+    private readonly options: IamBrokerServiceOptions,
+  ) {}
+
+  /** Bind the driver's inbound channel; events land in the deny-cache. */
+  onModuleInit(): void {
+    this.driver.subscribe(async (envelope) => {
+      if (!isEnvelopeFresh(envelope)) {
+        this.logger.warn(`stale broker event dropped: ${envelope.event}`);
+        return;
+      }
+      // IdP-emitted events carry service === null; anything else on this
+      // channel is unexpected (we only bind iam.session.revoked / *.updated).
+      if (envelope.service !== null) {
+        this.logger.warn(`unexpected service-published event dropped: ${envelope.event}`);
+        return;
+      }
+      if (!verifyEnvelopeSignature(envelope, this.options.idpKey)) {
+        this.logger.warn(`bad signature on ${envelope.event} — dropped`);
+        return;
+      }
+      switch (envelope.event) {
+        case 'iam.session.revoked':
+          this.denyCache.onSessionRevoked(envelope.payload as SessionRevokedPayload);
+          break;
+        case 'iam.user.claims.updated':
+          this.denyCache.onClaimsUpdated(envelope.payload as UserClaimsUpdatedPayload);
+          break;
+        default:
+          this.logger.warn(`unhandled broker event: ${envelope.event}`);
+      }
+    });
+  }
+
+  /** Publish this service's catalog (Event A) — scanner calls this. */
+  async publishCatalogSync(claims: Array<{ key: string; title?: string }>): Promise<void> {
+    await this.publish('iam.claims.catalog.sync', { claims } satisfies CatalogSyncPayload);
+  }
+
+  /** Publish a business-driven binding (Event B). */
+  async publishClaimsGranted(payload: UserClaimsGrantedPayload): Promise<void> {
+    await this.publish('iam.user.claims.granted', payload);
+  }
+
+  private async publish(event: BrokerEventName, payload: unknown): Promise<void> {
+    const envelope: BrokerEnvelope = {
+      event,
+      service: this.options.service,
+      emittedAt: new Date().toISOString(),
+      payload: payload as BrokerEnvelope['payload'],
+    };
+    envelope.signature = signEnvelope(envelope, this.options.serviceKey);
+    await this.driver.publish(envelope);
+  }
+}

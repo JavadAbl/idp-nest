@@ -91,5 +91,8 @@
       "types": "./src/modules/*",
       "default": "./dist/modules/*"
     }
-  }
+  },
+  "workspaces": [
+    "libs/*"
+  ]
 }
