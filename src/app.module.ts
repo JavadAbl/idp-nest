@@ -7,6 +7,7 @@ import { loggerConfig, loggerConfigValidationSchema } from '#common/config/confi
 import { oidcConfig, oidcConfigValidationSchema } from '#common/config/configs/oidc.config.js';
 import { redisConfig, redisConfigValidationSchema } from '#common/config/configs/redis.config.js';
 import { ldapConfig, ldapConfigValidationSchema } from '#common/config/configs/ldap.config.js';
+import { brokerConfig, brokerConfigValidationSchema } from '#common/config/configs/broker.config.js';
 import { getLoggerAsyncConfig } from '#common/libs/pino/pino.config.js';
 import { Configs } from '#common/config/config.type.js';
 import Joi from 'joi';
@@ -21,7 +22,7 @@ import { SessionModule } from '#modules/session/session.module.js';
   imports: [
     ConfigModule.forRoot({
       isGlobal: true,
-      load: [appConfig, databaseConfig, loggerConfig, oidcConfig, redisConfig, ldapConfig],
+      load: [appConfig, databaseConfig, loggerConfig, oidcConfig, redisConfig, ldapConfig, brokerConfig],
       validationSchema: Joi.object({
         ...appConfigValidationSchema,
         ...databaseConfigValidationSchema,
@@ -29,6 +30,7 @@ import { SessionModule } from '#modules/session/session.module.js';
         ...oidcConfigValidationSchema,
         ...redisConfigValidationSchema,
         ...ldapConfigValidationSchema,
+        ...brokerConfigValidationSchema,
       }),
       validationOptions: {
         libraryOptions: {

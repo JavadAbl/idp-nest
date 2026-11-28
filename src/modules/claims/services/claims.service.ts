@@ -1,5 +1,7 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.js';
+import { BrokerService } from '#common/infrastructure/broker/broker.service.js';
+import { BROKER_IDP_KEY } from '#common/infrastructure/broker/broker.module.js';
 import { ClaimsServiceContract } from '../contracts/claims-service.contract.js';
 import { isValidClaimKey, parseClaimKey } from '#common/utils/claims.js';
 
@@ -8,11 +10,25 @@ import { isValidClaimKey, parseClaimKey } from '#common/utils/claims.js';
  * - Grants are stored RAW ('inventory' | 'inventory.products' | 'inventory.products.delete')
  * - JWT claims = the user's grants whose namespace matches the token's resource
  * - The client-side guard does dot-boundary prefix matching (hasClaim in the SDK)
+ * - Every grant/revoke publishes iam.user.claims.updated so services flush
+ *   cached profiles within seconds instead of waiting out the access-token TTL
  */
 @Injectable()
 export class ClaimsService extends ClaimsServiceContract {
-  constructor(private readonly prisma: PrismaProvider) {
+  private readonly logger = new Logger(ClaimsService.name);
+
+  constructor(
+    private readonly prisma: PrismaProvider,
+    private readonly broker: BrokerService,
+    @Inject(BROKER_IDP_KEY) private readonly brokerIdpKey: string,
+  ) {
     super();
+  }
+
+  private async notifyClaimsUpdated(userId: string): Promise<void> {
+    await this.broker
+      .publish('iam.user.claims.updated', { sub: userId }, this.brokerIdpKey)
+      .catch((err) => this.logger.warn(`iam.user.claims.updated publish failed: ${err}`));
   }
 
   async claimsGetForUser(userId: string, namespace: string): Promise<string[]> {
@@ -58,10 +74,13 @@ export class ClaimsService extends ClaimsServiceContract {
       update: { grantedBy, reason },
       create: { userId, claimKey, grantedBy, reason },
     });
+
+    await this.notifyClaimsUpdated(userId);
   }
 
   async claimRevoke(userId: string, claimKey: string): Promise<void> {
     await this.prisma.grant.deleteMany({ where: { userId, claimKey } });
+    await this.notifyClaimsUpdated(userId);
   }
 
   async claimCatalogGetTree(): Promise<
@@ -107,9 +126,92 @@ export class ClaimsService extends ClaimsServiceContract {
           controller: parsed.controller!,
           action: parsed.action,
           title,
-          status: 'approved', // seeded entries are trusted; broker entries land 'pending' (Phase 2)
+          status: 'approved', // seeded entries are trusted; broker entries land 'pending' (claimsCatalogSync)
         },
       });
     }
+  }
+
+  async claimsCatalogSync(
+    service: string,
+    entries: Array<{ key: string; title?: string }>,
+  ): Promise<{ created: number; refreshed: number }> {
+    let created = 0;
+    let refreshed = 0;
+    for (const { key, title } of entries) {
+      const parsed = parseClaimKey(key);
+      if (!parsed?.action) continue; // catalog leaves are full keys
+      if (parsed.service !== service) continue; // namespace ownership (rule 1, re-checked here)
+
+      const existing = await this.prisma.claimCatalogEntry.findUnique({ where: { key } });
+      if (existing) {
+        // Known key: refresh title/sync timestamp, keep status as-is (an
+        // approved entry stays approved; a retired one stays retired —
+        // services cannot self-approve, only admins flip status).
+        await this.prisma.claimCatalogEntry.update({
+          where: { key },
+          data: { title, syncedAt: new Date() },
+        });
+        refreshed++;
+      } else {
+        // New key: PENDING until an admin approves (broker rule 3).
+        await this.prisma.claimCatalogEntry.create({
+          data: {
+            key,
+            service: parsed.service,
+            controller: parsed.controller!,
+            action: parsed.action,
+            title,
+            status: 'pending',
+          },
+        });
+        created++;
+      }
+    }
+    return { created, refreshed };
+  }
+
+  async claimsBrokerGrant(
+    service: string,
+    sub: string,
+    claimKeys: string[],
+    grantedBy: string,
+    reason?: string,
+  ): Promise<void> {
+    const user = await this.prisma.user.findUnique({ where: { id: sub } });
+    if (!user) throw new Error(`unknown user '${sub}'`);
+    if (user.status !== 'active') throw new Error(`user '${sub}' is not active`);
+
+    // Namespace ownership + catalog validity: every key must be inside the
+    // publisher's namespace. Full keys must reference an approved catalog
+    // entry (docs/08: typos may not become security holes); service- and
+    // controller-level keys are namespace grants — valid without a catalog
+    // row, same as admin-granted ones (docs/04 grants are raw at any depth).
+    for (const claimKey of claimKeys) {
+      const parsed = parseClaimKey(claimKey);
+      const isNamespaceGrant = /^[a-z0-9][a-z0-9_-]*$/.test(claimKey); // 1 segment = service level
+      if (!parsed && !isNamespaceGrant) throw new Error(`invalid claim key '${claimKey}'`);
+      const service2 = parsed?.service ?? claimKey;
+      if (service2 !== service) {
+        throw new Error(`'${service}' may not grant '${claimKey}' (outside its namespace)`);
+      }
+      if (parsed?.action) {
+        const entry = await this.prisma.claimCatalogEntry.findUnique({ where: { key: claimKey } });
+        if (!entry || entry.status !== 'approved') {
+          throw new Error(`claim '${claimKey}' is not in the approved catalog`);
+        }
+      }
+    }
+
+    for (const claimKey of claimKeys) {
+      await this.prisma.grant.upsert({
+        where: { userId_claimKey: { userId: sub, claimKey } },
+        update: { grantedBy: `svc:${service}`, reason },
+        create: { userId: sub, claimKey, grantedBy: `svc:${service}`, reason },
+      });
+    }
+
+    // Services granted claims → their profile caches must flush (docs/04).
+    await this.notifyClaimsUpdated(sub);
   }
 }

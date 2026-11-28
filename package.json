@@ -30,6 +30,8 @@
     "@prisma/adapter-better-sqlite3": "^7.10.0",
     "@prisma/adapter-mssql": "^7.10.0",
     "@prisma/client": "^7.0.0",
+    "@types/amqplib": "^0.10.8",
+    "amqplib": "^2.4.2",
     "argon2": "^0.45.2",
     "chalk": "^6.0.0",
     "class-transformer": "^0.5.1",

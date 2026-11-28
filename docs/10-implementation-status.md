@@ -1,24 +1,30 @@
-# 10 — Implementation Status (Phase 0 + Phase 1)
+# 10 — Implementation Status (Phase 0 + 1 + 2)
 
-Status as of 2026-11-28. Branch `dev`. **Phase 1 core complete and fully E2E-verified** — including refresh-token rotation with reuse detection (family revocation).
+Status as of 2026-11-28. Branch `dev`. **Phase 1 core + Phase 2 broker/admin-auth complete and fully E2E-verified.**
 
 ## What is implemented
 
 | Area | Files | State |
 | --- | --- | --- |
-| Prisma schema (users, credentials, catalog, grants, OIDC clients, sessions) | `prisma/schema.prisma` | ✅ pushed to SQLite dev db |
-| Configs (oidc, redis, ldap) with Joi validation | `src/common/config/configs/*.config.ts` | ✅ |
+| Prisma schema (users, credentials, catalog, grants, OIDC clients, sessions, broker events) | `prisma/schema.prisma` | ✅ pushed to SQLite dev db |
+| Configs (oidc, redis, ldap, broker) with Joi validation | `src/common/config/configs/*.config.ts` | ✅ |
 | oidc-provider 9.15.1 wiring: JWT access tokens (ES256), resource indicators, strict rotation, login-only interaction policy, PKCE required | `src/common/libs/oidc/` | ✅ |
 | Adapters: in-memory runtime adapter + Prisma-backed client adapter (clients from `OidcClient` table) | `src/common/libs/oidc/adapters/` | ✅ |
 | Identity resolver (local-first, AD fallback), AD source via ldapts (LDAPS, UPN bind) + dev-mode fixture, local source (argon2id + lockout) | `src/modules/identity/` | ✅ |
 | Single login page (plain HTML, dark-mode aware) incl. forced must-change-password step | `src/modules/identity/controllers/login-interaction.controller.ts` | ✅ |
 | Claims: catalog tree, grants (3 levels), JWT `claims[]` filtered to resource namespace, `hasClaim` dot-boundary matcher | `src/modules/claims/`, `src/common/utils/claims.ts` | ✅ |
-| Session registry (who's online, revoke) wired to provider session destruction | `src/modules/session/` | ✅ |
-| Admin API: users CRUD, claims/grants, sessions (+ Swagger at `/api`) | controllers | ✅ |
-| Seed: bootstrap admin, demo-service client, inventory catalog, admin grant | `prisma/seed.ts` | ✅ |
+| **Broker: HMAC-signed envelopes, memory driver (dev) + amqplib driver (prod), audit trail** | `src/common/infrastructure/broker/` | ✅ Phase 2 |
+| **Broker consumers: catalog sync → `pending` entries; runtime binding → `svc:<service>` grants (namespace + freshness + signature enforced)** | `src/modules/claims/services/broker-consumers.service.ts` | ✅ Phase 2 |
+| **Broker publishers: `iam.session.revoked` (revoke flow), `iam.user.claims.updated` (grant changes)** | session-registry / claims services | ✅ Phase 2 |
+| **`session.saved` hook → Session registry rows (who's online now has database truth)** | `oidc-provider.factory.ts` `registerSessionRegistryHook` | ✅ Phase 2 |
+| **AdminGuard: jose JWT verify (IdP's own ES256 keys) + `hasClaim('idp.admin.*')` + sid deny-cache via Session table** | `src/common/guards/admin.guard.ts` | ✅ Phase 2 |
+| **Dev admin token endpoint (bootstrap before first OIDC login; dev-mode gated)** | `dev-admin-token.controller.ts` | ✅ Phase 2 |
+| Session registry (who's online, revoke) wired to provider session destruction + broker publish | `src/modules/session/` | ✅ |
+| Admin API: users CRUD, claims/grants, sessions — all behind AdminGuard (+ Swagger at `/api`) | controllers | ✅ |
+| Seed: bootstrap admin, demo-service client, inventory catalog, `inventory` + `idp.admin` grants | `prisma/seed.ts` | ✅ |
 | Dev compose (Redis, RabbitMQ, Samba AD DC) + JWKS generator | `compose.dev.yml`, `scripts/generate-jwks.mjs` | ✅ |
 | E2E driver (full OIDC round-trip in Node, no browser) | `scripts/e2e-login-flow.mjs` | ✅ |
-| Tests: e2e spec (5 passing) | `test/app.e2e-spec.ts` | ✅ `npm run test:e2e` |
+| Tests: e2e spec (15 passing) + broker contracts unit (5 passing) | `test/` | ✅ `npm run test` / `test:e2e` |
 
 ## Verified end-to-end (`node scripts/e2e-login-flow.mjs`)
 
@@ -48,7 +54,25 @@ Root cause was a three-way spec interaction, not the grant construction:
 
 Also confirmed along the way: `params.scope` in the interaction is a plain string (the `Set`-handling in `finishLogin` is defensive), and code scope = OIDC bucket ∪ resource bucket, both intersected with the requested scope.
 
-Still unimplemented (planned, by design, later phases): Redis adapter (in-memory runtime adapter is dev-only), RabbitMQ broker consumers/publisher, admin claims guard (`idp.admin.*`), rate limiting on the login page, AD-group→claim mapping rules, back-channel logout registration, audit log.
+## Phase 2 verification (broker + admin guard)
+
+E2E-verified in `test/app.e2e-spec.ts` (15 passing) and `test/broker.contracts.spec.ts` (5 passing):
+
+- **AdminGuard**: anonymous → 401; garbage token → 401; wrong credentials → 401; valid admin JWT → 200 on users/catalog/sessions; revoked sid → deny-cache kills the token (Session table check)
+- **Catalog sync (Event A)**: valid signed envelope → entries land `pending` (approval workflow, NOT auto-approved) + audit row `consumed=true`; bad signature → rejected + audit row; cross-namespace key (`billing.*` via inventory publisher) → rejected; stale envelope (> 5 min) → rejected
+- **Runtime binding (Event B)**: signed grant → `svc:inventory` grants + `iam.user.claims.updated` published; cross-namespace grant → rejected
+- **Revocation flow**: `POST /api/sessions/:sid/revoke` → registry row `revoked` + provider session destroyed + `iam.session.revoked { sid, sub }` published on the broker
+- **Unit**: canonical JSON key-order independence; HMAC tamper detection (service + payload escalation); freshness window; namespace ownership incl. dot boundaries (`inventory2` ≠ `inventory`)
+
+### Broker security model (as implemented)
+
+Every envelope: `{ event, service, emittedAt, payload, signature }` — HMAC-SHA256 over canonical JSON (sorted keys), constant-time compare, 5-minute freshness window, per-service keys in `OidcClient.brokerKey`, namespace ownership enforced TWICE (consumer re-checks even though the service checks too). Services may only publish `iam.claims.catalog.sync` and `iam.user.claims.granted`; IdP-emitted events (`iam.session.revoked`, `iam.user.claims.updated`) are signed with `BROKER_IDP_KEY`. Every accepted AND rejected event lands in the `BrokerEvent` audit table.
+
+### Admin claim tree
+
+`idp.admin` (full surface, what the seed grants) → `idp.admin.users` / `idp.admin.claims` / `idp.admin.sessions`. Matching is the same `hasClaim()` dot-boundary algorithm services use — the IdP eats its own dog food. Dev bootstrap: `POST /api/auth/dev-admin-token` (dev-mode only) exchanges seeded credentials for a 30-minute admin JWT.
+
+Still unimplemented (planned, by design, later phases): Redis adapter (in-memory runtime adapter is dev-only), rate limiting on the login page, AD-group→claim mapping rules, back-channel logout registration wiring, catalog approval UI endpoints (approve/retire pending entries), admin UI.
 
 ## How to run (dev)
 
@@ -74,10 +98,14 @@ Admin API: `http://localhost:3000/api` (Swagger UI in dev). Discovery: `http://l
 6. SQLite (dev) has no scalar lists — `redirectUris`/`clientIds` are JSON-encoded strings; parse at the edges.
 7. The provider is a **Koa app** in v9; mounting into Express goes through `provider.callback()` (a Node req/res handler) with the `/oidc` prefix stripped from `req.url` before it (see `main.ts`).
 8. **`offline_access` needs `prompt=consent`, and `prompt=consent` needs a registered consent prompt** — removing the consent prompt from the interaction policy silently disables refresh tokens. Keep a zero-checks consent prompt and resolve it via the `consent: { grantId }` interaction result (see factory + `finishLogin`).
+9. **Nest DI cannot resolve TypeScript interfaces** — `constructor(private driver: BrokerDriver)` compiles but fails at runtime with `Nest can't resolve dependencies of the BrokerService (…, ?)`. Always `@Inject(Token)` when the parameter type is an interface.
+10. **The provider's keystore is a true private field** (`#int`) in oidc-provider v9 — no external accessor. Read `jwks.json` from disk instead (strip `d` for public-only use, as `AdminGuard` does).
+11. **Provider→registry wiring needs a post-DI hook** (`registerSessionRegistryHook` called from `SessionModule.onModuleInit`), because OidcModule's factory injects Claims/Users contracts and importing SessionModule there would create a DI cycle.
 
 ## Sandbox verification summary
 
 - `npm run build` → 0 errors
-- `npm run lint` → 0 errors (2 pre-existing warnings in template's `get-many-reply.ts`)
-- `npm run test:e2e` → 5/5 passed
+- `npm run lint` → 0 errors (3 pre-existing warnings in template files)
+- `npm run test` → 5/5 unit tests passed (broker contracts)
+- `npm run test:e2e` → 15/15 passed (guard + broker consumers + revocation flow)
 - `scripts/e2e-login-flow.mjs` → **all 17 assertions passed**, including the full refresh lifecycle (rotation, replay rejection, family revocation)

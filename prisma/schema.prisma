@@ -96,15 +96,18 @@ model OidcClient {
   redirectUris           String // JSON array of strings
   postLogoutRedirectUris String   @default("[]") // JSON array of strings
   serviceNamespace       String   @unique // 'inventory' — claims audience & namespace
+  /// HMAC-SHA256 key for signing broker events published by this service
+  /// (docs/04 broker security rule 2). Null for services not on the broker yet.
+  brokerKey              String?
   createdAt              DateTime @default(now())
 }
 
 /// The "who's logged in" registry (docs/05).
 model Session {
-  id            String    @id // oidc-provider session uid
+  id            String   @id // oidc-provider session uid
   userId        String
-  status        String    @default("active") // active | revoked | expired
-  clientIds     String    @default("[]") // JSON array of clientIds
+  status        String   @default("active") // active | revoked | expired
+  clientIds     String   @default("[]") // JSON array of clientIds
   ip            String?
   userAgent     String?
   createdAt     DateTime  @default(now())
@@ -116,4 +119,20 @@ model Session {
   user User @relation(fields: [userId], references: [id])
 
   @@index([userId, status])
+}
+
+/// Broker event log (docs/08: audit trail). Every accepted inbound event and
+/// every outbound publication is recorded here for forensics + troubleshooting.
+model BrokerEvent {
+  id         String   @id @default(uuid())
+  direction  String // 'inbound' | 'outbound'
+  event      String // 'iam.claims.catalog.sync' | 'iam.user.claims.granted' | …
+  service    String? // publisher service (null for IdP-emitted events)
+  consumed   Boolean  @default(false) // inbound: was it applied?
+  error      String? // inbound: rejection reason
+  payload    String // canonical JSON of the event body
+  createdAt  DateTime @default(now())
+
+  @@index([event, createdAt])
+  @@index([direction, createdAt])
 }

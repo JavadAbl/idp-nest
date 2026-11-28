@@ -3,6 +3,8 @@ import { Inject } from '@nestjs/common';
 import type { Provider } from 'oidc-provider';
 import { OIDC_PROVIDER } from '#common/libs/oidc/oidc.module.js';
 import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.js';
+import { BrokerService } from '#common/infrastructure/broker/broker.service.js';
+import { BROKER_IDP_KEY } from '#common/infrastructure/broker/broker.module.js';
 import { SessionRegistryContract } from '../contracts/session-registry.contract.js';
 
 /**
@@ -12,10 +14,8 @@ import { SessionRegistryContract } from '../contracts/session-registry.contract.
  * the JWT `sid` claim — so services' deny-caches key on exactly what this
  * registry revokes. Revoking also destroys the provider-side session (the
  * user's next silent SSO attempt re-triggers the login prompt) and sweeps
- * grants/tokens via the adapter.
- *
- * The broker event publication (iam.session.revoked) is a Phase 2 hook —
- * revokeWithEvent() is the seam where the broker publisher will be injected.
+ * grants/tokens via the adapter, then publishes `iam.session.revoked`
+ * `{ sid, sub }` on the broker so services' deny-caches update in seconds.
  */
 @Injectable()
 export class SessionRegistryService extends SessionRegistryContract {
@@ -24,6 +24,8 @@ export class SessionRegistryService extends SessionRegistryContract {
   constructor(
     private readonly prisma: PrismaProvider,
     @Inject(OIDC_PROVIDER) private readonly provider: Provider,
+    private readonly broker: BrokerService,
+    @Inject(BROKER_IDP_KEY) private readonly brokerIdpKey: string,
   ) {
     super();
   }
@@ -85,8 +87,14 @@ export class SessionRegistryService extends SessionRegistryContract {
       await providerSession.destroy().catch((err) => this.logger.warn(`session destroy failed: ${err}`));
     }
 
+    // Notify services: their deny-caches key on sid (docs/05 revocation flow).
+    // Publish AFTER the local revoke so subscribers racing back to the IdP
+    // already observe the revoked state.
+    await this.broker
+      .publish('iam.session.revoked', { sid: sessionId, sub: session.userId }, this.brokerIdpKey)
+      .catch((err) => this.logger.error(`iam.session.revoked publish failed: ${err}`));
+
     this.logger.log(`session ${sessionId} revoked by ${revokedBy}`);
-    // Phase 2: publish iam.session.revoked { sid, sub } on the broker here.
     return [sessionId];
   }
 

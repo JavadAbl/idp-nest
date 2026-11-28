@@ -1,8 +1,13 @@
 import { Controller, Get, Post, Delete, Param, Body, HttpCode, HttpStatus } from '@nestjs/common';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { ClaimsServiceContract } from '../contracts/claims-service.contract.js';
+import { UseGuards } from '@nestjs/common';
+import { AdminGuard, ADMIN_CLAIMS } from '#common/guards/admin.guard.js';
+import { RequireAdminClaim } from '#common/guards/require-admin-claim.decorator.js';
 
 @ApiTags('Claims')
+@UseGuards(AdminGuard)
+@RequireAdminClaim(ADMIN_CLAIMS.claims)
 @Controller('users/:userId/claims')
 export class GrantController {
   constructor(private readonly claimsService: ClaimsServiceContract) {}

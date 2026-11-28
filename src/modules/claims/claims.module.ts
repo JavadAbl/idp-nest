@@ -3,11 +3,18 @@ import { ClaimsService } from './services/claims.service.js';
 import { ClaimsServiceContract } from './contracts/claims-service.contract.js';
 import { ClaimCatalogController } from './controllers/claim-catalog.controller.js';
 import { GrantController } from './controllers/grant.controller.js';
+import { BrokerConsumersService } from './services/broker-consumers.service.js';
+import { BrokerModule } from '#common/infrastructure/broker/broker.module.js';
 
 @Module({
-  imports: [],
+  imports: [BrokerModule],
   controllers: [ClaimCatalogController, GrantController],
-  providers: [{ provide: ClaimsServiceContract, useClass: ClaimsService }],
+  providers: [
+    { provide: ClaimsServiceContract, useClass: ClaimsService },
+    // onModuleInit registers the iam.claims.catalog.sync / iam.user.claims.granted
+    // consumers with the BrokerService (docs/04 Events A + B).
+    BrokerConsumersService,
+  ],
   exports: [ClaimsServiceContract],
 })
 export class ClaimsModule {}

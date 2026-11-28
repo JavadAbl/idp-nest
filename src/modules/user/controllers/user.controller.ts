@@ -17,6 +17,9 @@ import { UserUpdateDto } from '../dto/request/user-update.dto.js';
 import { UsersService } from '../services/user.service.js';
 import { GetManyReply } from '#common/dto/response/get-many-reply.js';
 import { GetManyQuery } from '#common/dto/request/get-many-query.js';
+import { UseGuards } from '@nestjs/common';
+import { AdminGuard, ADMIN_CLAIMS } from '#common/guards/admin.guard.js';
+import { RequireAdminClaim } from '#common/guards/require-admin-claim.decorator.js';
 
 /**
  * Admin user management (docs/03). In Phase 1 these endpoints are protected by
@@ -24,6 +27,8 @@ import { GetManyQuery } from '#common/dto/request/get-many-query.js';
  * lands with the claims module's admin surface (Phase 2).
  */
 @ApiTags('Users')
+@UseGuards(AdminGuard)
+@RequireAdminClaim(ADMIN_CLAIMS.users)
 @Controller('Users')
 export class UserController {
   constructor(private readonly usersService: UsersService) {}

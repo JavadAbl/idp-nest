@@ -16,4 +16,27 @@ export abstract class ClaimsServiceContract {
 
   /** Catalog upsert (Phase 2: broker consumer calls this; seed uses it too). */
   abstract claimCatalogUpsert(entries: Array<{ key: string; title?: string }>): Promise<void>;
+
+  /**
+   * Broker catalog sync (docs/04 Event A): entries from a service's
+   * iam.claims.catalog.sync. New keys land status='pending' (admin approval
+   * workflow — broker rule 3); existing keys refresh title/syncedAt only.
+   */
+  abstract claimsCatalogSync(
+    service: string,
+    entries: Array<{ key: string; title?: string }>,
+  ): Promise<{ created: number; refreshed: number }>;
+
+  /**
+   * Broker runtime binding (docs/04 Event B): a service grants claims inside
+   * its OWN namespace to a user (business-driven, e.g. "promoted to manager").
+   * grantedBy is recorded as 'svc:<service>' for provenance.
+   */
+  abstract claimsBrokerGrant(
+    service: string,
+    sub: string,
+    claimKeys: string[],
+    grantedBy: string,
+    reason?: string,
+  ): Promise<void>;
 }

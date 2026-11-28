@@ -1,6 +1,7 @@
 import { Provider } from 'oidc-provider';
 import type { Configuration } from 'oidc-provider';
 import { interactionPolicy } from 'oidc-provider';
+import { ConsoleLogger } from '@nestjs/common';
 import * as fs from 'node:fs';
 import { MemoryOidcAdapter } from './adapters/memory.adapter.js';
 import { PrismaClientAdapter } from './adapters/prisma-client.adapter.js';
@@ -162,4 +163,25 @@ export function createOidcProvider(deps: ProviderDeps): Provider {
   } satisfies Configuration);
 
   return provider;
+}
+
+/**
+ * Wire `session.saved` → the Session registry (docs/05). Kept OUT of the
+ * factory's DI graph so OidcModule need not import SessionModule (which
+ * depends on OidcModule for the provider token — would be circular).
+ * SessionModule calls this from its onModuleInit.
+ */
+export function registerSessionRegistryHook(
+  provider: Provider,
+  sessionRegistry: { sessionUpsert: (s: { id: string; userId: string; expiresAt: Date }) => Promise<void> },
+): void {
+  const logger = new ConsoleLogger('oidc');
+  provider.on('session.saved', (session) => {
+    const s = session as unknown as { accountId?: string; uid: string; exp: number };
+    // Pre-login saves (interaction cookie sessions, no account yet) are skipped.
+    if (!s.accountId) return;
+    sessionRegistry
+      .sessionUpsert({ id: s.uid, userId: s.accountId, expiresAt: new Date(s.exp * 1000) })
+      .catch((err) => logger.warn(`session registry upsert failed: ${err}`));
+  });
 }

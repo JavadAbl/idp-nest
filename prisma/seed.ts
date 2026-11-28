@@ -92,6 +92,14 @@ async function seedGrants(adminId: string) {
     create: { userId: adminId, claimKey: 'inventory', grantedBy: 'seed' },
   });
   console.log(`✅ admin granted 'inventory' (service level)`);
+
+  // Full admin surface for the IdP's own guarded API (Phase 2 AdminGuard).
+  await prisma.grant.upsert({
+    where: { userId_claimKey: { userId: adminId, claimKey: 'idp.admin' } },
+    update: {},
+    create: { userId: adminId, claimKey: 'idp.admin', grantedBy: 'seed' },
+  });
+  console.log(`✅ admin granted 'idp.admin' (admin API surface)`);
 }
 
 async function main() {
