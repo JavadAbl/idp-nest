@@ -2,6 +2,7 @@ import {
   CanActivate,
   ExecutionContext,
   ForbiddenException,
+  Inject,
   Injectable,
   Logger,
   UnauthorizedException,
@@ -11,6 +12,7 @@ import type { Request } from 'express';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { hasClaim } from './claims.js';
 import { REQUIRE_CLAIM_META } from './require-claim.decorator.js';
+import { PUBLIC_ROUTE_META } from './public.decorator.js';
 import { DenyCacheService } from './deny-cache.service.js';
 
 /** What the SDK attaches to the request on success. */
@@ -35,6 +37,9 @@ export type IamRequest = Request & { iam?: IamRequestContext };
  * Un-decorated routes (no @RequireClaim) only require a valid token —
  * use @RequireClaim on everything that should be authorization-checked.
  */
+/** DI token for the guard's connection settings (bound by IamSdkModule.forRoot). */
+export const IAM_GUARD_OPTIONS = Symbol('IAM_GUARD_OPTIONS');
+
 @Injectable()
 export class IamGuard implements CanActivate {
   private readonly logger = new Logger(IamGuard.name);
@@ -43,7 +48,10 @@ export class IamGuard implements CanActivate {
   constructor(
     private readonly denyCache: DenyCacheService,
     private readonly reflector: Reflector,
-    options: IamGuardOptions,
+    // @Inject keeps this DI-friendly: @UseGuards(IamGuard) resolves the class
+    // through Nest's injector, which reads design:paramtypes — a plain
+    // options object would surface as an unresolvable `Object` parameter.
+    @Inject(IAM_GUARD_OPTIONS) options: IamGuardOptions,
   ) {
     this.jwks = createRemoteJWKSet(new URL(options.jwksUrl));
     this.issuer = options.issuer;
@@ -54,6 +62,13 @@ export class IamGuard implements CanActivate {
   private readonly audience: string;
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
+    // @Public() opts a route out of a GLOBAL guard (login redirect, OIDC
+    // callback, health). Explicit @UseGuards(IamGuard) still enforces —
+    // @Public only makes sense in the global-guard setup.
+    if (this.reflector.getAllAndOverride<boolean>(PUBLIC_ROUTE_META, [context.getHandler(), context.getClass()])) {
+      return true;
+    }
+
     const request = context.switchToHttp().getRequest<IamRequest>();
     const auth = request.headers.authorization;
     if (!auth?.startsWith('Bearer ')) {

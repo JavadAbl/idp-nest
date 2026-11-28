@@ -68,3 +68,7 @@ report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
 # SDK compiled output
 /libs/iam-sdk/dist
 /libs/iam-sdk/node_modules
+
+# app workspaces
+/apps/*/dist
+/apps/*/node_modules

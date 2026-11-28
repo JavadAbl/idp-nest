@@ -16,8 +16,9 @@ export {
   isEnvelopeFresh,
 } from './envelope.js';
 export { RequireClaim, REQUIRE_CLAIM_META } from './require-claim.decorator.js';
+export { Public, PUBLIC_ROUTE_META } from './public.decorator.js';
 export { DenyCacheService } from './deny-cache.service.js';
-export { IamGuard } from './iam.guard.js';
+export { IamGuard, IAM_GUARD_OPTIONS } from './iam.guard.js';
 export type { IamGuardOptions, IamRequest, IamRequestContext } from './iam.guard.js';
 export { IamOidcClientService } from './oidc-client.service.js';
 export type { IamOidcClientOptions, TokenSet, AuthorizationUrlOptions } from './oidc-client.service.js';

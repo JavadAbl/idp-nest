@@ -104,6 +104,13 @@ describe('IdP (e2e)', () => {
       data: { brokerKey: 'inventory-broker-key-123' },
     });
 
+    // Idempotency across suites: the demo e2e (or a prior run) may have
+    // approved these keys — this test asserts the pending state, so reset.
+    await prisma.claimCatalogEntry.updateMany({
+      where: { key: { in: ['inventory.reports.view', 'inventory.reports.export'] } },
+      data: { status: 'pending' },
+    });
+
     const envelope: BrokerEnvelope = {
       event: 'iam.claims.catalog.sync',
       service: 'inventory',
@@ -245,6 +252,13 @@ describe('IdP (e2e)', () => {
   // ── REAL SDK interop (the wire client services actually use) ──
 
   it('SDK-signed catalog sync passes the IdP consumer end-to-end', async () => {
+    // Idempotency: another suite (the demo's) may have approved this key —
+    // this test asserts the pending landing, so reset first.
+    await prisma.claimCatalogEntry.updateMany({
+      where: { key: 'inventory.sdk.claim' },
+      data: { status: 'pending' },
+    });
+
     // Signed by @idp/iam-sdk (the workspace package) — not the IdP's own
     // signer. If either side's canonical JSON or HMAC drifts, this fails.
     const envelope = {

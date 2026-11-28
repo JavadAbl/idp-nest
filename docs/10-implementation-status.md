@@ -1,6 +1,6 @@
 # 10 — Implementation Status (Phase 0 + 1 + 2 + 3)
 
-Status as of 2026-11-28. Branch `dev`. **Phase 1 core + Phase 2 broker/admin-auth + Phase 2.5 approval workflow + Phase 3 SDK complete and verified** (IdP e2e 19/19, SDK unit 23/23, cross-implementation interop ✅).
+Status as of 2026-11-28. Branch `dev`. **Phases 1–3 complete and verified, including the Phase 3 exit demo** (IdP e2e 19/19, SDK unit 23/23, demo full-stack 9/9, cross-implementation interop ✅, suites re-runnable in any order).
 
 ## What is implemented
 
@@ -26,6 +26,8 @@ Status as of 2026-11-28. Branch `dev`. **Phase 1 core + Phase 2 broker/admin-aut
 | **SDK OIDC client: PKCE + resource indicator + auto `prompt=consent`, code exchange, strict-rotation refresh** | `libs/iam-sdk/src/oidc-client.service.ts` | ✅ Phase 3 |
 | **SDK wiring: `IamSdkModule.forRoot()` + `startIamCatalogSync()` — config-only service integration** | `libs/iam-sdk/src/iam-sdk.module.ts` | ✅ Phase 3 |
 | **Cross-implementation interop check (SDK signs ⇄ IdP verifies, both compiled)** | `scripts/sdk-idp-interop.mjs` | ✅ Phase 3 |
+| **Demo client service on the SDK (Phase 3 exit: login + enforced claims, config only)** | `apps/inventory-demo/` | ✅ Phase 3 |
+| **Demo full-stack e2e: compiled IdP + compiled demo, bridge driver, 9 scenarios** | `apps/inventory-demo/test/demo.e2e-spec.ts` | ✅ Phase 3 |
 | Session registry (who's online, revoke) wired to provider session destruction + broker publish | `src/modules/session/` | ✅ |
 | Admin API: users CRUD, claims/grants, sessions — all behind AdminGuard (+ Swagger at `/api`) | controllers | ✅ |
 | Seed: bootstrap admin, demo-service client, inventory catalog, `inventory` + `idp.admin` grants | `prisma/seed.ts` | ✅ |
@@ -111,6 +113,9 @@ Admin API: `http://localhost:3000/api` (Swagger UI in dev). Discovery: `http://l
 12. **amqplib 2.x renamed `Connection` → `ChannelModel`** — `connect()` resolves a model (EventEmitter) with `createChannel()`/`close()`; old `Connection`-typed code does not compile against `@types/amqplib@0.10.8` for v2. The SDK and IdP drivers both use `ChannelModel`.
 13. **Express 5 moved the router** from `app._router` to `app.router` — the SDK's catalog scanner reads `expressApp.router?.stack ?? expressApp?._router?.stack` to work on both.
 14. **`isolatedModules` forbids re-exporting types without `export type`**, and decorated constructor signatures must import types via `import type` — plain value re-exports of interfaces fail the SDK build.
+15. **Inline `import('…')` types vanish from emitted decorator metadata** — `constructor(x: import('pkg').Thing)` compiles to `Object` in `design:paramtypes`, which Nest cannot resolve at runtime. Value-import the class and type the parameter with the imported name. Same class of bug: a plain (un-decorated) options-object constructor parameter on a guard registered as a class provider surfaces as an unresolvable `?` — inject it through an `@Inject(SYMBOL)` token instead (see `IamGuard` + `IAM_GUARD_OPTIONS`).
+16. **Vite's package `types` condition splits module graphs in vitest** — a TS spec importing `@idp/iam-sdk` resolves to the SDK's **src/** while the compiled app under test uses **dist/**: two `Symbol()` tokens, so `overrideProvider`/DI silently miss. Cross-package e2e specs must import everything by relative path into `libs/*/dist` (or the IdP's `dist`) — never via package names. Related: importing the IdP's compiled `dist/foo.js` from a spec makes vitest follow its source maps and fail on internal relative `.js` specifiers; a local factory module that `await import()`s the dist keeps the chain on plain Node resolution (`apps/inventory-demo/test/idp-app.factory.ts`).
+17. **Test-suite files must match their vitest `include` exactly** — `demo.e2e-spec.ts` does NOT match `**/*.spec.ts` (tinyglobby is literal about the `.spec.ts` suffix). Use `**/*.e2e-spec.ts` for e2e suites, mirroring the root config. And suites sharing the dev SQLite db must reset shared rows (catalog statuses, grants) at the top — several 500s/`expected pending` failures were stale state from a previous suite's run, not code bugs.
 
 ## Phase 3 verification (SDK)
 
@@ -124,12 +129,39 @@ SDK unit + integration suite (`cd libs/iam-sdk && npm test` — 23 passing):
 Cross-implementation interop (`node scripts/sdk-idp-interop.mjs` — all ✅):
 SDK-signed catalog sync / runtime binding / revocation envelopes are accepted by the IdP's verifier; canonical JSON implementations agree; tampered envelopes rejected. Plus: the **compiled** SDK package (`@idp/iam-sdk`, workspace-linked) signs envelopes the **compiled** IdP accepts — and the IdP's own e2e suite now includes 2 tests where the real SDK package drives the running IdP end-to-end (catalog sync → pending; runtime binding → `svc:inventory` grant after the admin approves the entry).
 
+## Phase 3 exit demo: `apps/inventory-demo` (full-stack e2e, 9/9)
+
+A real client service whose entire IAM surface is `src/app.config.ts` +
+`@RequireClaim` decorators — the Phase 3 exit criteria verbatim. The suite
+boots the compiled IdP (reproducing `main.ts`'s provider mount) and the
+compiled demo in one process, wired by a bridge driver (demo's BrokerDriver
+implementation: IdP outbound → demo deny-cache; demo outbound → IdP
+consumer). Verified scenarios:
+
+1. Catalog scan: the demo's `@RequireClaim` routes land **pending** in the IdP
+2. Admin approves → structured tree (products create/delete/list, reports
+   export/view, team promote), nothing left pending
+3. Login round-trip THROUGH the demo: `/api/auth/login` → IdP `/oidc/auth`
+   (PKCE S256 + resource + auto `prompt=consent`) → interaction → callback →
+   code exchange → access + refresh tokens
+4. The AT carries `claims[]` + `sid` for the demo's resource
+5. Enforcement: products 200 with covering grant, anonymous 401
+6. Claims lifecycle: revoke the service-level grant → SAME token still 200
+   (claims embedded at issue time) → refresh → 403 → restore
+7. **Session revoke → deny-cache**: IdP `iam.session.revoked` crosses the
+   bridge, the still-valid JWT dies on its next request (401)
+8. Event B: the demo's `/api/team/promote` publishes the signed binding, the
+   IdP records it as `svc:inventory`
+9. IdP discovery sanity on the live app
+
 ## Sandbox verification summary
 
-- `npm run build` → 0 errors (root)
-- `cd libs/iam-sdk && npx tsc -p tsconfig.json` → 0 errors (SDK)
+- `npm run build` → 0 errors (root; workspaces excluded from root tsc)
+- `cd libs/iam-sdk && npx tsc -p tsconfig.json` → 0 errors; `npm test` → 23/23
+- `cd apps/inventory-demo && npx tsc -p tsconfig.json` → 0 errors; `npm test` → 9/9
 - `npm run lint` → 0 errors (2 pre-existing warnings in template files)
-- `npm run test` → 28/28 unit tests (broker contracts + SDK suite picked up by root vitest)
-- `npm run test:e2e` → 19/19 passed (guard, broker consumers, revocation flow, approval workflow, real-SDK interop)
-- `scripts/e2e-login-flow.mjs` → **all 17 assertions passed**, including the full refresh lifecycle (rotation, replay rejection, family revocation)
+- `npm run test` → 20/20 unit tests (broker contracts + SDK suite via root vitest)
+- `npm run test:e2e` → 19/19 (guard, broker consumers, revocation flow, approval workflow, real-SDK interop)
+- **Cross-suite idempotency**: root e2e → demo e2e → root e2e → demo e2e, alternating — 19/19, 9/9, 19/19, 9/9
+- `scripts/e2e-login-flow.mjs` → all 17 assertions passed (refresh lifecycle: rotation, replay rejection, family revocation)
 - `scripts/sdk-idp-interop.mjs` → all 4 checks ✅

@@ -93,6 +93,7 @@
     }
   },
   "workspaces": [
-    "libs/*"
+    "libs/*",
+    "apps/*"
   ]
 }

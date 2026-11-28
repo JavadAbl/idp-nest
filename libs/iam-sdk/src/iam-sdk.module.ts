@@ -1,7 +1,8 @@
 import { DynamicModule, Module, Provider } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { DenyCacheService } from './deny-cache.service.js';
-import { IamGuard } from './iam.guard.js';
+import { IamGuard, IAM_GUARD_OPTIONS } from './iam.guard.js';
+import type { IamGuardOptions } from './iam.guard.js';
 import { IamOidcClientService } from './oidc-client.service.js';
 import type { IamOidcClientOptions } from './oidc-client.service.js';
 import { IamBrokerService } from './broker/broker.service.js';
@@ -50,15 +51,16 @@ export class IamSdkModule {
       Reflector,
       DenyCacheService,
       {
-        provide: IamGuard,
-        inject: [DenyCacheService, Reflector],
-        useFactory: (denyCache: DenyCacheService, reflector: Reflector) =>
-          new IamGuard(denyCache, reflector, {
-            issuer: options.issuer,
-            audience: options.resource,
-            jwksUrl: new URL('/oidc/jwks', options.issuer).toString(),
-          }),
+        provide: IAM_GUARD_OPTIONS,
+        useValue: {
+          issuer: options.issuer,
+          audience: options.resource,
+          jwksUrl: new URL('/oidc/jwks', options.issuer).toString(),
+        } satisfies IamGuardOptions,
       },
+      // Class provider: both @UseGuards(IamGuard) and app.get(IamGuard)
+      // resolve through the injector (options arrive via @Inject token).
+      IamGuard,
       {
         provide: IamOidcClientService,
         useFactory: () => new IamOidcClientService(options),
@@ -89,6 +91,7 @@ export class IamSdkModule {
       exports: [
         DenyCacheService,
         IamGuard,
+        IAM_GUARD_OPTIONS, // @UseGuards(IamGuard) resolves in the HOST module's injector
         IamOidcClientService,
         IamBrokerService,
         CatalogScannerService,
