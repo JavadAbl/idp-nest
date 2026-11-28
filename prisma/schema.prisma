@@ -11,7 +11,109 @@ datasource db {
   provider = "sqlite"
 }
 
+// ─────────────────────────────────────────────────────────────
+// Identity — canonical users (docs/03, docs/06)
+// ─────────────────────────────────────────────────────────────
+
+/// Canonical user — the JWT "sub". One row per human, regardless of source.
 model User {
-  id   Int    @id() @default(autoincrement())
-  name String
+  id          String    @id @default(uuid())
+  source      String // 'ad' | 'local'
+  externalId  String? // AD objectSid; null for local
+  username    String    @unique
+  email       String?
+  displayName String?
+  status      String    @default("active") // active | disabled
+  createdBy   String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  localCredential LocalCredential?
+  grants          Grant[]
+  sessions        Session[]
+
+  @@unique([source, externalId])
+}
+
+/// Credentials for source='local' users only. argon2id, never plaintext.
+model LocalCredential {
+  userId         String    @id
+  passwordHash   String
+  mustChangePw   Boolean   @default(true)
+  failedAttempts Int       @default(0)
+  lockedUntil    DateTime?
+  changedAt      DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id])
+}
+
+// ─────────────────────────────────────────────────────────────
+// Claims catalog & grants (docs/04)
+// ─────────────────────────────────────────────────────────────
+
+/// The action catalog published by services (Phase 2: via broker; seeded for now).
+model ClaimCatalogEntry {
+  id         String    @id @default(uuid())
+  key        String    @unique // 'inventory.products.delete'
+  service    String
+  controller String
+  action     String
+  title      String?
+  status     String    @default("approved") // pending | approved | retired
+  syncedAt   DateTime  @default(now())
+  approvedBy String?
+  approvedAt DateTime?
+}
+
+/// Admin-granted claims. Raw grant strings ('service' | 'service.controller' | full key).
+/// No FK to the catalog: service/controller-level grants have no catalog row —
+/// validity is enforced at grant time against the catalog (claims.service.ts).
+model Grant {
+  id        String   @id @default(uuid())
+  userId    String
+  claimKey  String
+  grantedBy String // admin user id | 'svc:<service>' (Phase 2 broker events)
+  reason    String?
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@unique([userId, claimKey])
+  @@index([userId])
+}
+
+// ─────────────────────────────────────────────────────────────
+// OIDC clients & session registry (docs/05)
+// ─────────────────────────────────────────────────────────────
+
+/// Registered relying services. Pairs an OIDC client with its claims namespace.
+/// URI lists are JSON-encoded strings (SQLite dev has no scalar lists — docs/06).
+model OidcClient {
+  id                     String   @id @default(uuid())
+  clientId               String   @unique
+  clientName             String
+  clientSecret           String
+  redirectUris           String // JSON array of strings
+  postLogoutRedirectUris String   @default("[]") // JSON array of strings
+  serviceNamespace       String   @unique // 'inventory' — claims audience & namespace
+  createdAt              DateTime @default(now())
+}
+
+/// The "who's logged in" registry (docs/05).
+model Session {
+  id            String    @id // oidc-provider session uid
+  userId        String
+  status        String    @default("active") // active | revoked | expired
+  clientIds     String    @default("[]") // JSON array of clientIds
+  ip            String?
+  userAgent     String?
+  createdAt     DateTime  @default(now())
+  lastRefreshAt DateTime  @default(now())
+  expiresAt     DateTime
+  revokedBy     String?
+  revokedAt     DateTime?
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@index([userId, status])
 }

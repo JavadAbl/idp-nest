@@ -4,21 +4,31 @@ import { LoggerModule } from 'nestjs-pino';
 import { appConfig, appConfigValidationSchema } from '#common/config/configs/app.config.js';
 import { databaseConfig, databaseConfigValidationSchema } from '#common/config/configs/database.config.js';
 import { loggerConfig, loggerConfigValidationSchema } from '#common/config/configs/logger.config.js';
+import { oidcConfig, oidcConfigValidationSchema } from '#common/config/configs/oidc.config.js';
+import { redisConfig, redisConfigValidationSchema } from '#common/config/configs/redis.config.js';
+import { ldapConfig, ldapConfigValidationSchema } from '#common/config/configs/ldap.config.js';
 import { getLoggerAsyncConfig } from '#common/libs/pino/pino.config.js';
 import { Configs } from '#common/config/config.type.js';
 import Joi from 'joi';
 import { UserModule } from '#modules/user/user.module.js';
 import { PrismaModule } from '#common/infrastructure/database/prisma.module.js';
+import { OidcModule } from '#common/libs/oidc/oidc.module.js';
+import { IdentityModule } from '#modules/identity/identity.module.js';
+import { ClaimsModule } from '#modules/claims/claims.module.js';
+import { SessionModule } from '#modules/session/session.module.js';
 
 @Module({
   imports: [
     ConfigModule.forRoot({
       isGlobal: true,
-      load: [appConfig, databaseConfig, loggerConfig],
+      load: [appConfig, databaseConfig, loggerConfig, oidcConfig, redisConfig, ldapConfig],
       validationSchema: Joi.object({
         ...appConfigValidationSchema,
         ...databaseConfigValidationSchema,
         ...loggerConfigValidationSchema,
+        ...oidcConfigValidationSchema,
+        ...redisConfigValidationSchema,
+        ...ldapConfigValidationSchema,
       }),
       validationOptions: {
         libraryOptions: {
@@ -31,11 +41,17 @@ import { PrismaModule } from '#common/infrastructure/database/prisma.module.js';
     LoggerModule.forRootAsync({
       imports: [ConfigModule],
       inject: [ConfigService],
-      useFactory: (config: ConfigService<Configs, true>) => getLoggerAsyncConfig(config),
+      useFactory: (configService: ConfigService<Configs, true>) => getLoggerAsyncConfig(configService),
     }),
 
     PrismaModule,
+
+    // Order matters: OidcModule's factory injects Claims + Users contracts.
+    ClaimsModule,
     UserModule,
+    IdentityModule,
+    SessionModule,
+    OidcModule,
   ],
   controllers: [],
   providers: [],

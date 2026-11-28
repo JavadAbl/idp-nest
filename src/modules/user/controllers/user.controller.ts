@@ -1,71 +1,70 @@
-import { GetManyQuery, GetManyQueryType } from '#common/dto/request/get-many-query.js';
 import {
   Controller,
   Get,
   Post,
+  Patch,
   Body,
   Param,
   Query,
   HttpCode,
   HttpStatus,
-  ParseIntPipe,
-  Patch,
-  Delete,
 } from '@nestjs/common';
-import {
-  ApiTags,
-  ApiOperation,
-  ApiOkResponse,
-  ApiCreatedResponse,
-  ApiNoContentResponse,
-  ApiExtraModels,
-} from '@nestjs/swagger';
+import { ApiTags, ApiOperation, ApiOkResponse, ApiCreatedResponse } from '@nestjs/swagger';
+import { plainToInstance } from 'class-transformer';
 import { UserDto } from '../dto/response/user.dto.js';
-import { ApiGetManyResponse, GetManyReply } from '#common/dto/response/get-many-reply.js';
-import { UserService } from '../services/user.service.js';
-import { UserCreateDto } from '../dto/request/user-create.dto.js';
+import { UserCreateLocalDto } from '../dto/request/user-create.dto.js';
 import { UserUpdateDto } from '../dto/request/user-update.dto.js';
+import { UsersService } from '../services/user.service.js';
+import { GetManyReply } from '#common/dto/response/get-many-reply.js';
+import { GetManyQuery } from '#common/dto/request/get-many-query.js';
 
+/**
+ * Admin user management (docs/03). In Phase 1 these endpoints are protected by
+ * network position / a bootstrap admin token; the idp.admin.* claims guard
+ * lands with the claims module's admin surface (Phase 2).
+ */
 @ApiTags('Users')
 @Controller('Users')
 export class UserController {
-  constructor(private readonly userService: UserService) {}
+  constructor(private readonly usersService: UsersService) {}
 
   @Get()
-  @ApiOperation({ summary: 'Retrieve a paginated list of users' })
-  @ApiExtraModels(UserDto)
-  @ApiGetManyResponse(UserDto)
+  @ApiOperation({ summary: 'List canonical users (admin)' })
   userGetMany(@Query() query: GetManyQuery): Promise<GetManyReply<UserDto>> {
-    return this.userService.userGetMany(query as GetManyQueryType<'User'>);
+    return this.usersService.userGetMany({ page: query.page, pageSize: query.pageSize, search: query.search }).then(
+      ({ items, totalCount }) => ({
+        totalCount,
+        items: plainToInstance(UserDto, items, { excludeExtraneousValues: false }),
+      }),
+    );
   }
 
   @Get(':userId')
-  @ApiOperation({ summary: 'Retrieve a single user by ID' })
+  @ApiOperation({ summary: 'Get a single user by id (admin)' })
   @ApiOkResponse({ description: 'Successfully retrieved user', type: UserDto })
-  userGetById(@Param('userId', ParseIntPipe) id: number): Promise<UserDto> {
-    return this.userService.userGetById(id);
+  async userGetById(@Param('userId') id: string): Promise<UserDto> {
+    const user = await this.usersService.userGetById(id);
+    return plainToInstance(UserDto, user, { excludeExtraneousValues: false });
   }
 
   @Post()
   @HttpCode(HttpStatus.CREATED)
-  @ApiOperation({ summary: 'Create a new user' })
-  @ApiCreatedResponse({ description: 'User successfully created', type: Number })
-  userCreate(@Body() payload: UserCreateDto): Promise<number> {
-    return this.userService.userCreate(payload);
+  @ApiOperation({ summary: 'Create a local (non-AD) user (admin)' })
+  @ApiCreatedResponse({ description: 'User successfully created', type: UserDto })
+  async userCreate(@Body() payload: UserCreateLocalDto): Promise<UserDto> {
+    // createdBy: 'bootstrap-admin' until the admin claims guard lands (Phase 2)
+    const user = await this.usersService.userCreateLocal({ ...payload, createdBy: 'bootstrap-admin' });
+    return plainToInstance(UserDto, user, { excludeExtraneousValues: false });
   }
 
   @Patch(':userId')
-  @ApiOperation({ summary: 'Partially update an existing user' })
-  @ApiOkResponse({ description: 'User successfully updated' })
-  userUpdate(@Param('userId', ParseIntPipe) id: number, @Body() payload: UserUpdateDto): Promise<void> {
-    return this.userService.userUpdate(id, payload);
-  }
-
-  @Delete(':userId')
-  @HttpCode(HttpStatus.NO_CONTENT)
-  @ApiOperation({ summary: 'Delete a user' })
-  @ApiNoContentResponse({ description: 'User successfully deleted' })
-  userDelete(@Param('userId', ParseIntPipe) id: number, @Body() payload: UserUpdateDto): Promise<void> {
-    return this.userService.userDelete(id, payload);
+  @ApiOperation({ summary: 'Update a user: status / password reset (admin)' })
+  async userUpdate(@Param('userId') id: string, @Body() payload: UserUpdateDto): Promise<void> {
+    if (payload.status) {
+      await this.usersService.userSetStatus(id, payload.status, 'bootstrap-admin');
+    }
+    if (payload.password) {
+      await this.usersService.userChangeLocalPassword(id, payload.password, true);
+    }
   }
 }

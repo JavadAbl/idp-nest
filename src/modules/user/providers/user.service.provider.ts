@@ -1,13 +1,51 @@
 import { Injectable } from '@nestjs/common';
-import { UserRepository } from '../repositories/user.repository.js';
-import { UserServiceContract } from '../contracts/user-service.contract.js';
-import { User } from '#common/infrastructure/database/generated/prisma/client.js';
+import { UsersServiceContract } from '../contracts/user-service.contract.js';
+import { UsersService } from '../services/user.service.js';
 
+/** The contract binds to the concrete service directly (same module; docs/07). */
 @Injectable()
-export class UserProvider implements UserServiceContract {
-  constructor(private readonly userRep: UserRepository) {}
+export class UsersProvider extends UsersServiceContract {
+  constructor(private readonly usersService: UsersService) {
+    super();
+  }
 
-  userGetById(id: number): Promise<User | null> {
-    return this.userRep.findUnique({ where: { id } });
+  userGetById(id: string) {
+    return this.usersService.userGetById(id);
+  }
+
+  userFindLocalByUsername(username: string) {
+    return this.usersService.userFindLocalByUsername(username);
+  }
+
+  userFindLocalByUsernameWithCredential(username: string) {
+    return this.usersService.userFindLocalByUsernameWithCredential(username);
+  }
+
+  userEnsureCanonicalFromAd(identity: Parameters<UsersService['userEnsureCanonicalFromAd']>[0]) {
+    return this.usersService.userEnsureCanonicalFromAd(identity);
+  }
+
+  userCreateLocal(payload: Parameters<UsersService['userCreateLocal']>[0]) {
+    return this.usersService.userCreateLocal(payload);
+  }
+
+  userChangeLocalPassword(userId: string, newPassword: string, mustChange: boolean) {
+    return this.usersService.userChangeLocalPassword(userId, newPassword, mustChange);
+  }
+
+  userRecordLocalFailure(username: string) {
+    return this.usersService.userRecordLocalFailure(username);
+  }
+
+  userResetLocalFailures(userId: string) {
+    return this.usersService.userResetLocalFailures(userId);
+  }
+
+  userSetStatus(userId: string, status: 'active' | 'disabled', actor: string) {
+    return this.usersService.userSetStatus(userId, status, actor);
+  }
+
+  userGetMany(query: Parameters<UsersService['userGetMany']>[0]) {
+    return this.usersService.userGetMany(query);
   }
 }

@@ -8,9 +8,11 @@ import { INestApplication, Logger, ValidationPipe } from '@nestjs/common';
 import { Logger as PinoLogger } from 'nestjs-pino';
 import { i18nValidationErrorFactory } from 'nestjs-i18n';
 import chalk from 'chalk';
+import type { Provider } from 'oidc-provider';
 import { AppConfigs, isDev, isProd } from '#common/config/configs/app.config.js';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { Configs } from '#common/config/config.type.js';
+import { OIDC_PROVIDER } from '#common/libs/oidc/oidc.module.js';
 
 const logger = new Logger('Bootstrap');
 
@@ -23,17 +25,20 @@ async function bootstrap() {
   app.set('query parser', 'extended');
 
   const configService = app.get(ConfigService<Configs, true>);
+  const provider = app.get<Provider>(OIDC_PROVIDER);
 
   // =========================================================
-  // configure swagger
+  // configure swagger (admin API only — the OIDC endpoints have
+  // their own discovery document at /oidc/.well-known/openid-configuration)
   // =========================================================
   if (!isProd()) {
     const swaggerConfig = new DocumentBuilder()
-      .setTitle('My API')
-      .setDescription('API documentation for my NestJS app')
+      .setTitle('idp-nest Admin API')
+      .setDescription('Central SSO IdP — admin surface (users, claims, sessions)')
       .setVersion('1.0')
-      .addTag('cats')
-      .addBearerAuth() // if you use JWT auth
+      .addTag('Users')
+      .addTag('Claims')
+      .addTag('Sessions')
       .build();
 
     const documentFactory = () => SwaggerModule.createDocument(app, swaggerConfig);
@@ -51,11 +56,35 @@ async function bootstrap() {
     app.use(compression());
     app.use(helmet());
   }
+
+  // ======================================================
+  // oidc-provider mount (Koa app → Express bridge, docs/02, docs/07)
+  //
+  // `provider.callback()` returns a Node (req, res) handler. IMPORTANT: it is
+  // mounted BEFORE the Nest router and on its own /oidc prefix, so the
+  // interaction cookie paths (path-scoped to the interactions.url destination)
+  // resolve inside the provider's own URL space.
+  // ======================================================
+  const httpAdapter = app.getHttpAdapter();
+  const providerHandler = provider.callback();
+  httpAdapter.use('/oidc', (req: any, res: any) => {
+    // Rewrite the URL the Koa app sees: strip the /oidc mount prefix so the
+    // provider's routes (/auth, /token, /.well-known/…) match their defaults
+    // and issuer-derived URLs stay consistent.
+    req.url = req.url.replace(/^\/oidc/, '') || '/';
+    providerHandler(req, res);
+  });
+
   // =====================================================
   // configure global pipes, filters, interceptors
   // =====================================================
   const globalPrefix = 'api';
-  app.setGlobalPrefix(globalPrefix);
+  app.setGlobalPrefix(globalPrefix, {
+    // Login interaction routes live at /interaction/:uid — exactly where the
+    // interactions.url points and where the interaction cookie is path-scoped.
+    // Admin controllers stay under /api.
+    exclude: ['interaction/:uid', 'interaction/:uid/password'],
+  });
 
   app.useGlobalPipes(
     new ValidationPipe({
@@ -67,8 +96,6 @@ async function bootstrap() {
       exceptionFactory: i18nValidationErrorFactory,
     }),
   );
-
-  // app.useGlobalFilters(new I18nValidationExceptionFilter({ detailedErrors: false }));
 
   // =========================================================
   // configure shutdown hooks
@@ -84,23 +111,22 @@ async function bootstrap() {
     await gracefulShutdown(app, 'SIGTERM');
   });
 
-  // useContainer(app.select(AppModule), { fallbackOnErrors: true });
-
   const port = configService.get<AppConfigs>('app').port;
 
   await app.listen(port);
 
-  const appUrl = `http://localhost:${port}/${globalPrefix}`;
+  const appUrl = `http://localhost:${port}`;
 
   logger.log(`==========================================================`);
-  logger.log(`🚀 Application is running on: ${chalk.green(appUrl)}`);
-
+  logger.log(`🚀 IdP is running on: ${chalk.green(appUrl)}`);
+  logger.log(`🔑 OIDC discovery:    ${chalk.green(`${appUrl}/oidc/.well-known/openid-configuration`)}`);
+  logger.log(`🔐 Login page:        ${chalk.green(`${appUrl}/interaction/:uid`)}`);
   logger.log(`==========================================================`);
 
   if (!isProd()) {
-    const swaggerUrl = `http://localhost:${port}/doc`;
+    const swaggerUrl = `${appUrl}/api`;
     logger.log(`==========================================================`);
-    logger.log(`📑 Swagger is running on: ${chalk.green(swaggerUrl)}`);
+    logger.log(`📑 Swagger (admin) is running on: ${chalk.green(swaggerUrl)}`);
   }
 
   async function gracefulShutdown(app: INestApplication, code: string) {

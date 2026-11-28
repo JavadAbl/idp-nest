@@ -1,8 +1,13 @@
-import { IsString, MaxLength, Length, IsOptional, IsBoolean } from 'class-validator';
+import { IsString, IsOptional, MaxLength, IsIn, MinLength } from 'class-validator';
 
 export class UserUpdateDto {
   @IsString()
+  @IsIn(['active', 'disabled'])
+  status?: 'active' | 'disabled';
+
   @IsOptional()
-  @MaxLength(100)
-  name?: string;
+  @IsString()
+  @MinLength(10)
+  @MaxLength(128)
+  password?: string; // admin reset (local users only)
 }

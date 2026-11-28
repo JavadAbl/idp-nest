@@ -1,0 +1,59 @@
+# Dev environment for idp-nest (docs/02, docs/09 Phase 0):
+# Redis + RabbitMQ + a Samba AD DC that behaves like a real domain controller
+# (real LDAP + Kerberos), so the full login flow is testable without touching
+# production AD.
+#
+#   docker compose -f compose.dev.yml up -d
+#
+# Then point .env at the containers:
+#   LDAP_URL=ldaps://localhost:6360
+#   LDAP_USER_BASE=DC=corp,DC=local
+#   LDAP_UPN_DOMAIN=corp.local
+#   IDENTITY_DEV_MODE=false
+#   REDIS_URL=redis://localhost:6379
+
+services:
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - '6379:6379'
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  rabbitmq:
+    image: rabbitmq:4-management-alpine
+    restart: unless-stopped
+    ports:
+      - '5672:5672' # AMQP
+      - '15672:15672' # management UI (guest/guest)
+    healthcheck:
+      test: ['CMD', 'rabbitmq-diagnostics', '-q', 'ping']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Samba AD DC — dev domain CORP.LOCAL.
+  # Admin password: set SAMBA_PASSWORD below (min 8 chars, not weak).
+  # Create a test user after first boot:
+  #   docker exec -it samba-ad-dc samba-tool user create jdoe 'domain-password-123'
+  samba-ad-dc:
+    image: dockurr/samba-ad-dc:latest
+    container_name: samba-ad-dc
+    restart: unless-stopped
+    environment:
+      DOMAIN: CORP
+      DOMAIN_DNS: corp.local
+      ADMIN_PASS: ${SAMBA_PASSWORD:-S3cretPass!}
+    ports:
+      - '6360:636' # LDAPS (mapped to avoid clashing with host LDAP)
+    cap_add:
+      - SYS_ADMIN
+      - NET_ADMIN
+    tmpfs:
+      - /run
+      - /var/cache/samba
+      - /var/lib/samba/private

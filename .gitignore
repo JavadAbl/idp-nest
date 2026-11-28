@@ -8,6 +8,9 @@
 *.db
 *.zip
 
+# Signing keys — never commit (docs/08)
+jwks.json
+
 tsconfig.build.tsbuildinfo
 
 # Logs

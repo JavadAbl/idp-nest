@@ -1,0 +1,32 @@
+import { Controller, Get, Post, Delete, Param, Body, HttpCode, HttpStatus } from '@nestjs/common';
+import { ApiTags, ApiOperation } from '@nestjs/swagger';
+import { ClaimsServiceContract } from '../contracts/claims-service.contract.js';
+
+@ApiTags('Claims')
+@Controller('users/:userId/claims')
+export class GrantController {
+  constructor(private readonly claimsService: ClaimsServiceContract) {}
+
+  @Get()
+  @ApiOperation({ summary: "Raw grants of a user (admin)" })
+  claimsListForUser(@Param('userId') userId: string) {
+    return this.claimsService.claimsListForUser(userId);
+  }
+
+  @Post()
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({ summary: 'Grant a claim at any level: service | service.controller | full key' })
+  async claimGrant(
+    @Param('userId') userId: string,
+    @Body() body: { claimKey: string; reason?: string },
+  ): Promise<void> {
+    await this.claimsService.claimGrant(userId, body.claimKey, 'bootstrap-admin', body.reason);
+  }
+
+  @Delete(':claimKey')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({ summary: 'Revoke a grant' })
+  async claimRevoke(@Param('userId') userId: string, @Param('claimKey') claimKey: string): Promise<void> {
+    await this.claimsService.claimRevoke(userId, claimKey);
+  }
+}

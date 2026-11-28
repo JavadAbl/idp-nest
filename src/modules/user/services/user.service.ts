@@ -1,50 +1,180 @@
-import {
-  BadRequestException,
-  ForbiddenException,
-  Inject,
-  Injectable,
-  UnauthorizedException,
-} from '@nestjs/common';
-import { plainToInstance } from 'class-transformer';
-import { UserDto } from '../dto/response/user.dto.js';
-import { UserUpdateDto } from '../dto/request/user-update.dto.js';
-import { UserCreateDto } from '../dto/request/user-create.dto.js';
-import { GetManyReply } from '#common/dto/response/get-many-reply.js';
-import { GetManyQueryType } from '#common/dto/request/get-many-query.js';
+import { Injectable, ConflictException } from '@nestjs/common';
 import { UserRepository } from '../repositories/user.repository.js';
-import { buildFindManyArgs } from '#common/utils/prisma-util.js';
+import { UsersServiceContract } from '../contracts/user-service.contract.js';
+import { User } from '#common/infrastructure/database/generated/prisma/client.js';
+import { hashPassword } from '#common/utils/password.js';
+
+/** Local lockout policy mirrors AD: 5 attempts, 15-minute lockout (docs/08). */
+const MAX_FAILED_ATTEMPTS = 5;
+const LOCKOUT_MS = 15 * 60 * 1000;
 
 @Injectable()
-export class UserService {
-  constructor(private readonly userRep: UserRepository) {}
-
-  async userGetById(id: number): Promise<UserDto> {
-    const user = await this.userRep.findAndCheckExistsBy({ where: { id } }, 'id', id);
-    return plainToInstance(UserDto, user);
+export class UsersService extends UsersServiceContract {
+  constructor(private readonly userRep: UserRepository) {
+    super();
   }
 
-  async userGetMany(query: GetManyQueryType<'User'>): Promise<GetManyReply<UserDto>> {
-    const predicate = buildFindManyArgs(query, { searchableFields: ['name'] });
-    const { items, totalCount } = await this.userRep.findMany(predicate);
+  async userGetById(id: string): Promise<User | null> {
+    return this.userRep.findUnique({ where: { id } });
+  }
+
+  async userFindLocalByUsername(username: string): Promise<User | null> {
+    return this.userRep.findUnique({ where: { username } });
+  }
+
+  /** User with the local credential included (login path). */
+  async userFindLocalByUsernameWithCredential(username: string) {
+    return this.userRep.findUnique({ where: { username }, include: { localCredential: true } });
+  }
+
+  async userEnsureCanonicalFromAd(identity: {
+    externalId: string;
+    username: string;
+    email?: string;
+    displayName?: string;
+  }): Promise<User> {
+    const existing = await this.userRep.findUnique({
+      where: { source_externalId: { source: 'ad', externalId: identity.externalId } },
+    });
+    if (existing) {
+      // Keep profile fresh from AD on every login.
+      if (
+        existing.email !== identity.email ||
+        existing.displayName !== identity.displayName ||
+        existing.username !== identity.username
+      ) {
+        return this.userRep.update({
+          where: { id: existing.id },
+          data: {
+            username: identity.username,
+            email: identity.email,
+            displayName: identity.displayName,
+          },
+        });
+      }
+      return existing;
+    }
+
+    // First AD login for this objectSid — create. A username collision with a
+    // local account is a hard error (admin must resolve it).
+    const byUsername = await this.userRep.findUnique({ where: { username: identity.username } });
+    if (byUsername) {
+      throw new ConflictException(
+        `username '${identity.username}' already exists as a ${byUsername.source} user`,
+      );
+    }
+
+    return this.userRep.create({
+      data: {
+        source: 'ad',
+        externalId: identity.externalId,
+        username: identity.username,
+        email: identity.email,
+        displayName: identity.displayName,
+        status: 'active',
+      },
+    });
+  }
+
+  async userCreateLocal(payload: {
+    username: string;
+    password: string;
+    email?: string;
+    displayName?: string;
+    createdBy: string;
+  }): Promise<User> {
+    await this.userRep.checkDuplicateBy(
+      { where: { username: payload.username } },
+      'username',
+      payload.username,
+    );
+
+    const passwordHash = await hashPassword(payload.password);
+    return this.userRep.create({
+      data: {
+        source: 'local',
+        username: payload.username,
+        email: payload.email,
+        displayName: payload.displayName,
+        status: 'active',
+        createdBy: payload.createdBy,
+        localCredential: {
+          create: { passwordHash, mustChangePw: true },
+        },
+      },
+    });
+  }
+
+  async userChangeLocalPassword(userId: string, newPassword: string, mustChange: boolean): Promise<void> {
+    const user = await this.userRep.findAndCheckExistsBy({ where: { id: userId } }, 'id', userId);
+    if (user.source !== 'local') {
+      throw new ConflictException('password operations exist only for local users (docs/03)');
+    }
+    const passwordHash = await hashPassword(newPassword);
+    await this.userRep.prismaClient.localCredential.update({
+      where: { userId },
+      data: {
+        passwordHash,
+        mustChangePw: mustChange,
+        changedAt: new Date(),
+        failedAttempts: 0,
+        lockedUntil: null,
+      },
+    });
+  }
+
+  async userRecordLocalFailure(username: string): Promise<'locked' | 'failed' | 'not-found'> {
+    const user = await this.userFindLocalByUsernameWithCredential(username);
+    if (!user?.localCredential) return 'not-found';
+
+    const cred = user.localCredential;
+    const failedAttempts = cred.failedAttempts + 1;
+    const lockedUntil =
+      failedAttempts >= MAX_FAILED_ATTEMPTS ? new Date(Date.now() + LOCKOUT_MS) : cred.lockedUntil;
+
+    await this.userRep.prismaClient.localCredential.update({
+      where: { userId: user.id },
+      data: { failedAttempts, lockedUntil },
+    });
+
+    return lockedUntil ? 'locked' : 'failed';
+  }
+
+  async userResetLocalFailures(userId: string): Promise<void> {
+    await this.userRep.prismaClient.localCredential
+      .update({ where: { userId }, data: { failedAttempts: 0, lockedUntil: null } })
+      .catch(() => undefined); // no credential row for AD users — fine
+  }
+
+  async userSetStatus(userId: string, status: 'active' | 'disabled', _actor: string): Promise<void> {
+    const user = await this.userRep.findAndCheckExistsBy({ where: { id: userId } }, 'id', userId);
+    if (user.status === status) return;
+    await this.userRep.update({ where: { id: userId }, data: { status } });
+  }
+
+  async userGetMany(query: {
+    page?: number;
+    pageSize?: number;
+    search?: string;
+  }): Promise<{ items: User[]; totalCount: number }> {
+    const page = Math.max(query.page ?? 1, 1);
+    const pageSize = Math.min(query.pageSize ?? 20, 100);
+    const where = query.search
+      ? {
+          OR: [
+            { username: { contains: query.search } },
+            { email: { contains: query.search } },
+            { displayName: { contains: query.search } },
+          ],
+        }
+      : undefined;
+
+    const { items, totalCount } = await this.userRep.findMany({
+      where,
+      skip: (page - 1) * pageSize,
+      take: pageSize,
+      orderBy: { createdAt: 'desc' },
+    });
     return { items, totalCount };
-  }
-
-  async userCreate(payload: UserCreateDto): Promise<number> {
-    const { name } = payload;
-    await this.userRep.checkDuplicateBy({ where: { name } }, 'name', name);
-    const user = await this.userRep.create({ data: payload });
-    return user.id;
-  }
-
-  async userUpdate(userId: number, payload: UserUpdateDto): Promise<void> {
-    const { name } = payload;
-    await this.userRep.findAndCheckExistsBy({ where: { name } }, 'name', name);
-    await this.userRep.update({ data: payload, where: { id: userId } });
-  }
-
-  async userDelete(userId: number, payload: UserUpdateDto): Promise<void> {
-    const { name } = payload;
-    await this.userRep.findAndCheckExistsBy({ where: { name } }, 'name', name);
-    await this.userRep.remove({ data: payload, where: { id: userId } });
   }
 }
