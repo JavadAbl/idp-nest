@@ -18,6 +18,7 @@ export {
 export { RequireClaim, REQUIRE_CLAIM_META } from './require-claim.decorator.js';
 export { Public, PUBLIC_ROUTE_META } from './public.decorator.js';
 export { DenyCacheService } from './deny-cache.service.js';
+export { IamBackchannelController } from './iam-backchannel.controller.js';
 export { IamGuard, IAM_GUARD_OPTIONS } from './iam.guard.js';
 export type { IamGuardOptions, IamRequest, IamRequestContext } from './iam.guard.js';
 export { IamOidcClientService } from './oidc-client.service.js';

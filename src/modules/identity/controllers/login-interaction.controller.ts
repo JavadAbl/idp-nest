@@ -16,6 +16,8 @@ import { Inject } from '@nestjs/common';
 import type { Provider } from 'oidc-provider';
 import { OIDC_PROVIDER } from '#common/libs/oidc/oidc.module.js';
 import { IdentityResolverService } from '../services/identity-resolver.service.js';
+import { LoginThrottleService } from '#modules/security/services/login-throttle.service.js';
+import { SecurityEventService } from '#modules/security/services/security-event.service.js';
 import { UsersServiceContract } from '#modules/user/contracts/user-service.contract.js';
 
 /**
@@ -39,6 +41,8 @@ export class LoginInteractionController {
     @Inject(OIDC_PROVIDER) private readonly provider: Provider,
     private readonly resolver: IdentityResolverService,
     private readonly usersService: UsersServiceContract,
+    private readonly throttle: LoginThrottleService,
+    private readonly securityEvents: SecurityEventService,
   ) {}
 
   @Get(':uid')
@@ -57,20 +61,36 @@ export class LoginInteractionController {
   ): Promise<void> {
     await this.guardInteraction(uid, res);
     const { username, password } = body;
+    const ip = req.ip;
 
     if (!username || !password) {
       res.status(200).send(this.page(uid, 'Username and password are required.', null));
       return;
     }
 
+    // Locked out? Reject BEFORE any credential verification (docs/08: a
+    // locked account must not feed lockout counters to the AD domain).
+    try {
+      this.throttle.assertAllowed(username, ip);
+    } catch (err) {
+      res.status((err as { status: number }).status ?? 423).send(
+        this.page(uid, (err as { message?: string }).message ?? 'Too many attempts.', null),
+      );
+      return;
+    }
+
     let login: Awaited<ReturnType<IdentityResolverService['authenticate']>>;
     try {
       login = await this.resolver.authenticate(username, password);
-    } catch {
+    } catch (err) {
+      this.logger.error(`login failed for ${username}: ${String(err)}`);
       // Wrong credentials / disabled account — same message for both (docs/08).
+      await this.throttle.recordFailure(username, ip);
       res.status(200).send(this.page(uid, 'Invalid username or password.', null));
       return;
     }
+
+    this.throttle.recordSuccess(username, ip);
 
     if (login.mustChangePassword) {
       // Forced first-login change (local users only).
@@ -115,6 +135,13 @@ export class LoginInteractionController {
   }
 
   private async finishLogin(req: Request, res: Response, accountId: string): Promise<void> {
+    void this.securityEvents.record({
+      type: 'login_succeeded',
+      userId: accountId,
+      ip: req.ip,
+      detail: { userAgent: req.headers['user-agent'] ?? null },
+    });
+
     // With the consent prompt removed (internal IdP), the login interaction
     // must itself save a Grant carrying the requested OIDC + resource scopes —
     // normally done by the consent step. Without it the authorization fails

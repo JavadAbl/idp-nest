@@ -99,6 +99,10 @@ model OidcClient {
   /// HMAC-SHA256 key for signing broker events published by this service
   /// (docs/04 broker security rule 2). Null for services not on the broker yet.
   brokerKey              String?
+  /// JSON array of back-channel logout URIs (docs/05): on session revoke the
+  /// IdP POSTs a signed logout_token to each, so services kill their own
+  /// deny-cache entries even without a broker.
+  backchannelLogoutUris  String   @default("[]")
   createdAt              DateTime @default(now())
 }
 
@@ -135,4 +139,34 @@ model BrokerEvent {
 
   @@index([event, createdAt])
   @@index([direction, createdAt])
+}
+
+/// Security audit trail (docs/09 Phase 4): login failures and lockouts,
+/// session revocations, back-channel logout deliveries, group-rule syncs.
+/// Admin-readable via GET /api/security/events — "the audit trail shows
+/// the whole story".
+model SecurityEvent {
+  id        String   @id @default(cuid())
+  type      String // login_failed | login_locked | session_revoked | backchannel_logout | group_rules_applied
+  userId    String?
+  username  String?
+  ip        String?
+  detail    String   @default("{}") // JSON blob (client, reason, deliver results…)
+  createdAt DateTime @default(now())
+
+  @@index([type, createdAt])
+  @@index([userId, createdAt])
+}
+
+/// AD group → claim mapping rules (docs/03): a successful AD login applies
+/// every matching rule as a grant (provenance 'group-rule'). Rules replaced
+/// at login: auto-grants that no longer match are removed.
+model GroupClaimRule {
+  id         String   @id @default(cuid())
+  groupName  String // AD group name (CN) — matched case-insensitively
+  claimKey   String // full catalog key, e.g. inventory.products.list
+  approvedBy String
+  createdAt  DateTime @default(now())
+
+  @@unique([groupName, claimKey])
 }

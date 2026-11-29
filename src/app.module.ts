@@ -17,6 +17,7 @@ import { OidcModule } from '#common/libs/oidc/oidc.module.js';
 import { IdentityModule } from '#modules/identity/identity.module.js';
 import { ClaimsModule } from '#modules/claims/claims.module.js';
 import { SessionModule } from '#modules/session/session.module.js';
+import { SecurityModule } from '#modules/security/security.module.js';
 
 @Module({
   imports: [
@@ -49,6 +50,7 @@ import { SessionModule } from '#modules/session/session.module.js';
     PrismaModule,
 
     // Order matters: OidcModule's factory injects Claims + Users contracts.
+    SecurityModule,
     ClaimsModule,
     UserModule,
     IdentityModule,

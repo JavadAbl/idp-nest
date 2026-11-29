@@ -1,6 +1,6 @@
 # 10 — Implementation Status (Phase 0 + 1 + 2 + 3)
 
-Status as of 2026-11-28. Branch `dev`. **Phases 1–3 complete and verified, including the Phase 3 exit demo** (IdP e2e 19/19, SDK unit 23/23, demo full-stack 9/9, cross-implementation interop ✅, suites re-runnable in any order).
+Status as of 2026-11-29. Branch `dev`. **Phases 1–4 core complete and verified** — Phase 4 adds login throttling/lockout, the security audit trail, AD group→claim rules, back-channel logout (IdP push + SDK receiver) and the enriched session views (IdP e2e 25/25, SDK 23/23, demo 10/10, cross-implementation interop ✅, suites re-runnable in any order incl. the deliberately-locked state the Phase 4 suite leaves behind).
 
 ## What is implemented
 
@@ -27,7 +27,13 @@ Status as of 2026-11-28. Branch `dev`. **Phases 1–3 complete and verified, inc
 | **SDK wiring: `IamSdkModule.forRoot()` + `startIamCatalogSync()` — config-only service integration** | `libs/iam-sdk/src/iam-sdk.module.ts` | ✅ Phase 3 |
 | **Cross-implementation interop check (SDK signs ⇄ IdP verifies, both compiled)** | `scripts/sdk-idp-interop.mjs` | ✅ Phase 3 |
 | **Demo client service on the SDK (Phase 3 exit: login + enforced claims, config only)** | `apps/inventory-demo/` | ✅ Phase 3 |
-| **Demo full-stack e2e: compiled IdP + compiled demo, bridge driver, 9 scenarios** | `apps/inventory-demo/test/demo.e2e-spec.ts` | ✅ Phase 3 |
+| **Demo full-stack e2e: compiled IdP + compiled demo, bridge driver, 10 scenarios (incl. back-channel with the bridge detached)** | `apps/inventory-demo/test/demo.e2e-spec.ts` | ✅ Phase 3+4 |
+| **Login throttling + lockout (username@ip 5/5min → 15min lock; ip threshold 4×, NAT-friendly)** | `src/modules/security/services/login-throttle.service.ts` | ✅ Phase 4 |
+| **Security audit trail (login_failed/locked/succeeded, session_revoked, backchannel_logout, group_rules_applied) + admin reader** | `src/modules/security/`, GET `/api/security/events` | ✅ Phase 4 |
+| **AD group → claim mapping rules (applied at every AD login; stale auto-grants dropped; provenance 'group-rule')** | `src/modules/security/services/group-claim.service.ts`, `/api/security/group-rules` | ✅ Phase 4 |
+| **Back-channel logout: IdP signs ES256 logout_token, POSTs per registered URI; SDK receiver verifies + primes deny-cache** | `BackchannelLogoutService` + SDK `IamBackchannelController` | ✅ Phase 4 |
+| **Session views enriched (user, device, ip) + who's-online grouping; revoke now SWEEPS token families (failed refresh, docs/05)** | `SessionController` + registry grant sweep | ✅ Phase 4 |
+| **Phase 4 e2e: 6 scenarios (rules lifecycle, revoke sweep, audit, views, lockout-last)** | `test/phase4.e2e-spec.ts` | ✅ Phase 4 |
 | Session registry (who's online, revoke) wired to provider session destruction + broker publish | `src/modules/session/` | ✅ |
 | Admin API: users CRUD, claims/grants, sessions — all behind AdminGuard (+ Swagger at `/api`) | controllers | ✅ |
 | Seed: bootstrap admin, demo-service client, inventory catalog, `inventory` + `idp.admin` grants | `prisma/seed.ts` | ✅ |
@@ -115,6 +121,9 @@ Admin API: `http://localhost:3000/api` (Swagger UI in dev). Discovery: `http://l
 14. **`isolatedModules` forbids re-exporting types without `export type`**, and decorated constructor signatures must import types via `import type` — plain value re-exports of interfaces fail the SDK build.
 15. **Inline `import('…')` types vanish from emitted decorator metadata** — `constructor(x: import('pkg').Thing)` compiles to `Object` in `design:paramtypes`, which Nest cannot resolve at runtime. Value-import the class and type the parameter with the imported name. Same class of bug: a plain (un-decorated) options-object constructor parameter on a guard registered as a class provider surfaces as an unresolvable `?` — inject it through an `@Inject(SYMBOL)` token instead (see `IamGuard` + `IAM_GUARD_OPTIONS`).
 16. **Vite's package `types` condition splits module graphs in vitest** — a TS spec importing `@idp/iam-sdk` resolves to the SDK's **src/** while the compiled app under test uses **dist/**: two `Symbol()` tokens, so `overrideProvider`/DI silently miss. Cross-package e2e specs must import everything by relative path into `libs/*/dist` (or the IdP's `dist`) — never via package names. Related: importing the IdP's compiled `dist/foo.js` from a spec makes vitest follow its source maps and fail on internal relative `.js` specifiers; a local factory module that `await import()`s the dist keeps the chain on plain Node resolution (`apps/inventory-demo/test/idp-app.factory.ts`).
+18. **oidc-provider v9 event names** — model lifecycle events are `<snake_case(kind)>.<saved|issued|destroyed>` and pass ONLY the model (no ctx): `access_token.issued`, `refresh_token.issued`, `session.saved`. Use model fields (`sessionUid`, `clientId`, `accountId`) directly — there is no `token.issued` and no `ctx.oidc`. Static token-family revocation is `provider.<Model>.revokeByGrantId(grantId)` (there is no `provider.Grant.revoke`).
+19. **The provider keystore is ES256/EC** (docs/02) — anything signing with the IdP's key (logout_token) must filter `kty: 'EC'`, `importJWK(jwk, 'ES256')`; a copy-pasted RSA filter fails at revoke-time with 'no private RSA signing key', not at boot.
+20. **Persistent credential lockout outlives test runs** — failed logins persist `LocalCredential.failedAttempts/lockedUntil` (by design, docs/08). Suites that assert on login outcomes MUST reset those rows in beforeAll, and suites that deliberately lock the admin login (Phase 4) poison every suite that runs after — every suite resets in beforeAll; the root e2e config pins `fileParallelism: false` so order is deterministic.
 17. **Test-suite files must match their vitest `include` exactly** — `demo.e2e-spec.ts` does NOT match `**/*.spec.ts` (tinyglobby is literal about the `.spec.ts` suffix). Use `**/*.e2e-spec.ts` for e2e suites, mirroring the root config. And suites sharing the dev SQLite db must reset shared rows (catalog statuses, grants) at the top — several 500s/`expected pending` failures were stale state from a previous suite's run, not code bugs.
 
 ## Phase 3 verification (SDK)

@@ -26,5 +26,6 @@ export default defineConfig({
     globals: true,
     root: './',
     include: ['**/*.e2e-spec.ts'],
+    fileParallelism: false, // suites share dev.db and real ports — run sequentially
   },
 });

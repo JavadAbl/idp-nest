@@ -48,7 +48,8 @@ describe('inventory-demo ⇄ IdP (full-stack e2e)', () => {
   let demo: INestApplication;
   let prisma: PrismaProvider;
   let idpDriver: IdpMemoryDriver;
-  let unsubscribe: () => void;
+  let unsubscribe: () => void = () => {};
+  let bridgeRef: BridgeDriver;
   let adminToken: string;
   let adminId: string;
   let state: string;
@@ -78,6 +79,7 @@ describe('inventory-demo ⇄ IdP (full-stack e2e)', () => {
     //   IdP outbound (session revoked) → subscribeOutbound here feeds it
     //     back through the bridge into the demo's deny-cache.
     const bridge = new BridgeDriver();
+    bridgeRef = bridge;
     const demoModule: TestingModule = await Test.createTestingModule({
       imports: [DemoAppModule],
     })
@@ -106,6 +108,17 @@ describe('inventory-demo ⇄ IdP (full-stack e2e)', () => {
     await prisma.oidcClient.update({
       where: { serviceNamespace: 'inventory' },
       data: { brokerKey: 'inventory-broker-key-123' },
+    });
+
+    // Reset the PERSISTENT credential lockout (the Phase 4 suite locks the
+    // admin login on purpose) and register the demo's back-channel logout
+    // endpoint so the IdP pushes logout_tokens here on session revoke.
+    await prisma.localCredential.updateMany({
+      data: { failedAttempts: 0, lockedUntil: null },
+    });
+    await prisma.oidcClient.update({
+      where: { serviceNamespace: 'inventory' },
+      data: { backchannelLogoutUris: JSON.stringify([`${DEMO}/api/backchannel-logout`]) },
     });
 
     // Idempotency: previous runs (this suite or the IdP's own) may have
@@ -378,6 +391,70 @@ describe('inventory-demo ⇄ IdP (full-stack e2e)', () => {
 
     // Cleanup: remove the runtime grant so re-runs stay idempotent.
     await prisma.grant.deleteMany({ where: { userId: adminId, claimKey: 'inventory.reports.view' } });
+  });
+
+  it('back-channel logout: IdP push (no broker) kills the demo token via its deny-cache', async () => {
+    // Fresh login with the bridge tap STILL attached…
+    const loginRes = await request(demo.getHttpServer()).get('/api/auth/login');
+    const authUrl = new URL(loginRes.headers.location);
+    const bcState = authUrl.searchParams.get('state')!;
+    const agent = request.agent(idp.getHttpServer());
+    const authRes = await agent.get(authUrl.pathname + authUrl.search);
+    const interactionUrl = new URL(authRes.headers.location, IDP);
+    await agent.get(interactionUrl.pathname + interactionUrl.search);
+    const submit = await agent
+      .post(interactionUrl.pathname + interactionUrl.search)
+      .send({ username: 'admin', password: 'admin-password-123' });
+    const resumeUrl = new URL(submit.headers.location, IDP);
+    const resumeRes = await agent.get(resumeUrl.pathname + resumeUrl.search);
+    const callbackUrl = new URL(resumeRes.headers.location, DEMO);
+    const cb = await request(demo.getHttpServer())
+      .get(`/api/auth/callback?code=${encodeURIComponent(callbackUrl.searchParams.get('code')!)}&state=${encodeURIComponent(bcState)}`);
+    expect(cb.status).toBe(200);
+    const bcToken = cb.body.access_token as string;
+
+    const alive = await request(demo.getHttpServer())
+      .get('/api/products')
+      .set('authorization', `Bearer ${bcToken}`);
+    expect(alive.status).toBe(200);
+
+    // …detach the broker bridge: only the back-channel push can reach the
+    // demo now (pure HTTP logout_token path, no broker involved).
+    unsubscribe();
+
+    // Find this session and revoke it via the admin API.
+    const me = await request(demo.getHttpServer())
+      .get('/api/auth/me')
+      .set('authorization', `Bearer ${bcToken}`);
+    const sid = me.body.sid as string;
+    const sessions = await request(idp.getHttpServer())
+      .get('/api/sessions')
+      .set('authorization', `Bearer ${adminToken}`);
+    const mine = (sessions.body as Array<{ id: string }>).find((s) => s.id === sid);
+    expect(mine).toBeTruthy();
+    await request(idp.getHttpServer())
+      .post(`/api/sessions/${mine!.id}/revoke`)
+      .set('authorization', `Bearer ${adminToken}`)
+      .expect(204);
+
+    // The IdP POSTed logout_token to /api/backchannel-logout; the demo
+    // verified it against the JWKS and primed its deny-cache → 401.
+    const dead = await request(demo.getHttpServer())
+      .get('/api/products')
+      .set('authorization', `Bearer ${bcToken}`);
+    expect(dead.status).toBe(401);
+
+    // Re-attach the bridge for any remaining tests.
+    unsubscribe = brokerSubscribeOutbound(idp, (envelope) => bridgeRef.publish(envelope));
+
+    // The delivery is in the audit trail.
+    const events = await request(idp.getHttpServer())
+      .get('/api/security/events?type=backchannel_logout')
+      .set('authorization', `Bearer ${adminToken}`);
+    expect(events.status).toBe(200);
+    expect(
+      (events.body as Array<{ detail: string }>).some((e) => e.detail.includes('delivered') && e.detail.includes('true')),
+    ).toBe(true);
   });
 
   it('full OIDC e2e driver still passes against the live IdP (sanity)', async () => {

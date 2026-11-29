@@ -6,6 +6,8 @@ import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.
 import { BrokerService } from '#common/infrastructure/broker/broker.service.js';
 import { BROKER_IDP_KEY } from '#common/infrastructure/broker/broker.module.js';
 import { SessionRegistryContract } from '../contracts/session-registry.contract.js';
+import { BackchannelLogoutService } from '#modules/security/services/backchannel-logout.service.js';
+import { SecurityEventService } from '#modules/security/services/security-event.service.js';
 
 /**
  * The "who's logged in" registry + revocation flows (docs/05).
@@ -26,6 +28,8 @@ export class SessionRegistryService extends SessionRegistryContract {
     @Inject(OIDC_PROVIDER) private readonly provider: Provider,
     private readonly broker: BrokerService,
     @Inject(BROKER_IDP_KEY) private readonly brokerIdpKey: string,
+    private readonly backchannel: BackchannelLogoutService,
+    private readonly securityEvents: SecurityEventService,
   ) {
     super();
   }
@@ -38,6 +42,30 @@ export class SessionRegistryService extends SessionRegistryContract {
     userAgent?: string;
     expiresAt: Date;
   }): Promise<void> {
+    // The provider's session payload carries no request metadata — enrich
+    // ip/UA from the login-time audit event when absent, so the admin
+    // session view shows device + origin honestly.
+    if (!session.ip || !session.userAgent) {
+      const lastLogin = await this.prisma.securityEvent.findFirst({
+        where: { type: 'login_succeeded', userId: session.userId },
+        orderBy: { createdAt: 'desc' },
+      });
+      if (lastLogin) {
+        session = {
+          ...session,
+          ip: session.ip ?? lastLogin.ip ?? undefined,
+          userAgent:
+            session.userAgent ??
+            ((): string | undefined => {
+              try {
+                return (JSON.parse(lastLogin.detail) as { userAgent?: string }).userAgent ?? undefined;
+              } catch {
+                return undefined;
+              }
+            })(),
+        };
+      }
+    }
     await this.prisma.session.upsert({
       where: { id: session.id },
       update: { lastRefreshAt: new Date(), expiresAt: session.expiresAt },
@@ -80,12 +108,37 @@ export class SessionRegistryService extends SessionRegistryContract {
       data: { status: 'revoked', revokedBy, revokedAt: new Date() },
     });
 
-    // Destroy the provider-side session — kills silent SSO + all grants/tokens
-    // tied to it via the adapter (memory adapter sweeps by uid & grantId).
+    // Destroy the provider-side session — kills silent SSO (the user's next
+    // attempt re-triggers the login prompt).
     const providerSession = await this.provider.Session.findByUid(sessionId).catch(() => undefined);
     if (providerSession) {
+      // Sweep every grant the session authorized (payload.authorizations:
+      // clientId → { grantId }) BEFORE destroying — revokeByGrantId drops
+      // the refresh tokens and access tokens hanging off those grants.
+      // Without this, a revoked session could silently refresh (docs/05).
+      const authorizations = (providerSession as unknown as {
+        authorizations?: Record<string, { grantId?: string }>;
+      }).authorizations;
+      for (const auth of Object.values(authorizations ?? {})) {
+        if (!auth?.grantId) continue;
+        // Model classes expose static revokeByGrantId — sweeps the whole
+        // token family (rotated refresh tokens included).
+        await Promise.all([
+          this.provider.AccessToken.revokeByGrantId(auth.grantId),
+          this.provider.RefreshToken.revokeByGrantId(auth.grantId),
+          this.provider.AuthorizationCode.revokeByGrantId(auth.grantId),
+        ]).catch((err) => this.logger.warn(`grant ${auth.grantId} sweep failed: ${err}`));
+      }
       await providerSession.destroy().catch((err) => this.logger.warn(`session destroy failed: ${err}`));
     }
+
+    // Back-channel logout (docs/05): POST a signed logout_token to every
+    // backchannelLogoutUri registered on this session's clients. Best-effort,
+    // audited — runs before the broker publish so receivers observe the
+    // already-revoked state.
+    await this.backchannel.notifySessionRevoked(session).catch((err) =>
+      this.logger.warn(`back-channel logout delivery failed: ${err}`),
+    );
 
     // Notify services: their deny-caches key on sid (docs/05 revocation flow).
     // Publish AFTER the local revoke so subscribers racing back to the IdP
@@ -93,6 +146,12 @@ export class SessionRegistryService extends SessionRegistryContract {
     await this.broker
       .publish('iam.session.revoked', { sid: sessionId, sub: session.userId }, this.brokerIdpKey)
       .catch((err) => this.logger.error(`iam.session.revoked publish failed: ${err}`));
+
+    await this.securityEvents.record({
+      type: 'session_revoked',
+      userId: session.userId,
+      detail: { sessionId, revokedBy, ip: session.ip },
+    });
 
     this.logger.log(`session ${sessionId} revoked by ${revokedBy}`);
     return [sessionId];

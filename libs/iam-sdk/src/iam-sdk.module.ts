@@ -11,6 +11,7 @@ import { MemoryBrokerDriver } from './broker/memory.driver.js';
 import type { BrokerDriver } from './broker/driver.js';
 import { BrokerDriverToken } from './broker/driver.js';
 import { CatalogScannerService } from './broker/catalog-scanner.service.js';
+import { IamBackchannelController } from './iam-backchannel.controller.js';
 
 /**
  * Everything a client service needs, from config only (docs/09 Phase 3
@@ -87,6 +88,7 @@ export class IamSdkModule {
 
     return {
       module: IamSdkModule,
+      controllers: [IamBackchannelController],
       providers,
       exports: [
         DenyCacheService,

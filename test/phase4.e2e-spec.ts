@@ -1,0 +1,314 @@
+/**
+ * Phase 4 e2e (docs/09): sessions/revocation hardening —
+ *   1. AD group → claim mapping rules (grant at login, sync at re-login)
+ *   2. session revoke sweeps refresh tokens (failed refresh, docs/05)
+ *   3. security audit trail records the whole story
+ *   4. session views: enriched list + who's-online grouping
+ *   5. login rate limiting + lockout (LAST — it locks the admin login)
+ *
+ * Back-channel logout delivery is covered in the demo suite (needs a live
+ * client service to receive the POST — apps/inventory-demo).
+ */
+import request from 'supertest';
+import { INestApplication } from '@nestjs/common';
+import { createHash } from 'node:crypto';
+import { beforeAll, afterAll, describe, expect, it } from 'vitest';
+import 'reflect-metadata';
+import { createIdpTestApp } from '../src/testing/idp-test-app.js';
+import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.js';
+
+const IDP = 'http://localhost:3000';
+const REDIRECT = 'http://localhost:4000/callback';
+const RESOURCE = 'http://localhost:3000/rs/inventory';
+
+/** Deterministic PKCE pair so the code exchange actually succeeds. */
+function pkcePair(): { verifier: string; challenge: string } {
+  const verifier = 'phase4-e2e-verifier-0123456789abcdefghijklmnopqrstuvwxyz0123456789';
+  const challenge = createHash('sha256').update(verifier).digest('base64url');
+  return { verifier, challenge };
+}
+
+describe('IdP Phase 4 (e2e)', () => {
+  let app: INestApplication;
+  let prisma: PrismaProvider;
+  let adminToken: string;
+  let adminId: string;
+  let jdoeId: string;
+
+  /** Full interaction login with a real PKCE pair; returns the token set. */
+  async function interactionLogin(
+    username: string,
+    password: string,
+    opts: { offline?: boolean; userAgent?: string } = {},
+  ): Promise<{ status: number; tokens?: { access_token: string; refresh_token?: string }; location?: string }> {
+    const { challenge } = pkcePair();
+    const scope = opts.offline ? 'openid offline_access' : 'openid';
+    // prompt=consent is what unlocks offline_access (the SDK auto-adds it).
+    const prompt = opts.offline ? '&prompt=consent' : '';
+    const agent = request.agent(app.getHttpServer());
+    const auth = await agent.get(
+      `/oidc/auth?client_id=demo-service&response_type=code&scope=${encodeURIComponent(scope)}` +
+        `${prompt}&redirect_uri=${encodeURIComponent(REDIRECT)}&resource=${encodeURIComponent(RESOURCE)}` +
+        `&code_challenge=${challenge}&code_challenge_method=S256`,
+    );
+    if (auth.status !== 303) return { status: auth.status };
+    const interactionUrl = new URL(auth.headers.location, IDP);
+    await agent.get(interactionUrl.pathname + interactionUrl.search).set('user-agent', opts.userAgent ?? 'vitest');
+    const submit = await agent
+      .post(interactionUrl.pathname + interactionUrl.search)
+      .set('user-agent', opts.userAgent ?? 'vitest')
+      .send({ username, password });
+    if (submit.status !== 303) {
+      return { status: submit.status };
+    }
+    // Resume happens at the provider's ephemeral path from the submit's
+    // Location (/oidc/auth/<uid>) — NOT the interaction page again.
+    const resumeUrl = new URL(submit.headers.location!);
+    const resume = await agent.get(resumeUrl.pathname + resumeUrl.search);
+    if (resume.status !== 303) {
+      console.log('LOGIN DEBUG resume:', username, resume.status, String(resume.text || '').slice(0, 200).replace(/\s+/g, ' '));
+      return { status: resume.status };
+    }
+    const callback = new URL(resume.headers.location, REDIRECT);
+    const code = callback.searchParams.get('code');
+    if (!code) return { status: 500 };
+
+    const basic = Buffer.from('demo-service:demo-secret').toString('base64');
+    const token = await fetch(`${IDP}/oidc/token`, {
+      method: 'POST',
+      headers: {
+        authorization: `Basic ${basic}`,
+        'content-type': 'application/x-www-form-urlencoded',
+      },
+      body: new URLSearchParams({
+        grant_type: 'authorization_code',
+        code,
+        redirect_uri: REDIRECT,
+        code_verifier: pkcePair().verifier,
+      }),
+    });
+    if (token.status !== 200) {
+      console.log('LOGIN DEBUG token:', token.status, (await token.text()).slice(0, 160));
+      return { status: token.status };
+    }
+    const dbg = (await token.json()) as Record<string, unknown>;
+    if (opts.offline && !dbg.refresh_token) {
+      console.log('LOGIN DEBUG no-refresh:', Object.keys(dbg), JSON.stringify(dbg).slice(0, 200));
+      return { status: 200, tokens: dbg as { access_token: string } };
+    }
+    return { status: 200, tokens: dbg as { access_token: string; refresh_token?: string } };
+  }
+
+  beforeAll(async () => {
+    app = await createIdpTestApp();
+    await app.init();
+    await app.listen(3000, '127.0.0.1');
+
+    prisma = app.get(PrismaProvider);
+
+    const admin = await prisma.user.findUnique({ where: { username: 'admin' } });
+    adminId = admin!.id;
+
+    // jdoe is the dev AD fixture user — created on first AD login, so
+    // trigger it here (also proves the resolver path works before tests).
+    const boot = await interactionLogin('jdoe', 'domain-password-123');
+    expect(boot.status).toBe(200);
+    const jdoe = await prisma.user.findUnique({ where: { username: 'jdoe' } });
+    jdoeId = jdoe!.id;
+
+    const res = await request(app.getHttpServer())
+      .post('/api/auth/dev-admin-token')
+      .send({ username: 'admin', password: 'admin-password-123' });
+    adminToken = res.body.token as string;
+
+    // Idempotency: clean rules, jdoe's group-rule grants, audit trail — and
+    // the PERSISTENT credential lockouts earlier runs (incl. this suite's
+    // own wrong-password test) left behind.
+    await prisma.groupClaimRule.deleteMany();
+    await prisma.grant.deleteMany({
+      where: { userId: jdoeId, grantedBy: 'group-rule' },
+    });
+    await prisma.securityEvent.deleteMany();
+    await prisma.localCredential.updateMany({
+      data: { failedAttempts: 0, lockedUntil: null },
+    });
+  }, 60_000);
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  // ── 1) AD group → claim rules ──────────────────────────────
+
+  it('group rule: AD login applies the mapped claim as a group-rule grant', async () => {
+    // 'Domain Users' is the dev fixture group for jdoe.
+    const create = await request(app.getHttpServer())
+      .post('/api/security/group-rules')
+      .set('authorization', `Bearer ${adminToken}`)
+      .send({ groupName: 'Domain Users', claimKey: 'inventory.products.list' });
+    expect(create.status).toBe(201);
+
+    const login = await interactionLogin('jdoe', 'domain-password-123');
+    expect(login.status).toBe(200);
+    expect(login.tokens?.access_token).toBeTruthy();
+
+    const grants = await prisma.grant.findMany({ where: { userId: jdoeId } });
+    const applied = grants.find((g) => g.claimKey === 'inventory.products.list');
+    expect(applied?.grantedBy).toBe('group-rule');
+
+    // Second login does not duplicate.
+    await interactionLogin('jdoe', 'domain-password-123');
+    const count = await prisma.grant.count({
+      where: { userId: jdoeId, claimKey: 'inventory.products.list' },
+    });
+    expect(count).toBe(1);
+  });
+
+  it('rule removal: the stale group-rule grant is dropped at the next login', async () => {
+    const rules = await request(app.getHttpServer())
+      .get('/api/security/group-rules')
+      .set('authorization', `Bearer ${adminToken}`);
+    const rule = (rules.body as Array<{ id: string; groupName: string }>).find(
+      (r) => r.groupName === 'Domain Users',
+    )!;
+
+    await request(app.getHttpServer())
+      .delete(`/api/security/group-rules/${rule.id}`)
+      .set('authorization', `Bearer ${adminToken}`)
+      .expect(204);
+
+    const login = await interactionLogin('jdoe', 'domain-password-123');
+    expect(login.status).toBe(200);
+
+    const count = await prisma.grant.count({
+      where: { userId: jdoeId, claimKey: 'inventory.products.list' },
+    });
+    expect(count).toBe(0); // auto-grant gone; admin/manual grants untouched
+  });
+
+  // ── 2) Revoke sweeps refresh tokens (docs/05 failed refresh) ──
+
+  it('session revoke: grant sweep means the refresh token dies with it', async () => {
+    const login = await interactionLogin('admin', 'admin-password-123', { offline: true });
+    expect(login.status).toBe(200);
+    expect(login.tokens?.refresh_token).toBeTruthy();
+    const refreshToken = login.tokens!.refresh_token!;
+
+    const basic = Buffer.from('demo-service:demo-secret').toString('base64');
+    const refresh = (rt: string) =>
+      fetch(`${IDP}/oidc/token`, {
+        method: 'POST',
+        headers: {
+          authorization: `Basic ${basic}`,
+          'content-type': 'application/x-www-form-urlencoded',
+        },
+        body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: rt }),
+      });
+
+    // Sanity: refresh works while the session lives (rotation).
+    const ok = await refresh(refreshToken);
+    expect(ok.status).toBe(200);
+    const rotated = (await ok.json()) as { refresh_token: string };
+
+    // Revoke the session via the admin API.
+    const sessions = await request(app.getHttpServer())
+      .get('/api/sessions')
+      .set('authorization', `Bearer ${adminToken}`);
+    const mine = (sessions.body as Array<{ id: string; userId: string }>).find(
+      (s) => s.userId === adminId && s.status === 'active',
+    );
+    expect(mine).toBeTruthy();
+    await request(app.getHttpServer())
+      .post(`/api/sessions/${mine!.id}/revoke`)
+      .set('authorization', `Bearer ${adminToken}`)
+      .expect(204);
+
+    // The rotated refresh token is dead: the grant sweep removed it
+    // (invalid_grant — refresh fails after revoke, docs/05).
+    const dead = await refresh(rotated.refresh_token);
+    expect(dead.status).toBe(400);
+  });
+
+  // ── 3) Audit trail: the whole story ────────────────────────
+
+  it('security events recorded: login_failed, session_revoked, group_rules_applied', async () => {
+    // Some failure noise for the audit (not enough to lock).
+    await interactionLogin('admin', 'definitely-wrong');
+
+    const events = await request(app.getHttpServer())
+      .get('/api/security/events')
+      .set('authorization', `Bearer ${adminToken}`);
+    expect(events.status).toBe(200);
+    const types = (events.body as Array<{ type: string }>).map((e) => e.type);
+    expect(types).toContain('login_failed');
+    expect(types).toContain('session_revoked');
+    expect(types).toContain('group_rules_applied');
+
+    // Filtering works.
+    const revoked = await request(app.getHttpServer())
+      .get('/api/security/events?type=session_revoked')
+      .set('authorization', `Bearer ${adminToken}`);
+    expect(revoked.status).toBe(200);
+    for (const e of revoked.body as Array<{ type: string }>) {
+      expect(e.type).toBe('session_revoked');
+    }
+  });
+
+  // ── 4) Session views: enriched + who's online ──────────────
+
+  it('session list is enriched (user + device) and /online groups by user', async () => {
+    const login = await interactionLogin('admin', 'admin-password-123', {
+      userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+    });
+    expect(login.status).toBe(200);
+
+    const list = await request(app.getHttpServer())
+      .get('/api/sessions')
+      .set('authorization', `Bearer ${adminToken}`);
+    expect(list.status).toBe(200);
+    const enriched = (list.body as Array<{
+      user: { username: string } | null;
+      device: { browser: string; os: string } | null;
+    }>).find((s) => s.user?.username === 'admin');
+    expect(enriched).toBeTruthy();
+    expect(enriched!.device).toEqual({ browser: 'Chrome', os: 'macOS' });
+
+    const online = await request(app.getHttpServer())
+      .get('/api/sessions/online')
+      .set('authorization', `Bearer ${adminToken}`);
+    expect(online.status).toBe(200);
+    const adminRow = (online.body as Array<{
+      username: string | null;
+      sessionCount: number;
+    }>).find((r) => r.username === 'admin');
+    expect(adminRow?.sessionCount).toBeGreaterThan(0);
+  });
+
+  // ── 5) Login rate limiting (LAST — locks the admin login) ──
+
+  it('lockout: 5 wrong passwords lock username+source; correct password rejected too', async () => {
+    // 5 failures → 200 with the error page until the lock trips.
+    for (let i = 0; i < 5; i++) {
+      const status = await interactionLogin('admin', 'wrong-password').then((r) => r.status);
+      expect([200, 401, 423]).toContain(status); // lock may trip on the 5th
+    }
+
+    // Locked: even the CORRECT password is rejected (423 Locked).
+    const locked = await interactionLogin('admin', 'admin-password-123');
+    expect(locked.status).toBe(423);
+
+    // A different username from the same ip is unaffected.
+    const other = await interactionLogin('jdoe', 'domain-password-123');
+    expect(other.status).toBe(200);
+
+    // The lockout is in the audit trail.
+    const events = await request(app.getHttpServer())
+      .get('/api/security/events?type=login_locked')
+      .set('authorization', `Bearer ${adminToken}`);
+    expect(events.status).toBe(200);
+    const lockedEvents = events.body as Array<{ type: string; username?: string; detail: string }>;
+    expect(
+      lockedEvents.some((e) => e.type === 'login_locked' && e.username === 'admin'),
+    ).toBe(true);
+  });
+});

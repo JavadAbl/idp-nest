@@ -173,7 +173,10 @@ export function createOidcProvider(deps: ProviderDeps): Provider {
  */
 export function registerSessionRegistryHook(
   provider: Provider,
-  sessionRegistry: { sessionUpsert: (s: { id: string; userId: string; expiresAt: Date }) => Promise<void> },
+  sessionRegistry: {
+    sessionUpsert: (s: { id: string; userId: string; expiresAt: Date }) => Promise<void>;
+    sessionTouch: (sessionId: string, clientId: string) => Promise<void>;
+  },
 ): void {
   const logger = new ConsoleLogger('oidc');
   provider.on('session.saved', (session) => {
@@ -184,4 +187,15 @@ export function registerSessionRegistryHook(
       .sessionUpsert({ id: s.uid, userId: s.accountId, expiresAt: new Date(s.exp * 1000) })
       .catch((err) => logger.warn(`session registry upsert failed: ${err}`));
   });
+  // Record WHICH clients a session uses — back-channel logout fans out over
+  // exactly this list (docs/05). Token models carry sessionUid + clientId
+  // directly (the <kind>.issued events pass the model, no ctx).
+  const touch = (model: unknown) => {
+    const t = model as { sessionUid?: string; clientId?: string };
+    if (t.sessionUid && t.clientId) {
+      void sessionRegistry.sessionTouch(t.sessionUid, t.clientId);
+    }
+  };
+  provider.on('access_token.issued', touch);
+  provider.on('refresh_token.issued', touch);
 }
