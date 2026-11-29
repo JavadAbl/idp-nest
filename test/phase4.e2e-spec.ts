@@ -12,6 +12,7 @@
 import request from 'supertest';
 import { INestApplication } from '@nestjs/common';
 import { createHash } from 'node:crypto';
+import { decodeJwt } from 'jose';
 import { beforeAll, afterAll, describe, expect, it } from 'vitest';
 import 'reflect-metadata';
 import { createIdpTestApp } from '../src/testing/idp-test-app.js';
@@ -49,7 +50,8 @@ describe('IdP Phase 4 (e2e)', () => {
     const auth = await agent.get(
       `/oidc/auth?client_id=demo-service&response_type=code&scope=${encodeURIComponent(scope)}` +
         `${prompt}&redirect_uri=${encodeURIComponent(REDIRECT)}&resource=${encodeURIComponent(RESOURCE)}` +
-        `&code_challenge=${challenge}&code_challenge_method=S256`,
+        `&code_challenge=${challenge}&code_challenge_method=S256` +
+        `&state=phase4&nonce=phase4-nonce`,
     );
     if (auth.status !== 303) return { status: auth.status };
     const interactionUrl = new URL(auth.headers.location, IDP);
@@ -158,6 +160,7 @@ describe('IdP Phase 4 (e2e)', () => {
 
     // Second login does not duplicate.
     await interactionLogin('jdoe', 'domain-password-123');
+
     const count = await prisma.grant.count({
       where: { userId: jdoeId, claimKey: 'inventory.products.list' },
     });
@@ -282,6 +285,58 @@ describe('IdP Phase 4 (e2e)', () => {
       sessionCount: number;
     }>).find((r) => r.username === 'admin');
     expect(adminRow?.sessionCount).toBeGreaterThan(0);
+  });
+
+  // ── 4b) Second demo client (hr-portal) — docs/09 DoD ──────
+
+  it('hr-portal completes the same code flow and receives hr-namespaced claims', async () => {
+    const { challenge } = pkcePair();
+    const agent = request.agent(app.getHttpServer());
+    const auth = await agent.get(
+      `/oidc/auth?client_id=hr-portal&response_type=code&scope=openid` +
+        `&redirect_uri=${encodeURIComponent('http://localhost:4100/callback')}` +
+        `&resource=${encodeURIComponent('http://localhost:3000/rs/hr')}` +
+        `&code_challenge=${challenge}&code_challenge_method=S256`,
+    );
+    expect(auth.status).toBe(303);
+    const interactionUrl = new URL(auth.headers.location, IDP);
+    await agent.get(interactionUrl.pathname + interactionUrl.search);
+    const submit = await agent
+      .post(interactionUrl.pathname + interactionUrl.search)
+      .send({ username: 'admin', password: 'admin-password-123' });
+    expect(submit.status).toBe(303);
+    const resumeUrl = new URL(submit.headers.location, IDP);
+    const resume = await agent.get(resumeUrl.pathname + resumeUrl.search);
+    expect(resume.status).toBe(303);
+    const callback = new URL(resume.headers.location, 'http://localhost:4100');
+    const code = callback.searchParams.get('code');
+    expect(code).toBeTruthy();
+
+    const basic = Buffer.from('hr-portal:hr-secret').toString('base64');
+    const token = await fetch(`${IDP}/oidc/token`, {
+      method: 'POST',
+      headers: {
+        authorization: `Basic ${basic}`,
+        'content-type': 'application/x-www-form-urlencoded',
+      },
+      body: new URLSearchParams({
+        grant_type: 'authorization_code',
+        code: code!,
+        redirect_uri: 'http://localhost:4100/callback',
+        code_verifier: pkcePair().verifier,
+        resource: 'http://localhost:3000/rs/hr',
+      }),
+    });
+    expect(token.status).toBe(200);
+    const tokens = (await token.json()) as { access_token?: string };
+    expect(tokens.access_token, JSON.stringify(Object.keys(tokens)).slice(0, 200)).toBeTruthy();
+    // Audience is the hr resource; admin's inventory grant must NOT leak in.
+    if (!tokens.access_token!.includes('.')) {
+      throw new Error(`AT not a JWT: '${tokens.access_token!.slice(0, 40)}' keys=${Object.keys(tokens).join(',')}`);
+    }
+    const payload = decodeJwt(tokens.access_token!) as { aud: string; claims?: string[] };
+    expect(payload.aud).toBe('http://localhost:3000/rs/hr');
+    expect((payload.claims ?? []).every((c) => c.startsWith('hr.'))).toBe(true);
   });
 
   // ── 5) Login rate limiting (LAST — locks the admin login) ──

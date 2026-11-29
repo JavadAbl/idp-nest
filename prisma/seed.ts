@@ -13,6 +13,8 @@ const DEMO_CATALOG = [
   { key: 'inventory.products.create', title: 'Create product' },
   { key: 'inventory.products.delete', title: 'Delete product' },
   { key: 'reports.dashboard.view', title: 'View reports dashboard' },
+  { key: 'hr.employees.list', title: 'View employee directory' },
+  { key: 'hr.employees.update', title: 'Update employee records' },
 ];
 
 async function seedAdmin() {
@@ -63,6 +65,31 @@ async function seedDemoClient() {
   console.log(`✅ demo OIDC client: '${clientId}' / '${clientSecret}' (namespace: inventory)`);
 }
 
+/** Second demo client (docs/09 DoD: "seed data for a second demo client") —
+ * proves the IdP is multi-service from the seed, not single-tenant by accident. */
+async function seedHrClient() {
+  const clientId = 'hr-portal';
+  const clientSecret = process.env.HR_CLIENT_SECRET ?? 'hr-secret';
+
+  const existing = await prisma.oidcClient.findUnique({ where: { clientId } });
+  if (existing) {
+    console.log(`✅ hr client '${clientId}' already exists`);
+    return;
+  }
+
+  await prisma.oidcClient.create({
+    data: {
+      clientId,
+      clientName: 'HR Portal',
+      clientSecret,
+      redirectUris: JSON.stringify(['http://localhost:4100/callback']),
+      postLogoutRedirectUris: JSON.stringify([]),
+      serviceNamespace: 'hr',
+    },
+  });
+  console.log(`✅ hr OIDC client: '${clientId}' / '${clientSecret}' (namespace: hr)`);
+}
+
 async function seedCatalog() {
   for (const entry of DEMO_CATALOG) {
     const [service, controller, action] = entry.key.split('.');
@@ -106,6 +133,7 @@ async function main() {
   try {
     const admin = await seedAdmin();
     await seedDemoClient();
+    await seedHrClient();
     await seedCatalog();
     await seedGrants(admin.id);
   } catch (error) {

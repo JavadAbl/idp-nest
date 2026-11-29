@@ -60,7 +60,15 @@ export class IamBrokerService implements OnModuleInit {
         return;
       }
       if (!verifyEnvelopeSignature(envelope, this.options.idpKey)) {
-        this.logger.warn(`bad signature on ${envelope.event} — dropped`);
+        // Broker violation (docs/09 alerts): signature check failed — the
+        // event is dropped AND paged via IAM_ALERT_WEBHOOK when configured.
+        this.logger.error(`BROKER VIOLATION: bad signature on ${envelope.event} — dropped`);
+        void alertWebhook({
+          alert: 'broker event signature violation',
+          event: envelope.event,
+          emittedAt: envelope.emittedAt,
+          at: new Date().toISOString(),
+        });
         return;
       }
       switch (envelope.event) {
@@ -96,4 +104,16 @@ export class IamBrokerService implements OnModuleInit {
     envelope.signature = signEnvelope(envelope, this.options.serviceKey);
     await this.driver.publish(envelope);
   }
+}
+
+/** Fire-and-forget alert POST — an unreachable webhook must never matter. */
+function alertWebhook(payload: Record<string, unknown>): void {
+  const webhook = process.env.IAM_ALERT_WEBHOOK;
+  if (!webhook) return;
+  void fetch(webhook, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(3_000),
+  }).catch(() => undefined);
 }

@@ -71,7 +71,7 @@ export class LoginInteractionController {
     // Locked out? Reject BEFORE any credential verification (docs/08: a
     // locked account must not feed lockout counters to the AD domain).
     try {
-      this.throttle.assertAllowed(username, ip);
+      await this.throttle.assertAllowed(username, ip);
     } catch (err) {
       res.status((err as { status: number }).status ?? 423).send(
         this.page(uid, (err as { message?: string }).message ?? 'Too many attempts.', null),
@@ -90,7 +90,7 @@ export class LoginInteractionController {
       return;
     }
 
-    this.throttle.recordSuccess(username, ip);
+    await this.throttle.recordSuccess(username, ip);
 
     if (login.mustChangePassword) {
       // Forced first-login change (local users only).

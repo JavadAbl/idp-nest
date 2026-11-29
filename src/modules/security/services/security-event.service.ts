@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.js';
+import { AlertDispatcherService } from './alert-dispatcher.service.js';
 
 export type SecurityEventType =
   | 'login_failed'
@@ -27,7 +28,10 @@ export interface RecordSecurityEventInput {
 export class SecurityEventService {
   private readonly logger = new Logger(SecurityEventService.name);
 
-  constructor(private readonly prisma: PrismaProvider) {}
+  constructor(
+    private readonly prisma: PrismaProvider,
+    private readonly alerts: AlertDispatcherService,
+  ) {}
 
   async record(input: RecordSecurityEventInput): Promise<void> {
     try {
@@ -40,6 +44,9 @@ export class SecurityEventService {
           detail: JSON.stringify(input.detail ?? {}),
         },
       });
+      // Alert-worthy types page ops (docs/09) — outside the try: an alert
+      // failure must not matter either.
+      this.alerts.onSecurityEvent(input);
     } catch (err) {
       // Auditing must never break the request it observes.
       this.logger.error(`failed to record security event: ${String(err)}`);
