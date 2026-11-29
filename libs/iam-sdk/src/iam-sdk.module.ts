@@ -12,6 +12,7 @@ import type { BrokerDriver } from './broker/driver.js';
 import { BrokerDriverToken } from './broker/driver.js';
 import { CatalogScannerService } from './broker/catalog-scanner.service.js';
 import { IamBackchannelController } from './iam-backchannel.controller.js';
+import { SHARED_DENY_LIST, SharedDenyListClient } from './shared-deny-list.client.js';
 
 /**
  * Everything a client service needs, from config only (docs/09 Phase 3
@@ -43,6 +44,10 @@ export interface IamSdkOptions extends IamOidcClientOptions {
   idpBrokerKey: string;
   /** RabbitMQ URL; omit for the in-memory dev driver. */
   brokerUrl?: string;
+  /** Opt-in hard revocation guarantee (docs/05): shared Redis URL holding
+   * the IdP's deny-list. Set it and IamGuard adds one GET per request —
+   * revoked sessions die cross-replica instantly, no broker lag. */
+  sharedDenyListRedisUrl?: string;
 }
 
 @Module({})
@@ -58,6 +63,14 @@ export class IamSdkModule {
           audience: options.resource,
           jwksUrl: new URL('/oidc/jwks', options.issuer).toString(),
         } satisfies IamGuardOptions,
+      },
+      // Opt-in shared deny-list client. ALWAYS provided (token): host
+      // modules resolving IamGuard in their own injector need the binding;
+      // unset option → null → the guard skips the extra lookup.
+      {
+        provide: SHARED_DENY_LIST,
+        useFactory: () =>
+          options.sharedDenyListRedisUrl ? new SharedDenyListClient(options.sharedDenyListRedisUrl) : null,
       },
       // Class provider: both @UseGuards(IamGuard) and app.get(IamGuard)
       // resolve through the injector (options arrive via @Inject token).
@@ -94,6 +107,7 @@ export class IamSdkModule {
         DenyCacheService,
         IamGuard,
         IAM_GUARD_OPTIONS, // @UseGuards(IamGuard) resolves in the HOST module's injector
+        SHARED_DENY_LIST, // same reasoning — the guard's index-1 dependency
         IamOidcClientService,
         IamBrokerService,
         CatalogScannerService,

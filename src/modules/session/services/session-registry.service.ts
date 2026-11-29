@@ -7,6 +7,7 @@ import { BrokerService } from '#common/infrastructure/broker/broker.service.js';
 import { BROKER_IDP_KEY } from '#common/infrastructure/broker/broker.module.js';
 import { SessionRegistryContract } from '../contracts/session-registry.contract.js';
 import { BackchannelLogoutService } from '#modules/security/services/backchannel-logout.service.js';
+import { SharedDenyListService } from '#modules/security/services/shared-deny-list.service.js';
 import { SecurityEventService } from '#modules/security/services/security-event.service.js';
 
 /**
@@ -30,6 +31,7 @@ export class SessionRegistryService extends SessionRegistryContract {
     @Inject(BROKER_IDP_KEY) private readonly brokerIdpKey: string,
     private readonly backchannel: BackchannelLogoutService,
     private readonly securityEvents: SecurityEventService,
+    private readonly sharedDenyList: SharedDenyListService,
   ) {
     super();
   }
@@ -139,6 +141,10 @@ export class SessionRegistryService extends SessionRegistryContract {
     await this.backchannel.notifySessionRevoked(session).catch((err) =>
       this.logger.warn(`back-channel logout delivery failed: ${err}`),
     );
+
+    // Shared deny-list (docs/05 hard guarantee): visible to every replica's
+    // opt-in guard check the moment this lands — no broker-lag window.
+    await this.sharedDenyList.addSid(sessionId);
 
     // Notify services: their deny-caches key on sid (docs/05 revocation flow).
     // Publish AFTER the local revoke so subscribers racing back to the IdP

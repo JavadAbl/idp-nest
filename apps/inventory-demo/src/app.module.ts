@@ -24,6 +24,10 @@ import { TeamController } from './controllers/team.controller.js';
       serviceKey: loadConfig().serviceKey,
       idpBrokerKey: loadConfig().idpBrokerKey,
       brokerUrl: loadConfig().brokerUrl,
+      // Opt-in hard revocation guarantee (docs/05): point the guard at the
+      // same Redis the IdP writes its shared deny-list to. Unset in dev →
+      // the guard runs on the broker-fed local deny-cache alone.
+      sharedDenyListRedisUrl: loadConfig().sharedDenyListRedisUrl,
     }),
   ],
   controllers: [AuthController, ProductsController, ReportsController, TeamController],

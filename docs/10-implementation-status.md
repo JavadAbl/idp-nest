@@ -1,6 +1,6 @@
 # 10 — Implementation Status (Phase 0 + 1 + 2 + 3)
 
-Status as of 2026-11-29 (final). Branch `dev`. **Phase 4 COMPLETE incl. exit criteria** (IdP e2e 27/27, unit 38/38) — Phase 4 adds login throttling/lockout, the security audit trail, AD group→claim rules, back-channel logout (IdP push + SDK receiver) and the enriched session views (IdP e2e 25/25, SDK 23/23, demo 10/10, cross-implementation interop ✅, suites re-runnable in any order incl. the deliberately-locked state the Phase 4 suite leaves behind).
+Status as of 2026-11-29 (final). Branch `dev`. **Phase 4 COMPLETE incl. exit criteria** (IdP e2e 27/27, unit 45/45; SDK 28/28 incl. shared deny-list integration) — Phase 4 adds login throttling/lockout, the security audit trail, AD group→claim rules, back-channel logout (IdP push + SDK receiver) and the enriched session views (IdP e2e 25/25, SDK 23/23, demo 10/10, cross-implementation interop ✅, suites re-runnable in any order incl. the deliberately-locked state the Phase 4 suite leaves behind).
 
 ## What is implemented
 
@@ -130,6 +130,7 @@ Admin API: `http://localhost:3000/api` (Swagger UI in dev). Discovery: `http://l
 18. **oidc-provider v9 event names** — model lifecycle events are `<snake_case(kind)>.<saved|issued|destroyed>` and pass ONLY the model (no ctx): `access_token.issued`, `refresh_token.issued`, `session.saved`. Use model fields (`sessionUid`, `clientId`, `accountId`) directly — there is no `token.issued` and no `ctx.oidc`. Static token-family revocation is `provider.<Model>.revokeByGrantId(grantId)` (there is no `provider.Grant.revoke`).
 19. **The provider keystore is ES256/EC** (docs/02) — anything signing with the IdP's key (logout_token) must filter `kty: 'EC'`, `importJWK(jwk, 'ES256')`; a copy-pasted RSA filter fails at revoke-time with 'no private RSA signing key', not at boot.
 20. **Persistent credential lockout outlives test runs** — failed logins persist `LocalCredential.failedAttempts/lockedUntil` (by design, docs/08). Suites that assert on login outcomes MUST reset those rows in beforeAll, and suites that deliberately lock the admin login (Phase 4) poison every suite that runs after — every suite resets in beforeAll; the root e2e config pins `fileParallelism: false` so order is deterministic.
+23. **Guards resolved in the HOST module's injector must have every constructor dependency exported** — adding a non-token class parameter (`SharedDenyListClient | null`) to IamGuard made Nest fail resolution inside the demo's AppModule (index-1 `?`). The fix pattern: a Symbol DI token (`SHARED_DENY_LIST`), ALWAYS provided (null when unconfigured) and added to the module's exports next to `IAM_GUARD_OPTIONS`.
 22. **`useFactory` with a dynamic `import()` must be `async`** — an `await` inside a non-async factory is a PARSE error caught only at test-collection time, not at `tsc`.
 21. **RFC 8707 `resource` must ALSO go to the token endpoint** — oidc-provider issues a JWT access token only when the token exchange carries the resource parameter (it keys the ResourceServerInfo/audience). Omitting it does NOT error: you silently get an opaque token. The SDK's exchangeCode already sends it (`oidc-client.service.ts`); hand-rolled test exchanges must too.
 ## docs/08 security review (Phase 4 closure, 2026-11-29)
@@ -147,7 +148,7 @@ Every row of [08](./08-security-considerations.md) against the code as built:
 | Refresh rotation + reuse detection → family revoke + **audit event** | ✅ — provider replay path emits `grant.revoked`, hooked into SecurityEvent; e2e replays a rotated token and asserts family death + audit row | phase4 e2e |
 | Short AT TTL, `sid` + `jti` in tokens | ✅ | oidc config, `extraTokenClaims` |
 | Revocation: family kill + broker + deny-cache in seconds | ✅ (grant sweep added in Phase 4) | session registry, SDK |
-| Redis deny-list hard guarantee (shared, opt-in) | ⏳ the deny-cache is per-process memory in dev; the Redis adapter + store land this turn, the guard's opt-in shared check is the remaining production wiring | SDK |
+| Redis deny-list hard guarantee (shared, opt-in) | ✅ IdP writes `iam:denylist:sid:<sid>` on revoke; SDK guard opts in via `sharedDenyListRedisUrl` (one extra GET, fail-open on Redis errors); key layout contract-tested from BOTH sides | `shared-deny-list.service.ts`, SDK `shared-deny-list.client.ts` |
 | Secure/HttpOnly cookies, idle+absolute session timeouts | ✅ provider config (secure flag asserted in the TLS staging pass, not in dev http) | oidc config |
 | JWKS `kid` rotation, keys never leave IdP, rehearsed runbook | ✅ docs/11 + script | `scripts/rotate-jwks.mjs` |
 | Namespace ownership enforced server-side | ✅ | broker event validation |

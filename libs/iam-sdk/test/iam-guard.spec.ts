@@ -7,6 +7,7 @@ import { describe, expect, it, beforeAll, afterAll } from 'vitest';
 import 'reflect-metadata';
 import { IamGuard } from '../src/iam.guard.js';
 import { DenyCacheService } from '../src/deny-cache.service.js';
+import { SharedDenyListClient } from '../src/shared-deny-list.client.js';
 import { RequireClaim } from '../src/require-claim.decorator.js';
 import { hasClaim } from '../src/claims.js';
 
@@ -38,6 +39,7 @@ class AppModule {}
 describe('IamGuard (integration: real JWTs, real Nest routing)', () => {
   let app: INestApplication;
   let denyCache: DenyCacheService;
+  let reflector: import('@nestjs/core').Reflector;
   let keyPair: Awaited<ReturnType<typeof generateKeyPair>>;
   let kid: string;
 
@@ -57,11 +59,12 @@ describe('IamGuard (integration: real JWTs, real Nest routing)', () => {
     const port = (server.address() as { port: number }).port;
     jwksServer = { url: `http://127.0.0.1:${port}/jwks`, close: () => new Promise((r) => server.close(() => r(undefined))) };
 
-    // IamGuard's constructor is (denyCache, reflector, options) — plain DI-free
-    // construction, so the test wires it as a global guard value directly.
-    const reflector = new (await import('@nestjs/core')).Reflector();
+    // IamGuard's constructor is (denyCache, sharedDenyList, reflector,
+    // options) — plain DI-free construction, so the test wires it as a
+    // global guard value directly (null = no shared deny-list configured).
+    reflector = new (await import('@nestjs/core')).Reflector();
     denyCache = new DenyCacheService();
-    const guard = new IamGuard(denyCache, reflector, {
+    const guard = new IamGuard(denyCache, null, reflector, {
       issuer: ISSUER,
       audience: AUDIENCE,
       jwksUrl: jwksServer.url,
@@ -136,6 +139,40 @@ describe('IamGuard (integration: real JWTs, real Nest routing)', () => {
     denyCache.onSessionRevoked({ sid: 'sess-revoked-1', sub: 'user-42' });
     // …and the same token is dead instantly (not at exp).
     await request(app.getHttpServer()).get('/products/list').set('authorization', `Bearer ${token}`).expect(401);
+  });
+
+  it('opt-in shared deny-list: a sid the IdP wrote to Redis is rejected (hard guarantee)', async () => {
+    // The IdP writes iam:denylist:sid:<sid> — simulate with a fake Redis
+    // client injected into the guard (SharedDenyListClient accepts an
+    // existing connection for exactly this).
+    const shared = new Map<string, string>([['iam:denylist:sid:sess-shared-1', '1']]);
+    const client = new SharedDenyListClient({
+      redis: {
+        get: (key: string) => Promise.resolve(shared.get(key) ?? null),
+      },
+    });
+    const guardWithShared = new IamGuard(denyCache, client, reflector, {
+      issuer: ISSUER,
+      audience: AUDIENCE,
+      jwksUrl: jwksServer.url,
+    });
+    const fixture = await Test.createTestingModule({ imports: [AppModule] })
+      .overrideGuard(IamGuard)
+      .useValue(guardWithShared)
+      .compile();
+    const appShared = fixture.createNestApplication();
+    await appShared.init();
+    try {
+      // Token with the denied sid — mathematically valid, locally unknown
+      // (deny-cache empty): ONLY the shared check kills it.
+      const token = await mintToken({ claims: ['inventory'], sid: 'sess-shared-1' });
+      await request(appShared.getHttpServer()).get('/products/list').set('authorization', `Bearer ${token}`).expect(401);
+      // A clean sid passes the shared layer untouched.
+      const clean = await mintToken({ claims: ['inventory'], sid: 'sess-clean-1' });
+      await request(appShared.getHttpServer()).get('/products/list').set('authorization', `Bearer ${clean}`).expect(200);
+    } finally {
+      await appShared.close();
+    }
   });
 
   it('hasClaim still protects against prefix confusion inside the guard path', () => {

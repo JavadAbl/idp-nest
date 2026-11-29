@@ -34,3 +34,5 @@ export type { ScannedRoute } from './broker/catalog-scanner.service.js';
 export { IamSdkModule } from './iam-sdk.module.js';
 export type { IamSdkOptions } from './iam-sdk.module.js';
 export { startIamCatalogSync } from './iam-sdk.module.js';
+export { SHARED_DENY_LIST, SharedDenyListClient } from './shared-deny-list.client.js';
+export type { SharedDenyListRedis } from './shared-deny-list.client.js';

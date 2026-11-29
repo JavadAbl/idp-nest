@@ -14,6 +14,7 @@ import { hasClaim } from './claims.js';
 import { REQUIRE_CLAIM_META } from './require-claim.decorator.js';
 import { PUBLIC_ROUTE_META } from './public.decorator.js';
 import { DenyCacheService } from './deny-cache.service.js';
+import { SHARED_DENY_LIST, SharedDenyListClient } from './shared-deny-list.client.js';
 
 /** What the SDK attaches to the request on success. */
 export interface IamRequestContext {
@@ -32,7 +33,10 @@ export type IamRequest = Request & { iam?: IamRequestContext };
  * 2. claims[] from the token must cover the route's @RequireClaim value
  *    via hasClaim() dot-boundary matching.
  * 3. sid must not be in the deny-cache — revoked sessions die within the
- *    broker event propagation delay, not the access-token TTL.
+ *    broker event propagation delay, not the access-token TTL. Services
+ *    that opted into the shared Redis deny-list (high-security routes,
+ *    docs/05) add ONE extra GET: the revocation is then visible the
+ *    instant the IdP writes it, with zero propagation lag.
  *
  * Un-decorated routes (no @RequireClaim) only require a valid token —
  * use @RequireClaim on everything that should be authorization-checked.
@@ -47,6 +51,8 @@ export class IamGuard implements CanActivate {
 
   constructor(
     private readonly denyCache: DenyCacheService,
+    /** Optional hard-guarantee layer — null provider when not configured. */
+    @Inject(SHARED_DENY_LIST) sharedDenyList: SharedDenyListClient | null,
     private readonly reflector: Reflector,
     // @Inject keeps this DI-friendly: @UseGuards(IamGuard) resolves the class
     // through Nest's injector, which reads design:paramtypes — a plain
@@ -56,7 +62,10 @@ export class IamGuard implements CanActivate {
     this.jwks = createRemoteJWKSet(new URL(options.jwksUrl));
     this.issuer = options.issuer;
     this.audience = options.audience;
+    this.sharedDenyList = sharedDenyList;
   }
+
+  private readonly sharedDenyList: SharedDenyListClient | null;
 
   private readonly issuer: string;
   private readonly audience: string;
@@ -90,6 +99,13 @@ export class IamGuard implements CanActivate {
     // Deny-cache: revoked sid ⇒ dead token, instantly (docs/05).
     if (this.denyCache.isRevoked(payload.sid)) {
       throw new UnauthorizedException('session revoked');
+    }
+
+    // Opt-in hard guarantee (docs/05): one shared-Redis GET — revocations
+    // are visible cross-replica the moment the IdP writes them. Fail-open
+    // inside the client on Redis errors (local cache still applies).
+    if (this.sharedDenyList && (await this.sharedDenyList.isSidDenied(payload.sid))) {
+      throw new UnauthorizedException('session revoked (shared deny-list)');
     }
 
     const required = this.reflector.get<{ claim: string; title?: string } | undefined>(

@@ -9,6 +9,7 @@ import { UserModule } from '#modules/user/user.module.js';
 import { UsersServiceContract } from '#modules/user/contracts/user-service.contract.js';
 import { createOidcProvider } from './oidc-provider.factory.js';
 import type { RedisLike } from './adapters/redis.adapter.js';
+import { IAM_REDIS } from '#common/infrastructure/redis/redis.module.js';
 
 export const OIDC_PROVIDER = 'OIDC_PROVIDER';
 
@@ -23,28 +24,23 @@ export const OIDC_PROVIDER = 'OIDC_PROVIDER';
     {
       provide: OIDC_PROVIDER,
       inject: [ConfigService, PrismaProvider, ClaimsServiceContract, UsersServiceContract],
-      useFactory: async (
+      useFactory: (
         configService: ConfigService<Configs>,
         prisma: PrismaProvider,
         claimsService: ClaimsServiceContract,
         usersService: UsersServiceContract,
-      ) => {
-        // REDIS_URL → runtime protocol state lives in Redis (docs/05).
-        // Dynamic import: dev/test boots without Redis at all.
-        let redis: RedisLike | undefined;
-        const redisUrl = process.env.REDIS_URL;
-        if (redisUrl) {
-          const { default: Redis } = await import('ioredis');
-          redis = new Redis(redisUrl, { maxRetriesPerRequest: 2 }) as unknown as RedisLike;
-        }
-        return createOidcProvider({
+        redis: RedisLike | null,
+      ) =>
+        createOidcProvider({
           config: configService.getOrThrow<OidcConfigs>('oidc'),
           prisma,
           claimsService,
           usersService,
-          redis,
-        });
-      },
+          // REDIS_URL → runtime protocol state lives in Redis (docs/05);
+          // null in dev/test (process memory). Connection: IAM_REDIS.
+          redis: redis ?? undefined,
+        }),
+      inject: [ConfigService, PrismaProvider, ClaimsServiceContract, UsersServiceContract, IAM_REDIS],
     },
   ],
   exports: [OIDC_PROVIDER],

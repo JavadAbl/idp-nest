@@ -19,6 +19,8 @@ export interface DemoConfig {
   serviceKey: string;
   idpBrokerKey: string;
   brokerUrl?: string;
+  /** Shared deny-list Redis URL (opt-in hard revocation guarantee). */
+  sharedDenyListRedisUrl?: string;
 }
 
 export function loadConfig(overrides: Partial<DemoConfig> = {}): DemoConfig {
@@ -33,6 +35,8 @@ export function loadConfig(overrides: Partial<DemoConfig> = {}): DemoConfig {
     serviceKey: process.env.BROKER_KEY ?? 'inventory-broker-key-123',
     idpBrokerKey: process.env.IDP_BROKER_KEY ?? 'dev-idp-broker-key-0123456789abcdef',
     brokerUrl: process.env.BROKER_URL, // absent → memory driver (dev)
+    // Opt-in shared deny-list (docs/05 hard guarantee); absent → local cache only.
+    sharedDenyListRedisUrl: process.env.SHARED_DENYLIST_REDIS_URL,
     ...overrides,
   };
 }
