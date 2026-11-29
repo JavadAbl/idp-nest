@@ -157,6 +157,15 @@ export class SessionRegistryService extends SessionRegistryContract {
     return [sessionId];
   }
 
+  /** Audit hook for provider-driven grant-family revocations (replay etc.). */
+  async recordGrantRevoked(grantId: string, accountId?: string): Promise<void> {
+    await this.securityEvents.record({
+      type: 'token_family_revoked',
+      userId: accountId,
+      detail: { grantId, reason: 'oidc-provider grant.revoked (reuse detection or user revocation)' },
+    });
+  }
+
   async sessionRevokeAllForUser(userId: string, revokedBy: string): Promise<string[]> {
     const active = await this.sessionGetActive(userId);
     const revoked: string[] = [];

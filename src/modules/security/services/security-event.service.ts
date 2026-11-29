@@ -8,7 +8,8 @@ export type SecurityEventType =
   | 'login_succeeded'
   | 'session_revoked'
   | 'backchannel_logout'
-  | 'group_rules_applied';
+  | 'group_rules_applied'
+  | 'token_family_revoked';
 
 export interface RecordSecurityEventInput {
   type: SecurityEventType;

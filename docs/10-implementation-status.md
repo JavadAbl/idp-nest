@@ -1,6 +1,6 @@
 # 10 — Implementation Status (Phase 0 + 1 + 2 + 3)
 
-Status as of 2026-11-29 (later). Branch `dev`. **Phase 4 COMPLETE incl. exit criteria** — Phase 4 adds login throttling/lockout, the security audit trail, AD group→claim rules, back-channel logout (IdP push + SDK receiver) and the enriched session views (IdP e2e 25/25, SDK 23/23, demo 10/10, cross-implementation interop ✅, suites re-runnable in any order incl. the deliberately-locked state the Phase 4 suite leaves behind).
+Status as of 2026-11-29 (final). Branch `dev`. **Phase 4 COMPLETE incl. exit criteria** (IdP e2e 27/27, unit 38/38) — Phase 4 adds login throttling/lockout, the security audit trail, AD group→claim rules, back-channel logout (IdP push + SDK receiver) and the enriched session views (IdP e2e 25/25, SDK 23/23, demo 10/10, cross-implementation interop ✅, suites re-runnable in any order incl. the deliberately-locked state the Phase 4 suite leaves behind).
 
 ## What is implemented
 
@@ -39,6 +39,7 @@ Status as of 2026-11-29 (later). Branch `dev`. **Phase 4 COMPLETE incl. exit cri
 | **AlertDispatcher: lockouts + failed back-channel deliveries → structured warn log always, IAM_ALERT_WEBHOOK POST when set; SDK pages broker signature violations** | `src/modules/security/services/alert-dispatcher.service.ts`, SDK broker.service | ✅ Phase 4 |
 | **JWKS rotation runbook + executable script (add overlap → prune; guards refuse double-overlap and zero-key states)** | `docs/11-jwks-rotation-runbook.md`, `scripts/rotate-jwks.mjs` | ✅ Phase 4 |
 | **Second demo client seeded (hr-portal / namespace hr) + hr catalog entries; e2e proves the code flow AND claims-namespace isolation** | `prisma/seed.ts`, phase4 e2e | ✅ Phase 4 |
+| **Refresh-token replay detection audited + alerted (provider grant.revoked hook → SecurityEvent; family revocation e2e-verified)** | session registry + phase4 e2e | ✅ Phase 4 |
 | Session registry (who's online, revoke) wired to provider session destruction + broker publish | `src/modules/session/` | ✅ |
 | Admin API: users CRUD, claims/grants, sessions — all behind AdminGuard (+ Swagger at `/api`) | controllers | ✅ |
 | Seed: bootstrap admin, demo-service client, inventory catalog, `inventory` + `idp.admin` grants | `prisma/seed.ts` | ✅ |
@@ -129,7 +130,42 @@ Admin API: `http://localhost:3000/api` (Swagger UI in dev). Discovery: `http://l
 18. **oidc-provider v9 event names** — model lifecycle events are `<snake_case(kind)>.<saved|issued|destroyed>` and pass ONLY the model (no ctx): `access_token.issued`, `refresh_token.issued`, `session.saved`. Use model fields (`sessionUid`, `clientId`, `accountId`) directly — there is no `token.issued` and no `ctx.oidc`. Static token-family revocation is `provider.<Model>.revokeByGrantId(grantId)` (there is no `provider.Grant.revoke`).
 19. **The provider keystore is ES256/EC** (docs/02) — anything signing with the IdP's key (logout_token) must filter `kty: 'EC'`, `importJWK(jwk, 'ES256')`; a copy-pasted RSA filter fails at revoke-time with 'no private RSA signing key', not at boot.
 20. **Persistent credential lockout outlives test runs** — failed logins persist `LocalCredential.failedAttempts/lockedUntil` (by design, docs/08). Suites that assert on login outcomes MUST reset those rows in beforeAll, and suites that deliberately lock the admin login (Phase 4) poison every suite that runs after — every suite resets in beforeAll; the root e2e config pins `fileParallelism: false` so order is deterministic.
+22. **`useFactory` with a dynamic `import()` must be `async`** — an `await` inside a non-async factory is a PARSE error caught only at test-collection time, not at `tsc`.
 21. **RFC 8707 `resource` must ALSO go to the token endpoint** — oidc-provider issues a JWT access token only when the token exchange carries the resource parameter (it keys the ResourceServerInfo/audience). Omitting it does NOT error: you silently get an opaque token. The SDK's exchangeCode already sends it (`oidc-client.service.ts`); hand-rolled test exchanges must too.
+## docs/08 security review (Phase 4 closure, 2026-11-29)
+
+Every row of [08](./08-security-considerations.md) against the code as built:
+
+| docs/08 mitigation | Status | Where |
+| --- | --- | --- |
+| LDAPS only, CA validation, refuse on cert failure | ✅ implemented (live-DC path; dev runs the fixture) | `ad-identity-source.provider.ts` |
+| AD password transient only | ✅ by design — bind call, never logged/persisted | resolver + AD source |
+| Login-page brute force: rate limit per username + source IP | ✅ 5/5min → 15min lock, ip threshold 4× (fixed lockout window, not exponential backoff — documented simplification) | `login-throttle.service.ts` |
+| argon2id, min length, forced first change | ✅ | `password.ts`, local source, interaction flow |
+| Local lockout mirror (`failed_attempts`/`locked_until`) | ✅ | local source + users service |
+| Local-first then AD (no typo-driven AD binds) | ✅ (incl. the Phase 4 resolver fix) | `identity-resolver.service.ts` |
+| Refresh rotation + reuse detection → family revoke + **audit event** | ✅ — provider replay path emits `grant.revoked`, hooked into SecurityEvent; e2e replays a rotated token and asserts family death + audit row | phase4 e2e |
+| Short AT TTL, `sid` + `jti` in tokens | ✅ | oidc config, `extraTokenClaims` |
+| Revocation: family kill + broker + deny-cache in seconds | ✅ (grant sweep added in Phase 4) | session registry, SDK |
+| Redis deny-list hard guarantee (shared, opt-in) | ⏳ the deny-cache is per-process memory in dev; the Redis adapter + store land this turn, the guard's opt-in shared check is the remaining production wiring | SDK |
+| Secure/HttpOnly cookies, idle+absolute session timeouts | ✅ provider config (secure flag asserted in the TLS staging pass, not in dev http) | oidc config |
+| JWKS `kid` rotation, keys never leave IdP, rehearsed runbook | ✅ docs/11 + script | `scripts/rotate-jwks.mjs` |
+| Namespace ownership enforced server-side | ✅ | broker event validation |
+| Per-service HMAC on broker messages | ✅ | envelope verify (IdP + SDK) |
+| Catalog pending → admin approval | ✅ | catalog service |
+| Retired entries after missed heartbeat | ✅ Phase 3 (heartbeat sweep) | catalog scanner |
+| `hasClaim` dot boundaries, one implementation | ✅ SDK | sdk utils |
+| Wildcard "covers future actions" hint / effective-permissions view | ⏳ API surface done; the admin UI (web) is not built — hints live in the API responses for now | claims controller |
+| `auth_source` audit-only | ✅ guards read `claims` only | SDK guard |
+| Per-service audience (`aud`), no cross-service claims | ✅ e2e-proven for hr-portal AND inventory | phase4 e2e |
+| Admin = claim-gated, password ops local-only, audited actions | ✅ | admin guard + SecurityEvent |
+| Swagger off in prod | ✅ template default | main.ts |
+| Dev AD never touches prod AD | ✅ fixture-user dev mode (equivalent to the Samba container plan) | `IDENTITY_DEV_MODE` |
+| Secrets via Joi-validated env, none in repo | ✅ | config files |
+| Alerts for reuse / lockout / broker violations | ✅ AlertDispatcher + SDK webhook (IAM_ALERT_WEBHOOK) | security module, SDK |
+
+Two ⏳ rows are production-wiring items (shared Redis deny-list check in the guard; admin web UI), both explicitly scoped out of v1 core and listed in the docs/09 open decisions.
+
 17. **Test-suite files must match their vitest `include` exactly** — `demo.e2e-spec.ts` does NOT match `**/*.spec.ts` (tinyglobby is literal about the `.spec.ts` suffix). Use `**/*.e2e-spec.ts` for e2e suites, mirroring the root config. And suites sharing the dev SQLite db must reset shared rows (catalog statuses, grants) at the top — several 500s/`expected pending` failures were stale state from a previous suite's run, not code bugs.
 
 ## Phase 3 verification (SDK)

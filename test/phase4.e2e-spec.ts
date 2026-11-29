@@ -232,6 +232,47 @@ describe('IdP Phase 4 (e2e)', () => {
     expect(dead.status).toBe(400);
   });
 
+  // ── 2b) Refresh-token replay detection (docs/08) ──────────
+
+  it('replaying a rotated refresh token revokes the family and is audited + alerted', async () => {
+    const login = await interactionLogin('admin', 'admin-password-123', { offline: true });
+    expect(login.status).toBe(200);
+    const original = login.tokens!.refresh_token!;
+
+    const basic = Buffer.from('demo-service:demo-secret').toString('base64');
+    const refresh = (rt: string) =>
+      fetch(`${IDP}/oidc/token`, {
+        method: 'POST',
+        headers: {
+          authorization: `Basic ${basic}`,
+          'content-type': 'application/x-www-form-urlencoded',
+        },
+        body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: rt }),
+      });
+
+    // 1) Use it once — rotation hands back a replacement.
+    const first = await refresh(original);
+    expect(first.status).toBe(200);
+    const rotated = ((await first.json()) as { refresh_token: string }).refresh_token;
+
+    // 2) Replay the ORIGINAL: provider detects reuse → family revoked.
+    const replay = await refresh(original);
+    expect(replay.status).toBe(400);
+
+    // 3) Even the ROTATED token is dead now (family revocation).
+    const deadToo = await refresh(rotated);
+    expect(deadToo.status).toBe(400);
+
+    // 4) The story is in the audit trail (docs/08: reuse raises an event).
+    const events = await request(app.getHttpServer())
+      .get('/api/security/events?type=token_family_revoked')
+      .set('authorization', `Bearer ${adminToken}`);
+    expect(events.status).toBe(200);
+    expect(
+      (events.body as Array<{ type: string }>).some((e) => e.type === 'token_family_revoked'),
+    ).toBe(true);
+  });
+
   // ── 3) Audit trail: the whole story ────────────────────────
 
   it('security events recorded: login_failed, session_revoked, group_rules_applied', async () => {

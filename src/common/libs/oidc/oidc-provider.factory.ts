@@ -184,6 +184,7 @@ export function registerSessionRegistryHook(
   sessionRegistry: {
     sessionUpsert: (s: { id: string; userId: string; expiresAt: Date }) => Promise<void>;
     sessionTouch: (sessionId: string, clientId: string) => Promise<void>;
+    recordGrantRevoked: (grantId: string, accountId?: string) => Promise<void>;
   },
 ): void {
   const logger = new ConsoleLogger('oidc');
@@ -206,4 +207,11 @@ export function registerSessionRegistryHook(
   };
   provider.on('access_token.issued', touch);
   provider.on('refresh_token.issued', touch);
+  // Reuse detection (docs/08): replaying a consumed refresh token makes the
+  // provider revoke the whole grant family — audit it (grant.revoked also
+  // fires for end-user revocations; both are security-relevant).
+  provider.on('grant.revoked', (ctx, grantId) => {
+    const accountId = (ctx as { oidc?: { account?: { accountId?: string } } }).oidc?.account?.accountId;
+    void sessionRegistry.recordGrantRevoked(String(grantId), accountId);
+  });
 }

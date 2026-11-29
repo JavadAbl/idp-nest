@@ -18,6 +18,7 @@ import { Configs } from '#common/config/config.type.js';
 /** Event types that page someone. Tune here, not at call sites. */
 const ALERT_TYPES: ReadonlySet<SecurityEventType> = new Set([
   'login_locked', // brute-force lockout tripped
+  'token_family_revoked', // refresh-token replay — someone is reusing a rotated token
 ]);
 
 /** Broker violations are recorded by the SDK on services, not here — the
@@ -46,7 +47,12 @@ export class AlertDispatcherService {
     if (!worthAlerting) return;
 
     const payload: AlertPayload = {
-      alert: input.type === 'login_locked' ? 'login lockout tripped' : 'back-channel logout delivery failed',
+      alert:
+        input.type === 'login_locked'
+          ? 'login lockout tripped'
+          : input.type === 'token_family_revoked'
+            ? 'refresh-token replay — grant family revoked'
+            : 'back-channel logout delivery failed',
       type: input.type,
       username: input.username,
       ip: input.ip,
