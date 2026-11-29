@@ -217,3 +217,31 @@ consumer). Verified scenarios:
 - **Cross-suite idempotency**: root e2e → demo e2e → root e2e → demo e2e, alternating — 19/19, 9/9, 19/19, 9/9
 - `scripts/e2e-login-flow.mjs` → all 17 assertions passed (refresh lifecycle: rotation, replay rejection, family revocation)
 - `scripts/sdk-idp-interop.mjs` → all 4 checks ✅
+
+## Admin web console (apps/admin-web) — 2026-11-29
+
+Phase 1 shipped (the docs/09 open decision, partially closed): a React admin
+SPA — pure API client, zero server-side UI in the IdP (which stays API +
+Swagger only, per architecture decision). Vite + React 19 + react-router, no
+UI kit.
+
+- **Auth**: dev bootstrap via `/api/auth/dev-admin-token` (IDENTITY_DEV_MODE)
+  → Bearer in localStorage; nav sections gated on the token's `idp.admin.*`
+  claims. Production login = same context shape, OIDC code flow (future).
+- **CORS**: IdP `enableCors` on `ADMIN_WEB_ORIGIN` (default Vite's 5173);
+  dev also uses the Vite `/api` proxy — same-origin, CORS as fallback.
+- **Pages**: Users (grant/revoke direct claims, revoke-all sessions),
+  Online sessions (per-user groups, revoke → deny-list + broker event),
+  Claim catalog (register/retire, tree view), Pending approvals
+  (approve/reject broker-promoted), Security (event stream + group rules).
+- **Verified against the live API** (curl smoke + vite preview proxy):
+  login 201, all endpoints mapped to real shapes — paged user envelope,
+  sessions grouped by user, `claimKey` grant body, catalog `entries[]`
+  with full 3-part keys only, group rules `{groupName, claimKey}`.
+- Known API rough edges found while smoking (NOT fixed here — IdP changes):
+  validation errors surface as raw 500s (`invalid claim key`, `not in the
+  approved catalog`); `POST /claims/catalog` with 2-part keys silently
+  skips them. Both deserve 400s with messages in a later IdP pass.
+
+Remaining for full closure: OIDC login for the console itself, typed client
+generation from `/api-json`, and the above 400s cleanup.

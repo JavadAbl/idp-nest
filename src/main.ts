@@ -75,6 +75,14 @@ async function bootstrap() {
     providerHandler(req, res);
   });
 
+  // Browser admin console (apps/admin-web): dev default is Vite's port.
+  // Prod origins come comma-separated via ADMIN_WEB_ORIGIN.
+  const webOrigins = (process.env.ADMIN_WEB_ORIGIN ?? 'http://localhost:5173')
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean);
+  app.enableCors({ origin: webOrigins, credentials: true });
+
   // =====================================================
   // configure global pipes, filters, interceptors
   // =====================================================

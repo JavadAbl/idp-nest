@@ -51,6 +51,12 @@ Phased so that every phase ends with something demoable. Estimates assume one de
 
 **Exit criteria:** admin revokes a live user → blocked in services within seconds; audit trail shows the whole story.
 
+## Update 2026-11-29 — admin web console
+
+The "admin web UI" open decision now has a Phase 1: `apps/admin-web` — a
+React SPA consuming the admin API (see docs/10 for the shape and the smoke
+results). The IdP itself stays API + Swagger only.
+
 ## Open decisions
 
 | # | Question | Default leaning |

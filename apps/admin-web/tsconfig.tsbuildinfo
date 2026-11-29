@@ -1,0 +1,1 @@
+{"root":["./src/App.tsx","./src/main.tsx","./src/vite-env.d.ts","./src/api/client.ts","./src/auth/AuthContext.tsx","./src/pages/Login.tsx","./src/pages/Security.tsx","./src/pages/Sessions.tsx","./src/pages/Users.tsx","./src/pages/catalog/Catalog.tsx","./src/pages/catalog/Pending.tsx"],"version":"5.8.3"}

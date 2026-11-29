@@ -1,0 +1,177 @@
+/**
+ * Thin fetch wrapper for the IdP admin API (prefix /api, JSON everywhere).
+ *
+ * Auth: Bearer token from the auth store (memory + localStorage). On 401 the
+ * session is dropped and the caller sees an ApiError — the auth context
+ * turns that into a login redirect.
+ *
+ * Shapes verified against the live API (smoke run 2026-11-29): list
+ * endpoints return { totalCount, items } (or bare arrays), sessions/online
+ * groups by user, grants take claimKey, and the catalog only accepts full
+ * three-part keys as leaves.
+ */
+
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    public override message: string,
+  ) {
+    super(message);
+  }
+}
+
+const BASE = import.meta.env.VITE_API_BASE ?? '/api';
+
+/** Injected by the auth layer after login — avoids a circular import. */
+let bearer: string | null = null;
+export function setBearer(token: string | null): void {
+  bearer = token;
+  if (token) localStorage.setItem('idp-admin.token', token);
+  else localStorage.removeItem('idp-admin.token');
+}
+export function restoreBearer(): string | null {
+  bearer = localStorage.getItem('idp-admin.token');
+  return bearer;
+}
+
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const res = await fetch(`${BASE}${path}`, {
+    method,
+    headers: {
+      ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
+      ...(bearer ? { authorization: `Bearer ${bearer}` } : {}),
+    },
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+  });
+  if (res.status === 401) setBearer(null);
+  const text = await res.text();
+  const json = text ? (JSON.parse(text) as unknown) : null;
+  if (!res.ok) {
+    const msg =
+      json && typeof json === 'object' && 'message' in json
+        ? String((json as { message: unknown }).message)
+        : `${res.status} ${res.statusText}`;
+    throw new ApiError(res.status, msg);
+  }
+  return json as T;
+}
+
+// ── shapes (verified against the running IdP) ──
+
+export interface AdminUser {
+  id: string;
+  source: string;
+  username: string;
+  email: string | null;
+  displayName: string | null;
+  status: string;
+  createdAt: string;
+}
+
+export interface UserPage {
+  totalCount: number;
+  items: AdminUser[];
+}
+
+export interface SessionRow {
+  id: string;
+  userId: string;
+  status: string;
+  ip: string | null;
+  device: string | null;
+  userAgent: string | null;
+  clientIds: string[];
+  createdAt: string;
+  expiresAt: string | null;
+  lastRefreshAt: string | null;
+  revokedAt: string | null;
+  revokedBy: string | null;
+}
+
+/** sessions/online groups by user. */
+export interface OnlineUserGroup {
+  userId: string;
+  username: string;
+  displayName: string | null;
+  sessionCount: number;
+  lastActivityAt: string | null;
+  sessions: SessionRow[];
+}
+
+export interface SecurityEvent {
+  id: string;
+  type: string;
+  userId: string | null;
+  username: string | null;
+  ip: string | null;
+  detail: string; // JSON-encoded string on the wire
+  createdAt: string;
+}
+
+/** One service node of the catalog tree (approved leaves only). */
+export interface CatalogService {
+  service: string;
+  controllers: Array<{ controller: string; actions: string[] }>;
+}
+
+export interface PendingCatalogEntry {
+  key: string;
+  service: string;
+  controller: string;
+  action: string;
+  title: string | null;
+  syncedAt: string;
+}
+
+export interface GroupRule {
+  id: string;
+  groupName: string; // AD group name (CN), matched case-insensitively
+  claimKey: string;
+  approvedBy: string;
+  createdAt: string;
+}
+
+// ── API surface — maps 1:1 to the IdP controllers ──
+
+export const api = {
+  // auth (dev bootstrap; production swaps in OIDC code flow)
+  devLogin: (username: string, password: string) =>
+    request<{ token: string }>('POST', '/auth/dev-admin-token', { username, password }),
+
+  // users (AdminGuard: idp.admin.users) — paged envelope
+  users: () => request<UserPage>('GET', '/Users'),
+  user: (id: string) => request<AdminUser>('GET', `/Users/${id}`),
+
+  // user claims grant (idp.admin.claims) — body is { claimKey, reason }
+  grantClaim: (userId: string, claimKey: string, reason = 'admin console') =>
+    request<void>('POST', `/users/${userId}/claims`, { claimKey, reason }),
+  revokeClaim: (userId: string, claimKey: string) =>
+    request<void>('DELETE', `/users/${userId}/claims/${encodeURIComponent(claimKey)}`),
+
+  // sessions (idp.admin.sessions) — grouped by user
+  onlineSessions: () => request<OnlineUserGroup[]>('GET', '/sessions/online'),
+  revokeSession: (sessionId: string) => request<void>('POST', `/sessions/${sessionId}/revoke`),
+  revokeAllSessions: (userId: string) => request<void>('POST', `/sessions/users/${userId}/revoke-all`),
+
+  // claim catalog (idp.admin.claims) — tree: service → controllers → actions
+  catalog: () => request<CatalogService[]>('GET', '/claims/catalog'),
+  pendingCatalog: () => request<PendingCatalogEntry[]>('GET', '/claims/catalog/pending'),
+  /** Only FULL keys (service.controller.action) become catalog leaves;
+   *  shorter keys are silently skipped by the IdP — validate client-side. */
+  registerCatalogEntries: (entries: Array<{ key: string; title?: string }>) =>
+    request<void>('POST', '/claims/catalog', { entries }),
+  approveCatalogEntry: (key: string) => request<void>('POST', `/claims/catalog/${encodeURIComponent(key)}/approve`),
+  retireCatalogEntry: (key: string) => request<void>('POST', `/claims/catalog/${encodeURIComponent(key)}/retire`),
+
+  // security (idp.admin or per-route admin claims)
+  securityEvents: (limit = 100) => request<SecurityEvent[]>('GET', `/security/events?limit=${limit}`),
+  groupRules: () => request<GroupRule[]>('GET', '/security/group-rules'),
+  createGroupRule: (groupName: string, claimKey: string) =>
+    request<GroupRule>('POST', '/security/group-rules', { groupName, claimKey }),
+  deleteGroupRule: (id: string) => request<void>('DELETE', `/security/group-rules/${id}`),
+};
+
+/** The IdP's claim-key grammar: 2–3 dot-separated lowercase segments. */
+export function isValidClaimKey(key: string): boolean {
+  return /^[a-z0-9][a-z0-9_-]*(\.[a-z0-9][a-z0-9_-]*){1,2}$/.test(key);
+}
