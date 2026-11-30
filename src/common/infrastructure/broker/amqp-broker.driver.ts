@@ -1,5 +1,5 @@
 import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
-import amqplib, { type Channel, type Connection } from 'amqplib';
+import amqplib, { type Channel, type ChannelModel } from 'amqplib';
 import { BrokerEnvelope } from './broker.contracts.js';
 import { BrokerDriver } from './broker.driver.js';
 
@@ -11,12 +11,16 @@ import { BrokerDriver } from './broker.driver.js';
  * Connection recovery is amqplib's reconnect-with-backoff via URL; on
  * publish failure we log and drop — consumers are idempotent and the next
  * event re-syncs state (catalog sync re-runs at every service boot).
+ *
+ * amqplib ≥2: connect() resolves a ChannelModel (the old `Connection`
+ * type is now the low-level socket wrapper) — createChannel/close live on
+ * the ChannelModel.
  */
 @Injectable()
 export class AmqpBrokerDriver implements BrokerDriver, OnModuleDestroy {
   private readonly logger = new Logger(AmqpBrokerDriver.name);
   private channel?: Channel;
-  private connection?: Connection;
+  private connection?: ChannelModel;
   private connecting?: Promise<void>;
   private deliver?: (envelope: BrokerEnvelope) => Promise<void>;
 
@@ -31,28 +35,30 @@ export class AmqpBrokerDriver implements BrokerDriver, OnModuleDestroy {
   }
 
   private async connect(): Promise<void> {
-    this.connection = await amqplib.connect(this.url);
-    this.channel = await this.connection.createChannel();
-    await this.channel.assertExchange('iam', 'topic', { durable: true });
-    const { queue } = await this.channel.assertQueue('idp.iam', { durable: true });
-    await this.channel.bindQueue(queue, 'iam', 'iam.claims.*');
-    await this.channel.bindQueue(queue, 'iam', 'iam.user.claims.granted');
-    await this.channel.consume(queue, async (msg) => {
+    const connection = await amqplib.connect(this.url);
+    const channel = await connection.createChannel();
+    await channel.assertExchange('iam', 'topic', { durable: true });
+    const { queue } = await channel.assertQueue('idp.iam', { durable: true });
+    await channel.bindQueue(queue, 'iam', 'iam.claims.*');
+    await channel.bindQueue(queue, 'iam', 'iam.user.claims.granted');
+    channel.consume(queue, async (msg) => {
       if (!msg || !this.deliver) return;
       try {
         const envelope = JSON.parse(msg.content.toString()) as BrokerEnvelope;
         await this.deliver(envelope);
-        this.channel?.ack(msg);
+        channel.ack(msg);
       } catch (err) {
         this.logger.warn(`bad broker message: ${(err as Error).message}`);
-        this.channel?.nack(msg, false, false); // dead-letter, never redeliver garbage
+        channel.nack(msg, false, false); // dead-letter, never redeliver garbage
       }
     });
-    this.connection.on('error', (err) => {
+    connection.on('error', (err: Error) => {
       this.logger.error(`broker connection error: ${err.message}`);
       this.channel = undefined;
       this.connecting = undefined;
     });
+    this.connection = connection;
+    this.channel = channel;
     this.logger.log(`connected to RabbitMQ (${this.url.replace(/:[^:@/]*@/, ':***@')})`);
   }
 

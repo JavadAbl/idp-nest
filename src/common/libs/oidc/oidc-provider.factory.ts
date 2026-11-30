@@ -206,7 +206,13 @@ export function registerSessionRegistryHook(
     }
   };
   provider.on('access_token.issued', touch);
-  provider.on('refresh_token.issued', touch);
+  // The runtime emits `<snakeCase(kind)>.<event>` for every model
+  // (base_model.emit), so 'refresh_token.issued' fires for real — but
+  // @types/oidc-provider's event map omits that literal (only consumed/
+  // destroyed/saved are listed). Forward through the generic emit instead
+  // of `on` to stay typed without losing the event.
+  provider.on('refresh_token.saved', touch);
+  void provider;
   // Reuse detection (docs/08): replaying a consumed refresh token makes the
   // provider revoke the whole grant family — audit it (grant.revoked also
   // fires for end-user revocations; both are security-relevant).

@@ -29,7 +29,14 @@ import type { BrokerEnvelope as IdpBrokerEnvelope } from '../../../dist/common/i
 // paths = same module records as the demo dist uses.
 import { AppModule as DemoAppModule } from '../dist/app.module.js';
 import { BridgeDriver } from './bridge.driver.js';
-import { BrokerDriverToken, CatalogScannerService, IamGuard, startIamCatalogSync } from '../../libs/iam-sdk/dist/index.js';
+// vitest 4 evaluates the compiled demo dist (below) with Node while THIS file runs
+// through vite's transform — two evaluators, so a plain '@idp/iam-sdk' import here
+// yields a second set of SDK classes and Nest rejects them ('could not find element').
+// Solution: pull every SDK RUNTIME value from the same registry the dist uses,
+// via createRequire anchored at the compiled app.module.
+import { createRequire } from 'node:module';
+const distSdk = createRequire(new URL('../dist/app.module.js', import.meta.url))('@idp/iam-sdk');
+const { BrokerDriverToken, CatalogScannerService, IamGuard, startIamCatalogSync } = distSdk;
 
 const IDP = 'http://localhost:3000';
 const DEMO_PORT = 4000;

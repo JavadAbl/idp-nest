@@ -7,7 +7,7 @@ import {
   isEnvelopeFresh,
   verifyEnvelopeSignature,
 } from './broker.contracts.js';
-import { BrokerDriver, BrokerDriverToken } from './broker.driver.js';
+import { type BrokerDriver, BrokerDriverToken } from './broker.driver.js';
 
 /**
  * Broker orchestration (docs/04): signing on publish, verification on
@@ -54,7 +54,11 @@ export class BrokerService {
     // guarantees IdP-side listeners (tests, admin SSE later) always see the
     // event even when the driver is a no-op stub in dev.
     for (const sub of this.outboundSubscribers) {
-      await sub(envelope).catch((err) => this.logger.warn(`outbound subscriber failed: ${err}`));
+      try {
+        await sub(envelope);
+      } catch (err) {
+        this.logger.warn(`outbound subscriber failed: ${err instanceof Error ? err.message : String(err)}`);
+      }
     }
   }
 

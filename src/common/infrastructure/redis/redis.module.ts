@@ -16,7 +16,8 @@ const redisProvider: Provider = {
   provide: IAM_REDIS,
   useFactory: async (): Promise<RedisLike | null> => {
     if (!process.env.REDIS_URL) return null;
-    const { default: Redis } = await import('ioredis');
+    // ioredis 6: named export (the default export is no longer callable).
+    const { Redis } = await import('ioredis');
     return new Redis(process.env.REDIS_URL, { maxRetriesPerRequest: 2 }) as unknown as RedisLike;
   },
 };

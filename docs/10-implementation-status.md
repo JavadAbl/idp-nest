@@ -245,3 +245,47 @@ UI kit.
 
 Remaining for full closure: OIDC login for the console itself, typed client
 generation from `/api-json`, and the above 400s cleanup.
+
+## Repo health pass — 2026-11-30
+
+Two batches of cleanup, both verified against the live API and the full
+test matrix (unit 54/54, SDK 28/28, e2e 27/27, demo 10/10, tsc 0 errors,
+`nest start` compiles and boots — it previously failed to compile).
+
+**Batch 1 — the 25 pre-existing tsc errors + 2 never-running suites:**
+
+- `amqp-broker.driver.ts`: amqplib ≥2 renamed the connect() result to
+  `ChannelModel` (the old `Connection` is now the low-level socket type);
+  rewrote to local-const style for optional-field narrowing.
+- `login-throttle.service.ts`: `ipKey(ip?)` returned `string | undefined`
+  into `string` params; now `ipKey(ip: string)` with call-site guards.
+- `config.type.ts`: the `broker` namespace was registered but missing
+  from the `Configs` type — every `configService.get('broker')` was
+  untyped.
+- `redis.module.ts`: ioredis 6 dropped the callable default export —
+  named `Redis` export.
+- `oidc-provider.factory.ts`: **real bug** — `refresh_token.issued` never
+  fires (opaque-format tokens always emit `saved`; `issued` is the
+  JWT-format branch). The refresh-flow session→client tracking was dead
+  code; now listens on `refresh_token.saved`.
+- `oidc.module.ts`: duplicated `inject` key (first one silently lost).
+- vitest 3→4 fallout: `libs/iam-sdk` had NO tsconfig (esbuild can't
+  follow `extends`, so decorators stayed unlowered → fake SyntaxError —
+  its iam-guard suite never ran); `apps/inventory-demo` had vitest 3.2.7
+  nested (root has 4.x) and vitest 4's dual module evaluators (vite vs
+  node) gave Nest two IamGuard classes. Fixed: self-contained SDK
+  tsconfig (build variant at tsconfig.build.json), vitest ^4.1.2
+  everywhere, demo spec pulls SDK runtime values via createRequire
+  anchored at its compiled dist (same registry as AppModule), root e2e
+  config no longer sweeps up the demo suite (it has its own runner).
+
+**Batch 2 — admin API validation errors (found during the admin-web
+smoke):** claims-service validation failures now map to 400/404 with
+actionable messages instead of bare 500s — invalid claim key (with the
+expected grammar), not-in-approved-catalog (pointing at the catalog
+endpoint), unknown user 404, inactive user 400, catalog upsert 400 on
+short/invalid keys with the skipped list (previously silent skip), and
+approve/retire on missing keys 404. Domain errors are typed
+(`claim-errors.ts`) and translated at the controllers
+(`mapClaimErrors`) so the broker consumer path keeps its own audit
+catch — HTTP semantics live in the HTTP layer only.

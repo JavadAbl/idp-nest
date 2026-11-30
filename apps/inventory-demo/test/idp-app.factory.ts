@@ -10,12 +10,17 @@ import { NestFactory } from '@nestjs/core';
 import { ExpressAdapter, type NestExpressApplication } from '@nestjs/platform-express';
 import type { INestApplication } from '@nestjs/common';
 import type { Provider } from 'oidc-provider';
+import { fileURLToPath } from 'node:url';
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type AnyApp = INestApplication;
 
 export async function createIdpTestApp(): Promise<INestApplication> {
-  const { AppModule } = await import('../../dist/app.module.js');
-  const { OIDC_PROVIDER } = await import('../../dist/common/libs/oidc/oidc.module.js');
+  // Resolve from THIS file (import.meta.url), not the runner's module base —
+  // vitest 3 vs 4 differ on what '../../' means for dynamic imports.
+  const here = fileURLToPath(new URL('.', import.meta.url));
+  const rootDist = new URL('../../../dist/', import.meta.url).pathname;
+  const { AppModule } = await import(`${rootDist}app.module.js`);
+  const { OIDC_PROVIDER } = await import(`${rootDist}common/libs/oidc/oidc.module.js`);
 
   const app = await NestFactory.create<NestExpressApplication>(
     AppModule,

@@ -23,7 +23,6 @@ export const OIDC_PROVIDER = 'OIDC_PROVIDER';
   providers: [
     {
       provide: OIDC_PROVIDER,
-      inject: [ConfigService, PrismaProvider, ClaimsServiceContract, UsersServiceContract],
       useFactory: (
         configService: ConfigService<Configs>,
         prisma: PrismaProvider,

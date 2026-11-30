@@ -1,6 +1,11 @@
 import { Inject, Injectable, HttpException, HttpStatus } from '@nestjs/common';
 import { SecurityEventService } from './security-event.service.js';
-import { MemoryThrottleStore, ThrottleCounterStore, THROTTLE_STORE, type ThrottleEntry } from './throttle-stores.js';
+import {
+  MemoryThrottleStore,
+  type ThrottleCounterStore,
+  THROTTLE_STORE,
+  type ThrottleEntry,
+} from './throttle-stores.js';
 
 /**
  * Login rate limiting (docs/08 brute force; docs/09 Phase 4).
@@ -99,8 +104,8 @@ export class LoginThrottleService {
   /** Direct check for tests: is this username+ip locked right now? */
   async isLocked(username: string, ip?: string): Promise<boolean> {
     const now = Date.now();
-    for (const key of [this.userKey(username, ip), this.ipKey(ip)]) {
-      if (!key) continue;
+    const keys = [this.userKey(username, ip), ...(ip ? [this.ipKey(ip)] : [])];
+    for (const key of keys) {
       if ((await this.store.get(key))?.lockedUntil ?? 0 > now) return true;
     }
     return false;
@@ -124,8 +129,8 @@ export class LoginThrottleService {
     return `user:${username.toLowerCase()}@${ip ?? 'unknown'}`;
   }
 
-  private ipKey(ip?: string): string | undefined {
-    return ip ? `ip:${ip}` : undefined;
+  private ipKey(ip: string): string {
+    return `ip:${ip}`;
   }
 
   private async gc(): Promise<void> {

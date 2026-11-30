@@ -4,6 +4,7 @@ import { BrokerService } from '#common/infrastructure/broker/broker.service.js';
 import { BROKER_IDP_KEY } from '#common/infrastructure/broker/broker.module.js';
 import { ClaimsServiceContract } from '../contracts/claims-service.contract.js';
 import { isValidClaimKey, parseClaimKey } from '#common/utils/claims.js';
+import { ClaimNotFoundError, ClaimValidationError } from './claim-errors.js';
 
 /**
  * Central authorization logic (docs/04):
@@ -45,8 +46,15 @@ export class ClaimsService extends ClaimsServiceContract {
   }
 
   async claimGrant(userId: string, claimKey: string, grantedBy: string, reason?: string): Promise<void> {
+    const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { status: true } });
+    if (!user) throw new ClaimNotFoundError(`unknown user '${userId}'`);
+    if (user.status !== 'active') {
+      throw new ClaimValidationError(`user '${userId}' is not active — grants require an active user`);
+    }
     if (!isValidClaimKey(claimKey)) {
-      throw new Error(`invalid claim key '${claimKey}'`);
+      throw new ClaimValidationError(
+        `invalid claim key '${claimKey}' — expected service[.controller[.action]], 2-3 lowercase dot-separated segments`,
+      );
     }
 
     const parsed = parseClaimKey(claimKey)!;
@@ -57,16 +65,18 @@ export class ClaimsService extends ClaimsServiceContract {
     if (parsed.action) {
       const entry = await this.prisma.claimCatalogEntry.findUnique({ where: { key: claimKey } });
       if (!entry || entry.status !== 'approved') {
-        throw new Error(`claim '${claimKey}' is not in the approved catalog`);
+        throw new ClaimValidationError(
+          `claim '${claimKey}' is not in the approved catalog — register or approve it first (see /claims/catalog)`,
+        );
       }
     } else if (parsed.controller) {
       const exists = await this.prisma.claimCatalogEntry.findFirst({
         where: { service: parsed.service, controller: parsed.controller },
       });
-      if (!exists) throw new Error(`controller '${claimKey}' is not in the catalog`);
+      if (!exists) throw new ClaimValidationError(`controller '${claimKey}' is not in the catalog`);
     } else {
       const exists = await this.prisma.claimCatalogEntry.findFirst({ where: { service: parsed.service } });
-      if (!exists) throw new Error(`service '${parsed.service}' is not in the catalog`);
+      if (!exists) throw new ClaimValidationError(`service '${parsed.service}' is not in the catalog`);
     }
 
     await this.prisma.grant.upsert({
@@ -113,9 +123,16 @@ export class ClaimsService extends ClaimsServiceContract {
   }
 
   async claimCatalogUpsert(entries: Array<{ key: string; title?: string }>): Promise<void> {
+    if (entries.length === 0) throw new ClaimValidationError('entries must not be empty');
+    const skipped: string[] = [];
     for (const { key, title } of entries) {
       const parsed = parseClaimKey(key);
-      if (!parsed?.action) continue; // only full keys form catalog leaves
+      // only full keys form catalog leaves; short/invalid ones are REPORTED
+      // (they used to be skipped silently — a typo'd seed entry just vanished)
+      if (!parsed?.action) {
+        skipped.push(key);
+        continue;
+      }
 
       await this.prisma.claimCatalogEntry.upsert({
         where: { key },
@@ -129,6 +146,11 @@ export class ClaimsService extends ClaimsServiceContract {
           status: 'approved', // seeded entries are trusted; broker entries land 'pending' (claimsCatalogSync)
         },
       });
+    }
+    if (skipped.length > 0) {
+      throw new ClaimValidationError(
+        `catalog leaves must be FULL keys (service.controller.action) — skipped: ${skipped.join(', ')}`,
+      );
     }
   }
 
@@ -179,8 +201,8 @@ export class ClaimsService extends ClaimsServiceContract {
     reason?: string,
   ): Promise<void> {
     const user = await this.prisma.user.findUnique({ where: { id: sub } });
-    if (!user) throw new Error(`unknown user '${sub}'`);
-    if (user.status !== 'active') throw new Error(`user '${sub}' is not active`);
+    if (!user) throw new ClaimNotFoundError(`unknown user '${sub}'`);
+    if (user.status !== 'active') throw new ClaimValidationError(`user '${sub}' is not active`);
 
     // Namespace ownership + catalog validity: every key must be inside the
     // publisher's namespace. Full keys must reference an approved catalog
@@ -190,15 +212,15 @@ export class ClaimsService extends ClaimsServiceContract {
     for (const claimKey of claimKeys) {
       const parsed = parseClaimKey(claimKey);
       const isNamespaceGrant = /^[a-z0-9][a-z0-9_-]*$/.test(claimKey); // 1 segment = service level
-      if (!parsed && !isNamespaceGrant) throw new Error(`invalid claim key '${claimKey}'`);
+      if (!parsed && !isNamespaceGrant) throw new ClaimValidationError(`invalid claim key '${claimKey}'`);
       const service2 = parsed?.service ?? claimKey;
       if (service2 !== service) {
-        throw new Error(`'${service}' may not grant '${claimKey}' (outside its namespace)`);
+        throw new ClaimValidationError(`'${service}' may not grant '${claimKey}' (outside its namespace)`);
       }
       if (parsed?.action) {
         const entry = await this.prisma.claimCatalogEntry.findUnique({ where: { key: claimKey } });
         if (!entry || entry.status !== 'approved') {
-          throw new Error(`claim '${claimKey}' is not in the approved catalog`);
+          throw new ClaimValidationError(`claim '${claimKey}' is not in the approved catalog`);
         }
       }
     }
@@ -232,7 +254,7 @@ export class ClaimsService extends ClaimsServiceContract {
 
   async claimCatalogSetStatus(key: string, status: 'approved' | 'retired', approvedBy: string): Promise<void> {
     const entry = await this.prisma.claimCatalogEntry.findUnique({ where: { key } });
-    if (!entry) throw new Error(`catalog entry '${key}' not found`);
+    if (!entry) throw new ClaimNotFoundError(`catalog entry '${key}' not found`);
 
     // An admin can approve pending entries, retire approved ones (services
     // stop being grantable / disappear from the tree), or un-retire. Retiring

@@ -26,6 +26,10 @@ export default defineConfig({
     globals: true,
     root: './',
     include: ['**/*.e2e-spec.ts'],
+    // The demo suite runs from its own package (apps/inventory-demo/vitest.config.ts
+    // — its relative dist imports and env bootstrapping depend on that root);
+    // grabbing it from here only produces false 'module not found' failures.
+    exclude: ['**/node_modules/**', 'apps/inventory-demo/**'],
     fileParallelism: false, // suites share dev.db and real ports — run sequentially
   },
 });

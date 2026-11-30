@@ -4,6 +4,8 @@ import { ClaimsServiceContract } from '../contracts/claims-service.contract.js';
 import { UseGuards } from '@nestjs/common';
 import { AdminGuard, ADMIN_CLAIMS } from '#common/guards/admin.guard.js';
 import { RequireAdminClaim } from '#common/guards/require-admin-claim.decorator.js';
+import { mapClaimErrors } from './claim-errors.js';
+import { NotFoundException } from '@nestjs/common';
 
 @ApiTags('Claims')
 @UseGuards(AdminGuard)
@@ -25,13 +27,15 @@ export class GrantController {
     @Param('userId') userId: string,
     @Body() body: { claimKey: string; reason?: string },
   ): Promise<void> {
-    await this.claimsService.claimGrant(userId, body.claimKey, 'bootstrap-admin', body.reason);
+    await mapClaimErrors(() => this.claimsService.claimGrant(userId, body.claimKey, 'bootstrap-admin', body.reason));
   }
 
   @Delete(':claimKey')
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: 'Revoke a grant' })
   async claimRevoke(@Param('userId') userId: string, @Param('claimKey') claimKey: string): Promise<void> {
-    await this.claimsService.claimRevoke(userId, claimKey);
+    // Unknown user → 404 (a revoke on a non-existent user is a dead reference,
+    // not a server fault); unknown claim key on a real user is a no-op (idempotent).
+    await mapClaimErrors(() => this.claimsService.claimRevoke(userId, claimKey));
   }
 }

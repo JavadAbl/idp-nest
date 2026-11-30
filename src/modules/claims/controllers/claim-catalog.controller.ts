@@ -6,7 +6,8 @@ import { UseGuards } from '@nestjs/common';
 import { AdminGuard, ADMIN_CLAIMS } from '#common/guards/admin.guard.js';
 import { RequireAdminClaim } from '#common/guards/require-admin-claim.decorator.js';
 import type { Request } from 'express';
-import { Req } from '@nestjs/common';
+import { Req, BadRequestException } from '@nestjs/common';
+import { mapClaimErrors } from './claim-errors.js';
 
 /**
  * Admin claims surface (docs/04): catalog tree + the approval workflow for
@@ -35,23 +36,30 @@ export class ClaimCatalogController {
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: 'Upsert catalog entries (broker consumer / seed)' })
   async claimCatalogUpsert(@Body() body: { entries: Array<{ key: string; title?: string }> }): Promise<void> {
-    for (const entry of body.entries) {
-      if (!isValidClaimKey(entry.key)) throw new Error(`invalid claim key '${entry.key}'`);
+    if (!Array.isArray(body?.entries)) {
+      throw new BadRequestException('body must be { entries: [{ key, title? }] }');
     }
-    await this.claimsService.claimCatalogUpsert(body.entries);
+    for (const entry of body.entries) {
+      if (!isValidClaimKey(entry.key)) {
+        throw new BadRequestException(
+          `invalid claim key '${entry.key}' — expected service[.controller[.action]], 2-3 lowercase dot-separated segments`,
+        );
+      }
+    }
+    await mapClaimErrors(() => this.claimsService.claimCatalogUpsert(body.entries));
   }
 
   @Post('catalog/:key/approve')
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: 'Approve a pending catalog entry' })
   async claimCatalogApprove(@Param('key') key: string, @Req() req: Request & { admin?: { sub: string } }) {
-    await this.claimsService.claimCatalogSetStatus(key, 'approved', req.admin?.sub ?? 'admin');
+    await mapClaimErrors(() => this.claimsService.claimCatalogSetStatus(key, 'approved', req.admin?.sub ?? 'admin'));
   }
 
   @Post('catalog/:key/retire')
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: 'Retire a catalog entry (reject pending / hide approved)' })
   async claimCatalogRetire(@Param('key') key: string, @Req() req: Request & { admin?: { sub: string } }) {
-    await this.claimsService.claimCatalogSetStatus(key, 'retired', req.admin?.sub ?? 'admin');
+    await mapClaimErrors(() => this.claimsService.claimCatalogSetStatus(key, 'retired', req.admin?.sub ?? 'admin'));
   }
 }
