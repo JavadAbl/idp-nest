@@ -65,6 +65,32 @@ async function seedDemoClient() {
   console.log(`✅ demo OIDC client: '${clientId}' / '${clientSecret}' (namespace: inventory)`);
 }
 
+/** Admin console OIDC client (docs/10 Phase 2: console login via the code
+ * flow). Confidential client — the secret stays server-side; the SPA only
+ * ever holds { code, verifier } and calls POST /api/auth/exchange. */
+async function seedAdminConsoleClient() {
+  const clientId = 'admin-console';
+  const clientSecret = process.env.ADMIN_CONSOLE_CLIENT_SECRET ?? 'admin-console-secret';
+
+  const existing = await prisma.oidcClient.findUnique({ where: { clientId } });
+  if (existing) {
+    console.log(`✅ admin-console client already exists`);
+    return;
+  }
+
+  await prisma.oidcClient.create({
+    data: {
+      clientId,
+      clientName: 'IdP Admin Console',
+      clientSecret,
+      redirectUris: JSON.stringify(['http://localhost:5173/callback']),
+      postLogoutRedirectUris: JSON.stringify(['http://localhost:5173/']),
+      serviceNamespace: 'idp',
+    },
+  });
+  console.log(`✅ admin-console OIDC client: '${clientId}' (namespace: idp — idp.admin.* claims)`);
+}
+
 /** Second demo client (docs/09 DoD: "seed data for a second demo client") —
  * proves the IdP is multi-service from the seed, not single-tenant by accident. */
 async function seedHrClient() {
@@ -134,6 +160,7 @@ async function main() {
     const admin = await seedAdmin();
     await seedDemoClient();
     await seedHrClient();
+    await seedAdminConsoleClient();
     await seedCatalog();
     await seedGrants(admin.id);
   } catch (error) {

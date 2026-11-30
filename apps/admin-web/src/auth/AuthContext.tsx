@@ -13,6 +13,7 @@ interface AuthState {
   sub: string | null;
   claims: string[];
   login: (username: string, password: string) => Promise<void>;
+  loginWithToken: (token: string) => void;
   logout: () => void;
 }
 
@@ -42,6 +43,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const loginWithToken = useCallback((t: string) => {
+    setToken(t);
+    setIdentity(decodeClaims(t));
+  }, []);
+
   const login = useCallback(async (username: string, password: string) => {
     const { token: t } = await api.devLogin(username, password);
     setBearer(t);
@@ -56,7 +62,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   return (
-    <AuthCtx.Provider value={{ token, sub: identity.sub, claims: identity.claims, login, logout }}>
+      <AuthCtx.Provider value={{ token, sub: identity.sub, claims: identity.claims, login, loginWithToken, logout }}>
       {children}
     </AuthCtx.Provider>
   );

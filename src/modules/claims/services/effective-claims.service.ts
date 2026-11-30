@@ -1,0 +1,72 @@
+import { Injectable } from '@nestjs/common';
+import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.js';
+
+/**
+ * Effective-permissions view (docs/04, admin UI Phase 2):
+ * every grant of a user, joined with its catalog status (approved/retired/
+ * pending/absent) and grouped by provenance — admin-granted, group-rule
+ * (AD-driven), or svc:<service> (broker runtime binding).
+ *
+ * This is read-only aggregation over the same tables the login path uses;
+ * the "effective" part comes from the grant rows themselves (group rules
+ * are applied at every AD login, so the rows ARE current directory state).
+ */
+@Injectable()
+export class EffectiveClaimsService {
+  constructor(private readonly prisma: PrismaProvider) {}
+
+  async effectiveClaimsForUser(userId: string): Promise<{
+    user: { id: string; username: string; source: string; status: string } | null;
+    grants: Array<{
+      claimKey: string;
+      grantedBy: string;
+      reason: string | null;
+      createdAt: Date;
+      provenance: 'admin' | 'group-rule' | 'broker';
+      catalogStatus: 'approved' | 'pending' | 'retired' | 'absent';
+    }>;
+  }> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, username: true, source: true, status: true },
+    });
+    if (!user) return { user: null, grants: [] };
+
+    const grants = await this.prisma.grant.findMany({
+      where: { userId },
+      orderBy: { claimKey: 'asc' },
+    });
+
+    // One catalog lookup per distinct FULL key (service.controller.action);
+    // namespace grants (service / service.controller) have no catalog row by
+    // design — mark them 'absent' but the UI treats <3-segment keys as
+    // wildcard grants where that is not a warning.
+    const fullKeys = grants.map((g) => g.claimKey).filter((k) => k.split('.').length === 3);
+    const entries = await this.prisma.claimCatalogEntry.findMany({
+      where: { key: { in: fullKeys } },
+      select: { key: true, status: true },
+    });
+    const statusByKey = new Map(entries.map((e) => [e.key, e.status]));
+
+    return {
+      user,
+      grants: grants.map((g) => ({
+        claimKey: g.claimKey,
+        grantedBy: g.grantedBy,
+        reason: g.reason,
+        createdAt: g.createdAt,
+        provenance:
+          g.grantedBy === 'group-rule'
+            ? ('group-rule' as const)
+            : g.grantedBy.startsWith('svc:')
+              ? ('broker' as const)
+              : ('admin' as const),
+        catalogStatus: (statusByKey.get(g.claimKey) ?? 'absent') as
+          | 'approved'
+          | 'pending'
+          | 'retired'
+          | 'absent',
+      })),
+    };
+  }
+}

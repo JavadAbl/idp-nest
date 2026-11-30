@@ -289,3 +289,39 @@ approve/retire on missing keys 404. Domain errors are typed
 (`claim-errors.ts`) and translated at the controllers
 (`mapClaimErrors`) so the broker consumer path keeps its own audit
 catch — HTTP semantics live in the HTTP layer only.
+
+## Admin console Phase 2 — 2026-11-30
+
+Closes the three leftovers from the Phase 1 console note (effective-
+permissions view, OIDC login, typed client generation). Verified end to
+end: tsc 0, unit 54/54, SDK 28/28, e2e 27/27, demo 10/10, and a full
+live OIDC login (`scripts/smoke-admin-oidc.sh`).
+
+**Effective permissions** — `GET /api/users/:id/claims/effective`
+(`EffectiveClaimsService`): every grant joined with provenance (admin /
+AD group-rule / `svc:` broker binding) and catalog status (approved /
+pending / retired / absent for full keys; namespace grants marked
+n/a). The Users drawer renders it with provenance badges and a wildcard
+hint for <3-segment grants; grant/revoke actions refresh it in place.
+
+**OIDC login for the console** — the console is a confidential client
+(`admin-console`, namespace `idp`, seeded; secret server-side only). The
+SPA runs authorization-code + PKCE with `resource=<issuer>/rs/idp`, so
+`extraTokenClaims` puts the user's `idp.admin.*` grants into the token's
+`claims[]` — the same shape the dev bootstrap mints. The browser only
+ever holds `{ code, verifier }`: `POST /api/auth/exchange` performs the
+token exchange with the client secret and returns the access token.
+Note the RFC 8707 detail: the token endpoint needs the `resource`
+re-stated, or you get an opaque token instead of the JWT (the guard
+needs `claims[]`/`sid`, which only the JWT carries). Login page keeps
+the dev form (IDENTITY_DEV_MODE) alongside the SSO button.
+
+**Typed client generation** — `npm run generate:admin-client`
+(`scripts/generate-admin-client.js`): pulls the live `/api-json`, runs
+openapi-typescript for `schema.d.ts`, and emits an operationId-keyed
+fetch client (26 operations) under
+`apps/admin-web/src/api/generated/`. Regenerate with the IdP running so
+the schema cannot drift from the routes.
+
+Remaining for v1 (unchanged, deployment-side): `sso.corp.local` + TLS,
+JWKS rotation runbook rehearsal, staging end-to-end demo.

@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { useAuth } from '../auth/AuthContext.js';
+import { startOidcLogin } from './OidcCallback.js';
 
 /**
  * Dev-mode login: credentials → POST /api/auth/dev-admin-token → Bearer.
@@ -45,8 +46,12 @@ export function LoginPage() {
             required
           />
         </label>
-        <button disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
-        <p className="hint">dev bootstrap · requires IDENTITY_DEV_MODE=true on the IdP</p>
+        <button disabled={busy}>{busy ? 'Signing in…' : 'Sign in (dev)'}</button>
+        <hr />
+        <button type="button" className="secondary" onClick={startOidcLogin}>
+          Sign in with SSO (OIDC)
+        </button>
+        <p className="hint">dev form requires IDENTITY_DEV_MODE=true · OIDC works everywhere</p>
       </form>
     </div>
   );

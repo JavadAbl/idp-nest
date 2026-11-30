@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api, type AdminUser } from '../api/client.js';
+import { api, type AdminUser, type EffectiveClaimsView } from '../api/client.js';
 
 /**
  * Users: list + detail drawer with direct-claim grant/revoke. Grants must
@@ -13,6 +13,7 @@ export function UsersPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [claimKey, setClaimKey] = useState('');
   const [busy, setBusy] = useState(false);
+  const [effective, setEffective] = useState<EffectiveClaimsView | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -31,6 +32,8 @@ export function UsersPage() {
     setSelected(await api.user(id));
     setClaimKey('');
     setNotice(null);
+    setEffective(null);
+    api.effectiveClaims(id).then(setEffective).catch(() => setEffective(null));
   }
 
   async function grant() {
@@ -41,6 +44,7 @@ export function UsersPage() {
       await api.grantClaim(selected.id, claimKey.trim());
       setNotice(`granted ${claimKey.trim()}`);
       setClaimKey('');
+      setEffective(await api.effectiveClaims(selected.id).catch(() => null));
       await load();
     } catch (err) {
       setError((err as Error).message);
@@ -112,6 +116,49 @@ export function UsersPage() {
             </button>
           </div>
           <p className="hint">keys: service · service.controller · full service.controller.action (must be in the approved catalog)</p>
+
+          <h4>Effective permissions</h4>
+          {effective === null ? (
+            <p className="hint">loading…</p>
+          ) : effective.grants.length === 0 ? (
+            <p className="hint">no grants — this user has no claims at their next token</p>
+          ) : (
+            <table className="compact">
+              <thead>
+                <tr>
+                  <th>Claim</th>
+                  <th>Source</th>
+                  <th>Catalog</th>
+                  <th>Granted by</th>
+                </tr>
+              </thead>
+              <tbody>
+                {effective.grants.map((g) => (
+                  <tr key={g.claimKey}>
+                    <td>
+                      <code>{g.claimKey}</code>
+                      {g.claimKey.split('.').length < 3 && (
+                        <span className="hint"> · wildcard (covers future actions)</span>
+                      )}
+                    </td>
+                    <td>
+                      <span className={`badge badge-${g.provenance}`}>
+                        {g.provenance === 'group-rule' ? 'AD group' : g.provenance === 'broker' ? g.grantedBy : 'admin'}
+                      </span>
+                    </td>
+                    <td>
+                      {g.claimKey.split('.').length < 3 ? (
+                        <span className="hint">n/a (namespace)</span>
+                      ) : (
+                        <span className={`badge badge-catalog-${g.catalogStatus}`}>{g.catalogStatus}</span>
+                      )}
+                    </td>
+                    <td className="hint">{g.reason ?? '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
           <div className="row">
             <button
               className="danger"

@@ -4,12 +4,13 @@ import { LocalIdentitySource } from './providers/local-identity-source.provider.
 import { IdentityResolverService } from './services/identity-resolver.service.js';
 import { LoginInteractionController } from './controllers/login-interaction.controller.js';
 import { DevAdminTokenController } from './controllers/dev-admin-token.controller.js';
+import { OidcExchangeController } from './controllers/oidc-exchange.controller.js';
 import { UserModule } from '#modules/user/user.module.js';
 import { OidcModule } from '#common/libs/oidc/oidc.module.js';
 
 @Module({
   imports: [UserModule, OidcModule],
-  controllers: [LoginInteractionController, DevAdminTokenController],
+  controllers: [LoginInteractionController, DevAdminTokenController, OidcExchangeController],
   providers: [AdIdentitySource, LocalIdentitySource, IdentityResolverService],
   exports: [IdentityResolverService],
 })

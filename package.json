@@ -19,7 +19,8 @@
     "test:cov": "vitest run --coverage",
     "test:debug": "vitest --inspect-brk --no-file-parallelism",
     "test:e2e": "vitest run --config ./vitest.config.e2e.ts",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "generate:admin-client": "node scripts/generate-admin-client.js"
   },
   "dependencies": {
     "@nestjs/common": "^12.0.1",
@@ -64,6 +65,7 @@
     "@types/supertest": "^7.0.0",
     "@vitest/coverage-v8": "^4.1.2",
     "ioredis-mock": "^8.13.1",
+    "openapi-typescript": "^7.13.0",
     "oxlint": "^1.58.0",
     "prettier": "^3.4.2",
     "prisma": "^7.0.0",

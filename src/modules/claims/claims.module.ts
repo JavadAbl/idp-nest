@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { ClaimsService } from './services/claims.service.js';
+import { EffectiveClaimsService } from './services/effective-claims.service.js';
 import { ClaimsServiceContract } from './contracts/claims-service.contract.js';
 import { ClaimCatalogController } from './controllers/claim-catalog.controller.js';
 import { GrantController } from './controllers/grant.controller.js';
@@ -11,6 +12,7 @@ import { BrokerModule } from '#common/infrastructure/broker/broker.module.js';
   controllers: [ClaimCatalogController, GrantController],
   providers: [
     { provide: ClaimsServiceContract, useClass: ClaimsService },
+    EffectiveClaimsService,
     // onModuleInit registers the iam.claims.catalog.sync / iam.user.claims.granted
     // consumers with the BrokerService (docs/04 Events A + B).
     BrokerConsumersService,

@@ -1,6 +1,7 @@
 import { NavLink, Route, Routes } from 'react-router-dom';
 import { useAuth } from './auth/AuthContext.js';
 import { LoginPage } from './pages/Login.js';
+import { OidcCallbackPage } from './pages/OidcCallback.js';
 import { UsersPage } from './pages/Users.js';
 import { SessionsPage } from './pages/Sessions.js';
 import { CatalogPage } from './pages/catalog/Catalog.js';
@@ -34,6 +35,7 @@ export function App() {
       </aside>
       <main>
         <Routes>
+          <Route path="/callback" element={<OidcCallbackPage />} />
           <Route path="/users" element={<UsersPage />} />
           <Route path="/sessions" element={<SessionsPage />} />
           <Route path="/catalog" element={<CatalogPage />} />

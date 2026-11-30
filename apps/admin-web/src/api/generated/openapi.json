@@ -1,0 +1,683 @@
+{
+  "openapi": "3.0.0",
+  "paths": {
+    "/api/security/events": {
+      "get": {
+        "operationId": "SecurityController_events",
+        "parameters": [
+          {
+            "name": "type",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "userId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Security"
+        ]
+      }
+    },
+    "/api/security/group-rules": {
+      "get": {
+        "operationId": "SecurityController_rulesList",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Security"
+        ]
+      },
+      "post": {
+        "operationId": "SecurityController_ruleCreate",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Security"
+        ]
+      }
+    },
+    "/api/security/group-rules/{id}": {
+      "delete": {
+        "operationId": "SecurityController_ruleDelete",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Security"
+        ]
+      }
+    },
+    "/api/claims/catalog": {
+      "get": {
+        "operationId": "ClaimCatalogController_claimCatalogGetTree",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Catalog tree: service → controller → actions (approved only)",
+        "tags": [
+          "Claims"
+        ]
+      },
+      "post": {
+        "operationId": "ClaimCatalogController_claimCatalogUpsert",
+        "parameters": [],
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        },
+        "summary": "Upsert catalog entries (broker consumer / seed)",
+        "tags": [
+          "Claims"
+        ]
+      }
+    },
+    "/api/claims/catalog/pending": {
+      "get": {
+        "operationId": "ClaimCatalogController_claimCatalogListPending",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Pending broker-synced entries awaiting approval",
+        "tags": [
+          "Claims"
+        ]
+      }
+    },
+    "/api/claims/catalog/{key}/approve": {
+      "post": {
+        "operationId": "ClaimCatalogController_claimCatalogApprove",
+        "parameters": [
+          {
+            "name": "key",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        },
+        "summary": "Approve a pending catalog entry",
+        "tags": [
+          "Claims"
+        ]
+      }
+    },
+    "/api/claims/catalog/{key}/retire": {
+      "post": {
+        "operationId": "ClaimCatalogController_claimCatalogRetire",
+        "parameters": [
+          {
+            "name": "key",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        },
+        "summary": "Retire a catalog entry (reject pending / hide approved)",
+        "tags": [
+          "Claims"
+        ]
+      }
+    },
+    "/api/users/{userId}/claims": {
+      "get": {
+        "operationId": "GrantController_claimsListForUser",
+        "parameters": [
+          {
+            "name": "userId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "Raw grants of a user (admin)",
+        "tags": [
+          "Claims"
+        ]
+      },
+      "post": {
+        "operationId": "GrantController_claimGrant",
+        "parameters": [
+          {
+            "name": "userId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        },
+        "summary": "Grant a claim at any level: service | service.controller | full key",
+        "tags": [
+          "Claims"
+        ]
+      }
+    },
+    "/api/users/{userId}/claims/effective": {
+      "get": {
+        "operationId": "GrantController_getEffectiveClaims",
+        "parameters": [
+          {
+            "name": "userId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Effective permissions of a user: grants + provenance (admin / AD group-rule / broker) + catalog status",
+        "tags": [
+          "Claims"
+        ]
+      }
+    },
+    "/api/users/{userId}/claims/{claimKey}": {
+      "delete": {
+        "operationId": "GrantController_claimRevoke",
+        "parameters": [
+          {
+            "name": "userId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "claimKey",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        },
+        "summary": "Revoke a grant",
+        "tags": [
+          "Claims"
+        ]
+      }
+    },
+    "/api/Users": {
+      "get": {
+        "operationId": "UserController_userGetMany",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "List canonical users (admin)",
+        "tags": [
+          "Users"
+        ]
+      },
+      "post": {
+        "operationId": "UserController_userCreate",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserCreateLocalDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "User successfully created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Create a local (non-AD) user (admin)",
+        "tags": [
+          "Users"
+        ]
+      }
+    },
+    "/api/Users/{userId}": {
+      "get": {
+        "operationId": "UserController_userGetById",
+        "parameters": [
+          {
+            "name": "userId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successfully retrieved user",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Get a single user by id (admin)",
+        "tags": [
+          "Users"
+        ]
+      },
+      "patch": {
+        "operationId": "UserController_userUpdate",
+        "parameters": [
+          {
+            "name": "userId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserUpdateDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Update a user: status / password reset (admin)",
+        "tags": [
+          "Users"
+        ]
+      }
+    },
+    "/interaction/{uid}": {
+      "get": {
+        "operationId": "LoginInteractionController_loginForm",
+        "parameters": [
+          {
+            "name": "uid",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "LoginInteraction"
+        ]
+      },
+      "post": {
+        "operationId": "LoginInteractionController_loginSubmit",
+        "parameters": [
+          {
+            "name": "uid",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "LoginInteraction"
+        ]
+      }
+    },
+    "/interaction/{uid}/password": {
+      "post": {
+        "operationId": "LoginInteractionController_changePassword",
+        "parameters": [
+          {
+            "name": "uid",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "LoginInteraction"
+        ]
+      }
+    },
+    "/api/auth/dev-admin-token": {
+      "post": {
+        "operationId": "DevAdminTokenController_devAdminToken",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "DEV ONLY: credentials → idp.admin JWT (bootstrap)",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/auth/exchange": {
+      "post": {
+        "operationId": "OidcExchangeController_exchange",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Admin console OIDC callback: code + PKCE verifier → access token",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/sessions": {
+      "get": {
+        "operationId": "SessionController_sessionGetActive",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Active sessions (optionally per user) — enriched with user + device",
+        "tags": [
+          "Sessions"
+        ]
+      }
+    },
+    "/api/sessions/online": {
+      "get": {
+        "operationId": "SessionController_online",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Who's online — active sessions grouped by user",
+        "tags": [
+          "Sessions"
+        ]
+      }
+    },
+    "/api/sessions/{sessionId}/revoke": {
+      "post": {
+        "operationId": "SessionController_sessionRevoke",
+        "parameters": [
+          {
+            "name": "sessionId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        },
+        "summary": "Force logout a session",
+        "tags": [
+          "Sessions"
+        ]
+      }
+    },
+    "/api/sessions/users/{userId}/revoke-all": {
+      "post": {
+        "operationId": "SessionController_sessionRevokeAll",
+        "parameters": [
+          {
+            "name": "userId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        },
+        "summary": "Force logout all of a user's sessions (everywhere)",
+        "tags": [
+          "Sessions"
+        ]
+      }
+    }
+  },
+  "info": {
+    "title": "idp-nest Admin API",
+    "description": "Central SSO IdP — admin surface (users, claims, sessions)",
+    "version": "1.0",
+    "contact": {}
+  },
+  "tags": [
+    {
+      "name": "Users",
+      "description": ""
+    },
+    {
+      "name": "Claims",
+      "description": ""
+    },
+    {
+      "name": "Sessions",
+      "description": ""
+    }
+  ],
+  "servers": [],
+  "components": {
+    "schemas": {
+      "UserDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "source",
+          "username",
+          "status",
+          "createdAt"
+        ]
+      },
+      "UserCreateLocalDto": {
+        "type": "object",
+        "properties": {
+          "username": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 100
+          },
+          "password": {
+            "type": "string",
+            "minLength": 10,
+            "maxLength": 128
+          },
+          "email": {
+            "type": "string",
+            "maxLength": 255,
+            "format": "email"
+          },
+          "displayName": {
+            "type": "string",
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "username",
+          "password"
+        ]
+      },
+      "UserUpdateDto": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "disabled"
+            ]
+          },
+          "password": {
+            "type": "string",
+            "minLength": 10,
+            "maxLength": 128
+          }
+        }
+      }
+    }
+  }
+}

@@ -82,3 +82,29 @@ input:focus { outline: 2px solid #bfdbfe; border-color: var(--accent); }
   main { padding: 1rem; }
   td, th { padding: 0.4rem 0.5rem; }
 }
+
+/* ── effective-permissions view (Phase 2) ── */
+
+table.compact {
+  font-size: 0.92rem;
+}
+table.compact td,
+table.compact th {
+  padding: 0.3rem 0.55rem;
+}
+
+.badge {
+  display: inline-block;
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.badge-admin { background: #dbeafe; color: #1e40af; }
+.badge-group-rule { background: #dcfce7; color: #166534; }
+.badge-broker { background: #fef3c7; color: #92400e; }
+.badge-catalog-approved { background: #dcfce7; color: #166534; }
+.badge-catalog-pending { background: #fef3c7; color: #92400e; }
+.badge-catalog-retired { background: #fee2e2; color: #991b1b; }
+.badge-catalog-absent { background: #f3f4f6; color: #4b5563; }

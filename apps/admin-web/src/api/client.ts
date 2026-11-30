@@ -123,6 +123,21 @@ export interface PendingCatalogEntry {
   syncedAt: string;
 }
 
+/** Effective-permissions view: a grant with provenance + catalog status. */
+export interface EffectiveGrant {
+  claimKey: string;
+  grantedBy: string;
+  reason: string | null;
+  createdAt: string;
+  provenance: 'admin' | 'group-rule' | 'broker';
+  catalogStatus: 'approved' | 'pending' | 'retired' | 'absent';
+}
+
+export interface EffectiveClaimsView {
+  user: { id: string; username: string; source: string; status: string } | null;
+  grants: EffectiveGrant[];
+}
+
 export interface GroupRule {
   id: string;
   groupName: string; // AD group name (CN), matched case-insensitively
@@ -138,6 +153,11 @@ export const api = {
   devLogin: (username: string, password: string) =>
     request<{ token: string }>('POST', '/auth/dev-admin-token', { username, password }),
 
+  // OIDC callback exchange (confidential client — the secret stays on the
+  // IdP side; the SPA only ever holds code + verifier)
+  exchangeCode: (code: string, codeVerifier: string, redirectUri: string, resource?: string) =>
+    request<{ accessToken: string }>('POST', '/auth/exchange', { code, codeVerifier, redirectUri, resource }),
+
   // users (AdminGuard: idp.admin.users) — paged envelope
   users: () => request<UserPage>('GET', '/Users'),
   user: (id: string) => request<AdminUser>('GET', `/Users/${id}`),
@@ -145,6 +165,8 @@ export const api = {
   // user claims grant (idp.admin.claims) — body is { claimKey, reason }
   grantClaim: (userId: string, claimKey: string, reason = 'admin console') =>
     request<void>('POST', `/users/${userId}/claims`, { claimKey, reason }),
+  effectiveClaims: (userId: string) =>
+    request<EffectiveClaimsView>('GET', `/users/${userId}/claims/effective`),
   revokeClaim: (userId: string, claimKey: string) =>
     request<void>('DELETE', `/users/${userId}/claims/${encodeURIComponent(claimKey)}`),
 
