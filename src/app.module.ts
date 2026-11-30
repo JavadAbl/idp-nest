@@ -19,6 +19,7 @@ import { IdentityModule } from '#modules/identity/identity.module.js';
 import { ClaimsModule } from '#modules/claims/claims.module.js';
 import { SessionModule } from '#modules/session/session.module.js';
 import { SecurityModule } from '#modules/security/security.module.js';
+import { HealthController } from '#modules/health/health.controller.js';
 
 @Module({
   imports: [
@@ -59,7 +60,7 @@ import { SecurityModule } from '#modules/security/security.module.js';
     SessionModule,
     OidcModule,
   ],
-  controllers: [],
+  controllers: [HealthController],
   providers: [],
 })
 export class AppModule {}

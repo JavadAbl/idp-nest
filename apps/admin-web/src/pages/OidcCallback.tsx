@@ -35,7 +35,7 @@ export function OidcCallbackPage() {
       return;
     }
 
-    const idp = import.meta.env.VITE_IDP_ISSUER ?? window.location.origin.replace(/:\d+$/, ':3000');
+    const idp = idpOrigin();
     api
       .exchangeCode(code, verifier, redirectUri, `${idp}/rs/idp`)
       .then(async ({ accessToken }) => {
@@ -65,9 +65,17 @@ export function OidcCallbackPage() {
   );
 }
 
+/** The IdP's external origin. Behind the edge proxy (docker-compose) the
+ *  app is served same-origin as the IdP, so the default is simply this
+ *  origin — only split deployments set VITE_IDP_ISSUER. (The old fallback
+ *  rewrote the port to :3000, which broke edge deployments on 443.) */
+function idpOrigin(): string {
+  return import.meta.env.VITE_IDP_ISSUER ?? window.location.origin;
+}
+
 /** Kick off the code flow: authorize → login interaction → back to /callback. */
 export function startOidcLogin(): void {
-  const idp = import.meta.env.VITE_IDP_ISSUER ?? window.location.origin.replace(/:\d+$/, ':3000');
+  const idp = idpOrigin();
   const redirectUri = `${window.location.origin}/callback`;
 
   // PKCE pair (S256)

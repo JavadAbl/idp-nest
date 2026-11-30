@@ -344,3 +344,36 @@ disease elsewhere and one message gap:
 
 Verified live (curl against the running IdP) and by suite: e2e 28/28,
 unit 54/54, SDK 28/28, demo 10/10.
+
+## Deployment packaging — 2026-11-30
+
+v1 "Definition of Done" deployment side (docs/09) is packaged. See
+[12-deploy-runbook.md](./12-deploy-runbook.md) for the full runbook.
+
+- **docker-compose.yml** — the whole stack: edge TLS nginx (sso.corp.local)
+  → { idp, admin-web }, redis (oidc-provider runtime state), rabbitmq
+  (iam.* broker — production refuses the memory driver). Required
+  secrets are `:?`-guarded: compose refuses to boot with an unfilled
+  `.env.production`. SQLite stays the durable store (docs/06) — no
+  Postgres service, by design.
+- **admin-web container** — first Dockerfile (repo-root context, npm
+  workspace install, vite build → nginx:1.27-alpine) with SPA
+  history-mode fallback, hashed-asset caching, and a same-origin /api
+  proxy for split deployments.
+- **GET /api/health** — liveness probe for the compose healthcheck;
+  deliberately no DB/broker round-trips (those services have their own
+  healthchecks).
+- **JWKS bootstrap** — docker-entrypoint generates the ES256 keyset on
+  a fresh idp-jwks volume and leaves an existing (mid-rotation) one
+  untouched; `scripts/` is now copied into the runtime image for it.
+- **Issuer fallback fix** — the SPA's OIDC issuer default was
+  `origin.replace(/:\d+$|:3000/)` which produced
+  `https://sso.corp.local:3000` behind the edge. Now same-origin by
+  default (edge shape), with `apps/admin-web/.env.development` setting
+  `VITE_IDP_ISSUER=http://localhost:3000` for dev only (vite production
+  builds provably don't bake it).
+
+Validated in-sandbox: compose YAML parse, prod build (no dev values
+baked), entrypoint JWKS logic both cases, live /api/health 200. Image
+builds themselves need a docker host — first `docker compose up -d
+--build` on staging is the remaining verification step (runbook §3-4).

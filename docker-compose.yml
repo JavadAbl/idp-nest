@@ -1,0 +1,122 @@
+# Production deployment for sso.corp.local (docs/12 deploy runbook).
+#
+# Stack: edge TLS nginx → { admin-web (static SPA), idp (API + OIDC) }
+#        + redis (oidc-provider runtime state) + rabbitmq (iam.* broker)
+#
+# The IdP uses SQLite on a volume (docs/06: durable data is small; runtime
+# state belongs in Redis, not the SQL layer). BROKER_URL must point at
+# RabbitMQ — production refuses the memory driver.
+#
+# First run:
+#   cp .env.production .env && vi .env        # fill the secrets
+#   mkdir -p deploy/certs                     # sso.corp.local.crt/.key
+#   docker compose up -d --build
+#   docker compose exec idp npx prisma db seed
+
+name: idp
+
+services:
+  edge:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/edge.nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./deploy/certs:/etc/nginx/certs:ro
+    depends_on:
+      - idp
+      - admin-web
+
+  idp:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      APP_PORT: "3000"
+      # External URL — the issuer is baked into every JWT; must be the
+      # edge's https origin, never the container-internal one.
+      OIDC_ISSUER: ${OIDC_ISSUER:-https://sso.corp.local}
+      OIDC_COOKIE_KEYS: ${OIDC_COOKIE_KEYS:?set in .env (openssl rand -base64 32)}
+      OIDC_JWKS_PATH: /app/jwks/jwks.json
+      # Durable data: SQLite on the jwks+data volume (docs/06).
+      DATABASE_URL: file:/app/data/app.db
+      # Runtime state in Redis (codes, grants, rotated refresh families).
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+      # Production requires the amqp driver (broker.module throws otherwise).
+      BROKER_URL: ${BROKER_URL:-amqp://idp:${BROKER_PASSWORD:?set in .env}@rabbitmq:5672}
+      BROKER_IDP_KEY: ${BROKER_IDP_KEY:?set in .env (openssl rand -hex 32)}
+      # dev-mode OFF in prod; AD creds come from .env when the DC is wired.
+      IDENTITY_DEV_MODE: "false"
+      LDAP_URL: ${LDAP_URL:-}
+      LDAP_BIND_DN: ${LDAP_BIND_DN:-}
+      LDAP_BIND_PASSWORD: ${LDAP_BIND_PASSWORD:-}
+      LDAP_USER_BASE: ${LDAP_USER_BASE:-}
+      LDAP_UPN_DOMAIN: ${LDAP_UPN_DOMAIN:-}
+      # The console is served same-origin by the edge → no CORS needed,
+      # but keep the header for split deployments.
+      ADMIN_WEB_ORIGIN: ${ADMIN_WEB_ORIGIN:-https://sso.corp.local}
+      # OIDC login for the console (confidential client — Phase 2).
+      ADMIN_CONSOLE_CLIENT_ID: admin-console
+      ADMIN_CONSOLE_CLIENT_SECRET: ${ADMIN_CONSOLE_CLIENT_SECRET:?set in .env}
+      # Admin console tokens via resource indicator (must match issuer).
+      IAM_ALERT_WEBHOOK: ${IAM_ALERT_WEBHOOK:-}
+    volumes:
+      - idp-data:/app/data
+      - idp-jwks:/app/jwks
+    depends_on:
+      - redis
+      - rabbitmq
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  admin-web:
+    build:
+      context: .
+      dockerfile: apps/admin-web/Dockerfile
+      args:
+        # Same-origin under the edge — the browser only sees sso.corp.local.
+        VITE_API_BASE: /api
+    restart: unless-stopped
+    depends_on:
+      - idp
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  rabbitmq:
+    image: rabbitmq:4-management-alpine
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: idp
+      RABBITMQ_DEFAULT_PASS: ${BROKER_PASSWORD:?set in .env}
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+
+volumes:
+  idp-data: # SQLite (users, grants, sessions registry, audit)
+  idp-jwks: # ES256 signing keyset — mount separately: rotation swaps only this
+  redis-data:
+  rabbitmq-data:
