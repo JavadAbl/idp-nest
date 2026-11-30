@@ -22,6 +22,10 @@ All planning and design material lives in [`docs/`](./docs):
 | [07 — Project Structure Mapping](./docs/07-project-structure-mapping.md) | How IdP modules map onto the template's folder/layout conventions |
 | [08 — Security Considerations](./docs/08-security-considerations.md) | Threats and mandatory mitigations |
 | [09 — Build Plan & Roadmap](./docs/09-build-plan.md) | Phases, deliverables, estimates, open decisions |
+| [10 — Implementation Status](./docs/10-implementation-status.md) | What actually shipped, per phase, with test evidence |
+| [11 — JWKS Rotation Runbook](./docs/11-jwks-rotation-runbook.md) | Signing-key rotation: overlap window, executable script |
+| [12 — Deploy Runbook](./docs/12-deploy-runbook.md) | docker-compose stack, first boot, verification checklist |
+| [13 — Running the Stack](./docs/13-running-the-stack.md) | Dev & prod: backend, frontend, demo — commands, env, credentials |
 
 ## Stack
 
@@ -29,21 +33,23 @@ NestJS 12 · `oidc-provider` (certified OIDC core) · `ldapts` (AD over LDAPS) �
 
 ## Status
 
-**Planning phase** — this branch contains the template scaffold plus the design docs above. Implementation follows the roadmap in [docs/09-build-plan.md](./docs/09-build-plan.md), starting with Phase 1 (IdP core).
+**Implemented — v1 complete (Phases 1–4, incl. exit criteria).** The IdP core, shared SDK (`libs/iam-sdk`), admin console (`apps/admin-web`), sessions/revocation/hardening and the deployment packaging are done. Current state and per-phase deliverables: [docs/10-implementation-status.md](./docs/10-implementation-status.md).
 
-## Development
+## Running it
 
-Follows the template's standard commands:
+Backend, frontend, demo service — dev and prod, with env setup, seeded
+credentials and failure modes — is documented once in
+[docs/13-running-the-stack.md](./docs/13-running-the-stack.md).
+
+Quickstart (dev):
 
 ```bash
-$ npm install
-
-# development
-$ npm run dev
-
-# tests
-$ npm run test
-$ npm run test:e2e
+$ cp .env.example .env && npm install
+$ npx prisma db push && npx tsx prisma/seed.ts && node scripts/generate-jwks.mjs
+$ npm run dev                        # IdP on :3000
+$ npm run dev -w apps/admin-web      # console on :5173
 ```
+
+Production (docker-compose): [docs/12-deploy-runbook.md](./docs/12-deploy-runbook.md).
 
 See the template's original conventions under `.agents/rules/` (project structure & module patterns) — the IdP implementation follows them.
