@@ -238,13 +238,10 @@ UI kit.
   login 201, all endpoints mapped to real shapes — paged user envelope,
   sessions grouped by user, `claimKey` grant body, catalog `entries[]`
   with full 3-part keys only, group rules `{groupName, claimKey}`.
-- Known API rough edges found while smoking (NOT fixed here — IdP changes):
-  validation errors surface as raw 500s (`invalid claim key`, `not in the
-  approved catalog`); `POST /claims/catalog` with 2-part keys silently
-  skips them. Both deserve 400s with messages in a later IdP pass.
-
-Remaining for full closure: OIDC login for the console itself, typed client
-generation from `/api-json`, and the above 400s cleanup.
+- The 400s cleanup landed with the claims error-mapping pass
+  (`mapClaimErrors`): invalid claim keys, not-in-catalog and retired
+  grants, and short catalog keys all return 400 + message. Closed out in
+  the 2026-11-30 sweep below (group-rules were still escaping as 500s).
 
 ## Repo health pass — 2026-11-30
 
@@ -325,3 +322,25 @@ the schema cannot drift from the routes.
 
 Remaining for v1 (unchanged, deployment-side): `sso.corp.local` + TLS,
 JWKS rotation runbook rehearsal, staging end-to-end demo.
+
+## API 400s cleanup — 2026-11-30
+
+The "rough edges" note above was stale for the claims endpoints —
+`mapClaimErrors` had already landed — but a live sweep found the same
+disease elsewhere and one message gap:
+
+- **Group-rules** (`POST /api/security/group-rules`,
+  `DELETE /api/security/group-rules/:id`): validation failures escaped
+  as bare 500s (raw `Error` throws in `GroupClaimService.ruleCreate`);
+  unknown-id deletes surfaced Prisma P2025 as 500. Now 400 with the
+  claim-key grammar in the message, and 404 for unknown ids.
+- **Retired vs never-registered**: `claimGrant` on a retired key now
+  says so explicitly ("retired — grants for it stopped at retirement")
+  instead of the generic not-in-approved-catalog message; the two cases
+  need different admin actions (re-approve vs investigate a typo).
+- **Regression specs**: phase4 gains the group-rule 400/404 cases;
+  app.e2e's `[400, 500]`-tolerant assertions are tightened to 400 +
+  message-content checks.
+
+Verified live (curl against the running IdP) and by suite: e2e 28/28,
+unit 54/54, SDK 28/28, demo 10/10.

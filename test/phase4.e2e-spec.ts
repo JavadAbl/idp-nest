@@ -167,6 +167,29 @@ describe('IdP Phase 4 (e2e)', () => {
     expect(count).toBe(1);
   });
 
+  it('group-rule validation failures are 400s with messages, unknown id deletes are 404s', async () => {
+    // Regression for the bare-500 era (2026-11-30 sweep): typos in the
+    // admin UI must surface as 400 + message, not Internal server error.
+    const badKey = await request(app.getHttpServer())
+      .post('/api/security/group-rules')
+      .set('authorization', `Bearer ${adminToken}`)
+      .send({ groupName: 'IT-Admins', claimKey: 'BAD KEY' });
+    expect(badKey.status).toBe(400);
+    expect(String(badKey.body.message)).toContain('invalid claim key');
+
+    const badName = await request(app.getHttpServer())
+      .post('/api/security/group-rules')
+      .set('authorization', `Bearer ${adminToken}`)
+      .send({ groupName: '   ', claimKey: 'inventory.products.list' });
+    expect(badName.status).toBe(400);
+    expect(String(badName.body.message)).toContain('groupName is required');
+
+    const deadDelete = await request(app.getHttpServer())
+      .delete('/api/security/group-rules/00000000-0000-0000-0000-000000000000')
+      .set('authorization', `Bearer ${adminToken}`);
+    expect(deadDelete.status).toBe(404);
+  });
+
   it('rule removal: the stale group-rule grant is dropped at the next login', async () => {
     const rules = await request(app.getHttpServer())
       .get('/api/security/group-rules')

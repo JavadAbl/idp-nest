@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.js';
 import { SecurityEventService } from './security-event.service.js';
 import { isValidClaimKey } from '#common/utils/claims.js';
@@ -80,8 +80,13 @@ export class GroupClaimService {
   }
 
   async ruleCreate(groupName: string, claimKey: string, approvedBy: string) {
-    if (!groupName.trim()) throw new Error('groupName is required');
-    if (!isValidClaimKey(claimKey)) throw new Error(`invalid claim key '${claimKey}'`);
+    // Validation failures are the admin's typo, not a server fault — 400s
+    // with a message (they used to escape as bare 500s via raw Error throws).
+    if (!groupName.trim()) throw new BadRequestException('groupName is required');
+    if (!isValidClaimKey(claimKey))
+      throw new BadRequestException(
+        `invalid claim key '${claimKey}' — expected service[.controller[.action]], 2-3 lowercase dot-separated segments`,
+      );
     return this.prisma.groupClaimRule.upsert({
       where: { groupName_claimKey: { groupName: groupName.trim(), claimKey } },
       update: { approvedBy },
@@ -90,6 +95,14 @@ export class GroupClaimService {
   }
 
   async ruleDelete(id: string): Promise<void> {
-    await this.prisma.groupClaimRule.delete({ where: { id } });
+    // Unknown id → 404 (dead reference), not a Prisma P2025 bubbling up as 500.
+    try {
+      await this.prisma.groupClaimRule.delete({ where: { id } });
+    } catch (err) {
+      if ((err as { code?: string }).code === 'P2025') {
+        throw new NotFoundException(`unknown group rule '${id}'`);
+      }
+      throw err;
+    }
   }
 }

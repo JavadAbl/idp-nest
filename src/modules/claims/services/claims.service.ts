@@ -64,6 +64,13 @@ export class ClaimsService extends ClaimsServiceContract {
     // must reference a known service/controller in the catalog.
     if (parsed.action) {
       const entry = await this.prisma.claimCatalogEntry.findUnique({ where: { key: claimKey } });
+      if (entry?.status === 'retired') {
+        // Distinguish the two admin-visible cases: retired (deliberate
+        // decommission) vs never-registered (typo / pending sync).
+        throw new ClaimValidationError(
+          `claim '${claimKey}' is retired — grants for it stopped at retirement (existing rows are kept for audit)`,
+        );
+      }
       if (!entry || entry.status !== 'approved') {
         throw new ClaimValidationError(
           `claim '${claimKey}' is not in the approved catalog — register or approve it first (see /claims/catalog)`,

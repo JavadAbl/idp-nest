@@ -210,7 +210,8 @@ describe('IdP (e2e)', () => {
       .post(`/api/users/${adminId}/claims`)
       .set('authorization', `Bearer ${adminToken}`)
       .send({ claimKey: 'inventory.batches.merge' });
-    expect([400, 500]).toContain(grantRejected.status); // not in approved catalog
+    expect(grantRejected.status).toBe(400); // not in approved catalog → 400, not 500
+    expect(String(grantRejected.body.message)).toContain('not in the approved catalog');
 
     // Approve via the admin endpoint.
     const approve = await request(app.getHttpServer())
@@ -242,7 +243,8 @@ describe('IdP (e2e)', () => {
       .post(`/api/users/${adminId}/claims`)
       .set('authorization', `Bearer ${adminToken}`)
       .send({ claimKey: 'inventory.batches.merge' });
-    expect([400, 500]).toContain(grantAfterRetire.status);
+    expect(grantAfterRetire.status).toBe(400);
+    expect(String(grantAfterRetire.body.message)).toContain('retired');
   });
 
   it('approval endpoints require the admin guard', () => {
