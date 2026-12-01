@@ -656,7 +656,14 @@ export interface operations {
     };
     UserController_userGetMany: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Substring match on username / email / displayName */
+                search?: string;
+                /** @description Items per page (capped at 100) */
+                pageSize?: number;
+                /** @description 1-based page number */
+                page?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;

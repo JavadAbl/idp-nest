@@ -159,7 +159,14 @@ export const api = {
     request<{ accessToken: string }>('POST', '/auth/exchange', { code, codeVerifier, redirectUri, resource }),
 
   // users (AdminGuard: idp.admin.users) — paged envelope
-  users: () => request<UserPage>('GET', '/Users'),
+  users: (opts: { page?: number; pageSize?: number; search?: string } = {}) => {
+    const qs = new URLSearchParams();
+    if (opts.page) qs.set('page', String(opts.page));
+    if (opts.pageSize) qs.set('pageSize', String(opts.pageSize));
+    if (opts.search?.trim()) qs.set('search', opts.search.trim());
+    const q = qs.toString();
+    return request<UserPage>('GET', `/Users${q ? `?${q}` : ''}`);
+  },
   user: (id: string) => request<AdminUser>('GET', `/Users/${id}`),
 
   // user claims grant (idp.admin.claims) — body is { claimKey, reason }

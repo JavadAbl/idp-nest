@@ -90,8 +90,9 @@ export const generatedApi = {
   GrantController_claimRevoke: async (params: { userId: string; claimKey: string }) => {    
     return request(`DELETE`, `/users/${encodeURIComponent(params.userId)}/claims/${encodeURIComponent(params.claimKey)}`);
   },
-  UserController_userGetMany: async () => {    
-    return request(`GET`, `/Users`);
+  UserController_userGetMany: async (query?: { search?: string; pageSize?: number; page?: number }) => {    
+    const qs = buildQuery(query, ["search", "pageSize", "page"]);
+    return request(`GET`, `/Users${qs}`);
   },
   UserController_userCreate: async (body?: unknown) => {    
     return request(`POST`, `/Users`, body);

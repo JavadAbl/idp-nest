@@ -14,6 +14,7 @@ const apiMock = vi.hoisted(() => ({
 vi.mock('../api/client.js', () => ({ api: apiMock }));
 
 import { SessionsPage } from './Sessions.js';
+import { ToastProvider } from '../components/Toasts.js';
 import type { OnlineUserGroup } from '../api/client.js';
 
 function group(over: Partial<OnlineUserGroup> = {}): OnlineUserGroup {
@@ -46,7 +47,11 @@ function group(over: Partial<OnlineUserGroup> = {}): OnlineUserGroup {
 describe('SessionsPage', () => {
   it('renders online user groups with their sessions', async () => {
     apiMock.onlineSessions.mockResolvedValue([group()]);
-    render(<SessionsPage />);
+    render(
+      <ToastProvider>
+        <SessionsPage />
+      </ToastProvider>,
+    );
     expect(await screen.findByText('jdoe')).toBeInTheDocument();
     expect(screen.getByText(/1 session/)).toBeInTheDocument();
     expect(screen.getByText('10.0.0.5')).toBeInTheDocument();
@@ -55,7 +60,11 @@ describe('SessionsPage', () => {
   it('revokes a single session and reports the deny-list consequence', async () => {
     apiMock.onlineSessions.mockResolvedValue([group()]);
     apiMock.revokeSession.mockResolvedValue(undefined);
-    render(<SessionsPage />);
+    render(
+      <ToastProvider>
+        <SessionsPage />
+      </ToastProvider>,
+    );
     await screen.findByText('jdoe');
 
     await userEvent.click(screen.getByRole('button', { name: 'Revoke' }));
@@ -70,7 +79,11 @@ describe('SessionsPage', () => {
     apiMock.revokeAllSessions.mockResolvedValue(undefined);
     const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
 
-    render(<SessionsPage />);
+    render(
+      <ToastProvider>
+        <SessionsPage />
+      </ToastProvider>,
+    );
     await screen.findByText('jdoe');
 
     await userEvent.click(screen.getByRole('button', { name: /logout everywhere/i }));
@@ -83,7 +96,11 @@ describe('SessionsPage', () => {
     apiMock.onlineSessions.mockResolvedValue([group()]);
     vi.spyOn(window, 'confirm').mockReturnValue(false);
 
-    render(<SessionsPage />);
+    render(
+      <ToastProvider>
+        <SessionsPage />
+      </ToastProvider>,
+    );
     await screen.findByText('jdoe');
 
     await userEvent.click(screen.getByRole('button', { name: /logout everywhere/i }));
@@ -93,7 +110,11 @@ describe('SessionsPage', () => {
   it('shows the API error message when a revoke fails', async () => {
     apiMock.onlineSessions.mockResolvedValue([group()]);
     apiMock.revokeSession.mockRejectedValue(new Error('revocation refused'));
-    render(<SessionsPage />);
+    render(
+      <ToastProvider>
+        <SessionsPage />
+      </ToastProvider>,
+    );
     await screen.findByText('jdoe');
 
     await userEvent.click(screen.getByRole('button', { name: 'Revoke' }));

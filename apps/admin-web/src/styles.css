@@ -112,3 +112,10 @@ table.compact th {
 .badge-catalog-pending { background: #fef3c7; color: #92400e; }
 .badge-catalog-retired { background: #fee2e2; color: #991b1b; }
 .badge-catalog-absent { background: #f3f4f6; color: #4b5563; }
+
+/* Toast layer (components/Toasts.tsx) — fixed bottom-right, stacked. */
+.toasts { position: fixed; bottom: 1rem; right: 1rem; display: flex; flex-direction: column; gap: 0.5rem; z-index: 50; max-width: min(24rem, 90vw); }
+.toast { display: flex; align-items: baseline; justify-content: space-between; gap: 0.75rem; padding: 0.6rem 0.9rem; border-radius: 6px; box-shadow: 0 4px 12px rgba(0,0,0,0.12); font-size: 0.92rem; }
+.toast-ok { background: #ecfdf5; color: #065f46; border: 1px solid #a7f3d0; }
+.toast-error { background: #fdecec; color: #991b1b; border: 1px solid #f5c6c6; }
+.toast-info { background: #eff6ff; color: #1e40af; border: 1px solid #bfdbfe; }

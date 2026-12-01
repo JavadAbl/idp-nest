@@ -9,7 +9,7 @@ import {
   HttpCode,
   HttpStatus,
 } from '@nestjs/common';
-import { ApiTags, ApiOperation, ApiOkResponse, ApiCreatedResponse } from '@nestjs/swagger';
+import { ApiTags, ApiOperation, ApiOkResponse, ApiCreatedResponse, ApiQuery } from '@nestjs/swagger';
 import { plainToInstance } from 'class-transformer';
 import { UserDto } from '../dto/response/user.dto.js';
 import { UserCreateLocalDto } from '../dto/request/user-create.dto.js';
@@ -35,6 +35,9 @@ export class UserController {
 
   @Get()
   @ApiOperation({ summary: 'List canonical users (admin)' })
+  @ApiQuery({ name: 'page', required: false, schema: { type: 'integer', minimum: 1, default: 1 }, description: '1-based page number' })
+  @ApiQuery({ name: 'pageSize', required: false, schema: { type: 'integer', minimum: 1, maximum: 100, default: 20 }, description: 'Items per page (capped at 100)' })
+  @ApiQuery({ name: 'search', required: false, schema: { type: 'string' }, description: 'Substring match on username / email / displayName' })
   userGetMany(@Query() query: GetManyQuery): Promise<GetManyReply<UserDto>> {
     return this.usersService.userGetMany({ page: query.page, pageSize: query.pageSize, search: query.search }).then(
       ({ items, totalCount }) => ({

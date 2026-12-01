@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, type OnlineUserGroup } from '../api/client.js';
+import { useToast } from '../components/Toasts.js';
 
 /**
  * Sessions: who is online now (registry status=active), grouped by user.
@@ -7,9 +8,9 @@ import { api, type OnlineUserGroup } from '../api/client.js';
  * the broker event — services die within propagation delay (docs/05).
  */
 export function SessionsPage() {
+  const { toast } = useToast();
   const [groups, setGroups] = useState<OnlineUserGroup[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
@@ -28,13 +29,12 @@ export function SessionsPage() {
 
   async function revoke(sessionId: string) {
     setBusy(true);
-    setNotice(null);
     try {
       await api.revokeSession(sessionId);
-      setNotice(`session ${sessionId.slice(0, 8)}… revoked — shared deny-list written, services informed`);
+      toast(`session ${sessionId.slice(0, 8)}… revoked — deny-list written, services informed`, 'ok');
       await load();
     } catch (err) {
-      setError((err as Error).message);
+      toast((err as Error).message, 'error');
     } finally {
       setBusy(false);
     }
@@ -51,13 +51,12 @@ export function SessionsPage() {
     )
       return;
     setBusy(true);
-    setNotice(null);
     try {
       await api.revokeAllSessions(group.userId);
-      setNotice(`${group.username}: all ${group.sessionCount} session(s) revoked — every device logged out`);
+      toast(`${group.username}: all ${group.sessionCount} session(s) revoked — every device logged out`, 'ok');
       await load();
     } catch (err) {
-      setError((err as Error).message);
+      toast((err as Error).message, 'error');
     } finally {
       setBusy(false);
     }
@@ -73,7 +72,6 @@ export function SessionsPage() {
           {error} <button onClick={() => setError(null)}>×</button>
         </p>
       )}
-      {notice && <p className="ok" role="status">{notice}</p>}
       {groups.map((g) => (
         <div key={g.userId} className="drawer">
           <h3>

@@ -13,6 +13,7 @@ const apiMock = vi.hoisted(() => ({
 vi.mock('../api/client.js', () => ({ api: apiMock }));
 
 import { UsersPage } from './Users.js';
+import { ToastProvider } from '../components/Toasts.js';
 import type { AdminUser, EffectiveClaimsView } from '../api/client.js';
 
 const USER: AdminUser = {
@@ -47,6 +48,14 @@ const EFFECTIVE: EffectiveClaimsView = {
   ],
 };
 
+function renderPage() {
+  render(
+    <ToastProvider>
+      <UsersPage />
+    </ToastProvider>,
+  );
+}
+
 function setup() {
   apiMock.users.mockResolvedValue({ totalCount: 1, items: [USER] });
   apiMock.user.mockResolvedValue(USER);
@@ -56,7 +65,7 @@ function setup() {
 describe('UsersPage', () => {
   it('lists users and opens the detail drawer with effective permissions', async () => {
     setup();
-    render(<UsersPage />);
+    renderPage();
 
     await userEvent.click(await screen.findByText('jdoe'));
     expect(await screen.findByText('Effective permissions')).toBeInTheDocument();
@@ -70,7 +79,7 @@ describe('UsersPage', () => {
   it('grants a claim: calls the API, shows the notice, refreshes effective view', async () => {
     setup();
     apiMock.grantClaim.mockResolvedValue(undefined);
-    render(<UsersPage />);
+    renderPage();
     await userEvent.click(await screen.findByText('jdoe'));
 
     await userEvent.type(screen.getByPlaceholderText(/claim key/), 'inventory.products.list');
@@ -84,7 +93,7 @@ describe('UsersPage', () => {
 
   it('Grant stays disabled for an empty key', async () => {
     setup();
-    render(<UsersPage />);
+    renderPage();
     await userEvent.click(await screen.findByText('jdoe'));
 
     expect(screen.getByRole('button', { name: 'Grant' })).toBeDisabled();
@@ -95,7 +104,7 @@ describe('UsersPage', () => {
     apiMock.grantClaim.mockRejectedValue(
       new Error("claim 'ghost.claim.key' is not in the approved catalog"),
     );
-    render(<UsersPage />);
+    renderPage();
     await userEvent.click(await screen.findByText('jdoe'));
 
     await userEvent.type(screen.getByPlaceholderText(/claim key/), 'ghost.claim.key');
@@ -107,7 +116,7 @@ describe('UsersPage', () => {
   it('revokes a claim key through the drawer', async () => {
     setup();
     apiMock.revokeClaim.mockResolvedValue(undefined);
-    render(<UsersPage />);
+    renderPage();
     await userEvent.click(await screen.findByText('jdoe'));
 
     await userEvent.type(screen.getByPlaceholderText(/claim key/), 'inventory.reports.export');
@@ -120,11 +129,59 @@ describe('UsersPage', () => {
   it('revoke-all-sessions from the drawer sweeps the user (same endpoint as Sessions)', async () => {
     setup();
     apiMock.revokeAllSessions.mockResolvedValue(undefined);
-    render(<UsersPage />);
+    renderPage();
     await userEvent.click(await screen.findByText('jdoe'));
 
     await userEvent.click(screen.getByRole('button', { name: 'Revoke all sessions' }));
     await waitFor(() => expect(apiMock.revokeAllSessions).toHaveBeenCalledWith('user-1'));
     expect(await screen.findByRole('status')).toHaveTextContent('all sessions revoked');
+  });
+});
+
+describe('UsersPage pagination + search (server-side)', () => {
+  it('requests page 1 with PAGE_SIZE on mount and shows the total count', async () => {
+    setup();
+    renderPage();
+    await screen.findByText('jdoe');
+    expect(apiMock.users).toHaveBeenCalledWith({ page: 1, pageSize: 20, search: '' });
+    expect(screen.getByText(/1 total/)).toBeInTheDocument();
+  });
+
+  it('next/prev pager drives the requested page', async () => {
+    setup();
+    apiMock.users.mockResolvedValue({ totalCount: 35, items: [USER] }); // 2 pages
+    renderPage();
+    await screen.findByText('jdoe');
+
+    await userEvent.click(screen.getByRole('button', { name: /next/ }));
+    await waitFor(() => expect(apiMock.users).toHaveBeenCalledWith({ page: 2, pageSize: 20, search: '' }));
+    expect(screen.getByText(/page 2 \/ 2/)).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: /prev/ }));
+    await waitFor(() => expect(apiMock.users).toHaveBeenLastCalledWith({ page: 1, pageSize: 20, search: '' }));
+  });
+
+  it('prev is disabled on page 1; next is disabled on the last page', async () => {
+    setup();
+    renderPage();
+    await screen.findByText('jdoe');
+    expect(screen.getByRole('button', { name: /prev/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /next/ })).toBeDisabled(); // 1 user, 1 page
+  });
+
+  it('debounced search resets to page 1 and passes the term', async () => {
+    setup();
+    renderPage();
+    await screen.findByText('jdoe');
+
+    await userEvent.type(screen.getByLabelText('search users'), 'jd');
+    await waitFor(() => expect(apiMock.users).toHaveBeenLastCalledWith({ page: 1, pageSize: 20, search: 'jd' }), { timeout: 1500 });
+    expect(screen.getByPlaceholderText(/no users|search username/)).toBeInTheDocument();
+  });
+
+  it('search miss shows the no-match empty state', async () => {
+    apiMock.users.mockResolvedValue({ totalCount: 0, items: [] });
+    renderPage();
+    await screen.findByText(/no users$/);
   });
 });

@@ -11,6 +11,7 @@ const apiMock = vi.hoisted(() => ({
 vi.mock('../api/client.js', () => ({ api: apiMock }));
 
 import { SecurityPage } from './Security.js';
+import { ToastProvider } from '../components/Toasts.js';
 import type { SecurityEvent } from '../api/client.js';
 
 function ev(id: string, type: string, over: Partial<SecurityEvent> = {}): SecurityEvent {
@@ -38,7 +39,11 @@ describe('SecurityPage', () => {
   it('renders the audit stream and derives the type filter from the data', async () => {
     apiMock.securityEvents.mockResolvedValue(EVENTS);
     apiMock.groupRules.mockResolvedValue([]);
-    render(<SecurityPage />);
+    render(
+      <ToastProvider>
+        <SecurityPage />
+      </ToastProvider>,
+    );
 
     const select = await screen.findByLabelText('filter by event type');
     expect(await screen.findAllByText('login_succeeded')).toHaveLength(2); // option + table cell
@@ -52,7 +57,11 @@ describe('SecurityPage', () => {
   it('alert rows get the alert style and the heading counts them', async () => {
     apiMock.securityEvents.mockResolvedValue(EVENTS);
     apiMock.groupRules.mockResolvedValue([]);
-    render(<SecurityPage />);
+    render(
+      <ToastProvider>
+        <SecurityPage />
+      </ToastProvider>,
+    );
     await screen.findAllByText('login_succeeded');
 
     const alerts = screen.getAllByRole('row').filter((r) => r.className.includes('alert-row'));
@@ -63,7 +72,11 @@ describe('SecurityPage', () => {
   it('type filter narrows the table', async () => {
     apiMock.securityEvents.mockResolvedValue(EVENTS);
     apiMock.groupRules.mockResolvedValue([]);
-    render(<SecurityPage />);
+    render(
+      <ToastProvider>
+        <SecurityPage />
+      </ToastProvider>,
+    );
     await screen.findAllByText('login_succeeded');
 
     await userEvent.selectOptions(screen.getByLabelText('filter by event type'), 'login_locked');
@@ -76,7 +89,11 @@ describe('SecurityPage', () => {
   it('user filter narrows the table and clear resets both filters', async () => {
     apiMock.securityEvents.mockResolvedValue(EVENTS);
     apiMock.groupRules.mockResolvedValue([]);
-    render(<SecurityPage />);
+    render(
+      <ToastProvider>
+        <SecurityPage />
+      </ToastProvider>,
+    );
     await screen.findAllByText('login_succeeded');
 
     await userEvent.type(screen.getByLabelText('filter by user id'), 'user-2');
@@ -91,7 +108,11 @@ describe('SecurityPage', () => {
   it('empty state distinguishes "no events" from "no matches"', async () => {
     apiMock.securityEvents.mockResolvedValue(EVENTS);
     apiMock.groupRules.mockResolvedValue([]);
-    render(<SecurityPage />);
+    render(
+      <ToastProvider>
+        <SecurityPage />
+      </ToastProvider>,
+    );
     await screen.findAllByText('login_succeeded');
 
     await userEvent.selectOptions(screen.getByLabelText('filter by event type'), 'login_locked');
@@ -106,7 +127,11 @@ describe('SecurityPage', () => {
     ]);
     apiMock.createGroupRule.mockResolvedValue(undefined);
     apiMock.deleteGroupRule.mockResolvedValue(undefined);
-    render(<SecurityPage />);
+    render(
+      <ToastProvider>
+        <SecurityPage />
+      </ToastProvider>,
+    );
     await screen.findByText('IT-Admins');
 
     await userEvent.click(screen.getByRole('button', { name: 'remove' }));

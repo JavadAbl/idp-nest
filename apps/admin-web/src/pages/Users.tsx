@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, type AdminUser, type EffectiveClaimsView } from '../api/client.js';
+import { useToast } from '../components/Toasts.js';
 
 /**
  * Users: list + detail drawer with direct-claim grant/revoke. Grants must
@@ -10,28 +11,48 @@ export function UsersPage() {
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [selected, setSelected] = useState<AdminUser | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const [claimKey, setClaimKey] = useState('');
   const [busy, setBusy] = useState(false);
   const [effective, setEffective] = useState<EffectiveClaimsView | null>(null);
+  const { toast } = useToast();
+  // server-side pagination + search (backend: page/pageSize/search, cap 100)
+  const [page, setPage] = useState(1);
+  const [totalCount, setTotalCount] = useState(0);
+  const [search, setSearch] = useState('');
+  const PAGE_SIZE = 20;
 
-  const load = useCallback(async () => {
-    try {
-      const page = await api.users();
-      setUsers(page.items);
-    } catch (err) {
-      setError((err as Error).message);
-    }
-  }, []);
+  const load = useCallback(
+    async (opts?: { page?: number; search?: string }) => {
+      try {
+        const p = opts?.page ?? page;
+        const s = opts?.search ?? search;
+        const res = await api.users({ page: p, pageSize: PAGE_SIZE, search: s });
+        setUsers(res.items);
+        setTotalCount(res.totalCount);
+        setPage(p);
+      } catch (err) {
+        setError((err as Error).message);
+      }
+    },
+    [page, search],
+  );
 
   useEffect(() => {
     void load();
   }, [load]);
 
+  // debounced search: reset to page 1 and reload 300ms after typing stops
+  useEffect(() => {
+    const t = setTimeout(() => void load({ page: 1, search }), 300);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [search]);
+
+  const pageCount = Math.max(Math.ceil(totalCount / PAGE_SIZE), 1);
+
   async function openUser(id: string) {
     setSelected(await api.user(id));
     setClaimKey('');
-    setNotice(null);
     setEffective(null);
     api.effectiveClaims(id).then(setEffective).catch(() => setEffective(null));
   }
@@ -39,15 +60,14 @@ export function UsersPage() {
   async function grant() {
     if (!selected || !claimKey.trim()) return;
     setBusy(true);
-    setNotice(null);
     try {
       await api.grantClaim(selected.id, claimKey.trim());
-      setNotice(`granted ${claimKey.trim()}`);
+      toast(`granted ${claimKey.trim()}`, 'ok');
       setClaimKey('');
       setEffective(await api.effectiveClaims(selected.id).catch(() => null));
       await load();
     } catch (err) {
-      setError((err as Error).message);
+      toast((err as Error).message, 'error');
     } finally {
       setBusy(false);
     }
@@ -55,12 +75,30 @@ export function UsersPage() {
 
   return (
     <section>
-      <h2>Users</h2>
+      <h2>
+        Users{' '}
+        <span className="meta">
+          {totalCount} total
+        </span>
+      </h2>
       {error && (
         <p className="error" role="alert">
           {error} <button onClick={() => setError(null)}>×</button>
         </p>
       )}
+      <div className="row">
+        <input
+          placeholder="search username / email / name"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          aria-label="search users"
+        />
+        {search && (
+          <button className="link" onClick={() => setSearch('')}>
+            clear
+          </button>
+        )}
+      </div>
       <table>
         <thead>
           <tr>
@@ -81,6 +119,19 @@ export function UsersPage() {
           ))}
         </tbody>
       </table>
+      {users.length === 0 && <p className="meta">{search ? `no users match "${search}"` : 'no users'}</p>}
+
+      <div className="row" role="navigation" aria-label="users pagination">
+        <button className="link" disabled={page <= 1} onClick={() => void load({ page: page - 1 })}>
+          ‹ prev
+        </button>
+        <span className="meta">
+          page {page} / {pageCount}
+        </span>
+        <button className="link" disabled={page >= pageCount} onClick={() => void load({ page: page + 1 })}>
+          next ›
+        </button>
+      </div>
 
       {selected && (
         <div className="drawer">
@@ -90,7 +141,6 @@ export function UsersPage() {
           <p>
             {selected.email ?? 'no email'} · created {new Date(selected.createdAt).toLocaleDateString()}
           </p>
-          {notice && <p className="ok" role="status">{notice}</p>}
           <p className="hint">
             direct grants live on the user until revoked — directory group claims are governed by group rules
             (Security page)
@@ -108,8 +158,13 @@ export function UsersPage() {
               onClick={() =>
                 void api
                   .revokeClaim(selected.id, claimKey.trim())
-                  .then(() => setNotice(`revoked ${claimKey.trim()}`))
-                  .catch((e) => setError(String(e)))
+                  .then(() => {
+                    toast(`revoked ${claimKey.trim()}`, 'ok');
+                    setClaimKey('');
+                    return api.effectiveClaims(selected.id).catch(() => null);
+                  })
+                  .then((eff) => { if (eff) setEffective(eff); })
+                  .catch((e) => toast(String(e), 'error'))
               }
             >
               Revoke this key
@@ -163,7 +218,7 @@ export function UsersPage() {
             <button
               className="danger"
               disabled={busy}
-              onClick={() => void api.revokeAllSessions(selected.id).then(() => setNotice('all sessions revoked')).catch((e) => setError(String(e)))}
+              onClick={() => void api.revokeAllSessions(selected.id).then(() => toast('all sessions revoked — every device logged out', 'ok')).catch((e) => toast(String(e), 'error'))}
             >
               Revoke all sessions
             </button>
