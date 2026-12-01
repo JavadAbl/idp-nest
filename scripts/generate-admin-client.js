@@ -47,8 +47,21 @@ execFileSync(process.execPath, [cli, tmpSpec, '-o', schemaPath], {
 });
 
 // 3) operationId-keyed client from the document's paths
+//
+// Nest's global prefix means every admin route in the document is already
+// "/api/...". The generated client prepends BASE (default "/api"), so the
+// prefix MUST be stripped here or every call becomes /api/api/... . Routes
+// outside the prefix (/interaction/...) belong to the IdP's own login UI, not
+// the admin API, and are skipped.
+const API_PREFIX = '/api';
 const ops = [];
-for (const [path, methods] of Object.entries(doc.paths ?? {})) {
+let skipped = 0;
+for (const [fullPath, methods] of Object.entries(doc.paths ?? {})) {
+  if (!fullPath.startsWith(API_PREFIX)) {
+    skipped += Object.values(methods).filter((op) => op.operationId).length;
+    continue;
+  }
+  const path = fullPath.slice(API_PREFIX.length) || '/';
   for (const [method, op] of Object.entries(methods)) {
     if (!op.operationId || !['get', 'post', 'patch', 'delete', 'put'].includes(method)) continue;
     const params = (op.parameters ?? []).map((p) => ({
@@ -100,6 +113,15 @@ const lines = [
   '  return json as T;',
   '}',
   '',
+  '/** Optional params must not serialise as the literal string "undefined". */',
+  'function buildQuery(query: Record<string, unknown> | undefined, keys: string[]): string {',
+  '  if (!query) return "";',
+  '  const pairs = keys',
+  '    .filter((k) => query[k] !== undefined && query[k] !== null)',
+  '    .map((k) => `${k}=${encodeURIComponent(String(query[k]))}`);',
+  '  return pairs.length > 0 ? `?${pairs.join("&")}` : "";',
+  '}',
+  '',
   '// OperationId → typed call. Path/body are built from the OpenAPI document;',
   '// the response type is looked up from the generated schema where available.',
   'export const generatedApi = {',
@@ -107,10 +129,6 @@ const lines = [
 for (const op of ops) {
   const pathParams = op.params.filter((p) => p.in === 'path');
   const queryParams = op.params.filter((p) => p.in === 'query');
-  const pathExpr = op.pathParams
-    ? op.path.replace(/\{(\w+)\}/g, (_, name) => '${encodeURIComponent(String(args.' + name + '))}')
-    : op.path;
-  // build the call
   const fnArgs = [];
   if (pathParams.length > 0) fnArgs.push(`params: { ${pathParams.map((p) => `${p.name}: string`).join('; ')} }`);
   if (queryParams.length > 0) fnArgs.push(`query?: { ${queryParams.map((p) => `${p.name}${p.required ? '' : '?'}: ${p.type}`).join('; ')} }`);
@@ -118,10 +136,10 @@ for (const op of ops) {
   const argList = fnArgs.length > 0 ? fnArgs.join(', ') : '';
   const pathInterp = op.path.replace(/\{(\w+)\}/g, (_, n) => `\${encodeURIComponent(params.${n})}`);
   const queryBuild = queryParams.length > 0
-    ? `\n    const qs = query ? \`?${queryParams.map((p) => `${p.name}=\${encodeURIComponent(String(query.${p.name}))}`).join('&')}\` : '';`
+    ? `\n    const qs = buildQuery(query, [${queryParams.map((p) => `"${p.name}"`).join(', ')}]);`
     : '';
   const url = queryParams.length > 0
-    ? `\`${op.path.replace(/\{(\w+)\}/g, (_, n) => `\${encodeURIComponent(params.${n})}`)}\${qs}\``
+    ? `\`${pathInterp}\${qs}\``
     : `\`${pathInterp}\``;
   const call = `    ${queryBuild}\n    return request(\`${op.method}\`, ${url}${op.hasBody ? ', body' : ''});`;
   lines.push(`  ${op.operationId}: async (${argList}) => {${call}\n  },`);
@@ -133,5 +151,6 @@ writeFileSync(join(outDir, 'client.ts'), lines.join('\n') + '\n');
 // 4) summary
 console.log(`schema.d.ts: ${(spec.length / 1024).toFixed(1)} kB document`);
 console.log(`client.ts: ${ops.length} operations → ${outDir.replace(root + '/', '')}/client.ts`);
-console.log(ops.slice(0, 5).map((o) => `  - ${o.operationId} (${o.method} ${o.path})`).join('\n'));
+console.log(`  (skipped ${skipped} non-admin routes outside ${API_PREFIX})`);
+console.log(ops.slice(0, 5).map((o) => `  - ${o.operationId} (${o.method} ${API_PREFIX}${o.path})`).join('\n'));
 console.log('  …');

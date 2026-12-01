@@ -1,6 +1,21 @@
 {
   "openapi": "3.0.0",
   "paths": {
+    "/api/health": {
+      "get": {
+        "operationId": "HealthController_health",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Liveness probe (no auth, no side-effect checks)",
+        "tags": [
+          "Health"
+        ]
+      }
+    },
     "/api/security/events": {
       "get": {
         "operationId": "SecurityController_events",

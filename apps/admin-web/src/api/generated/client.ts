@@ -35,86 +35,89 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   return json as T;
 }
 
+/** Optional params must not serialise as the literal string "undefined". */
+function buildQuery(query: Record<string, unknown> | undefined, keys: string[]): string {
+  if (!query) return "";
+  const pairs = keys
+    .filter((k) => query[k] !== undefined && query[k] !== null)
+    .map((k) => `${k}=${encodeURIComponent(String(query[k]))}`);
+  return pairs.length > 0 ? `?${pairs.join("&")}` : "";
+}
+
 // OperationId → typed call. Path/body are built from the OpenAPI document;
 // the response type is looked up from the generated schema where available.
 export const generatedApi = {
+  HealthController_health: async () => {    
+    return request(`GET`, `/health`);
+  },
   SecurityController_events: async (query?: { type?: string; userId?: string; limit?: string }) => {    
-    const qs = query ? `?type=${encodeURIComponent(String(query.type))}&userId=${encodeURIComponent(String(query.userId))}&limit=${encodeURIComponent(String(query.limit))}` : '';
-    return request(`GET`, `/api/security/events${qs}`);
+    const qs = buildQuery(query, ["type", "userId", "limit"]);
+    return request(`GET`, `/security/events${qs}`);
   },
   SecurityController_rulesList: async () => {    
-    return request(`GET`, `/api/security/group-rules`);
+    return request(`GET`, `/security/group-rules`);
   },
   SecurityController_ruleCreate: async () => {    
-    return request(`POST`, `/api/security/group-rules`);
+    return request(`POST`, `/security/group-rules`);
   },
   SecurityController_ruleDelete: async (params: { id: string }) => {    
-    return request(`DELETE`, `/api/security/group-rules/${encodeURIComponent(params.id)}`);
+    return request(`DELETE`, `/security/group-rules/${encodeURIComponent(params.id)}`);
   },
   ClaimCatalogController_claimCatalogGetTree: async () => {    
-    return request(`GET`, `/api/claims/catalog`);
+    return request(`GET`, `/claims/catalog`);
   },
   ClaimCatalogController_claimCatalogUpsert: async () => {    
-    return request(`POST`, `/api/claims/catalog`);
+    return request(`POST`, `/claims/catalog`);
   },
   ClaimCatalogController_claimCatalogListPending: async () => {    
-    return request(`GET`, `/api/claims/catalog/pending`);
+    return request(`GET`, `/claims/catalog/pending`);
   },
   ClaimCatalogController_claimCatalogApprove: async (params: { key: string }) => {    
-    return request(`POST`, `/api/claims/catalog/${encodeURIComponent(params.key)}/approve`);
+    return request(`POST`, `/claims/catalog/${encodeURIComponent(params.key)}/approve`);
   },
   ClaimCatalogController_claimCatalogRetire: async (params: { key: string }) => {    
-    return request(`POST`, `/api/claims/catalog/${encodeURIComponent(params.key)}/retire`);
+    return request(`POST`, `/claims/catalog/${encodeURIComponent(params.key)}/retire`);
   },
   GrantController_claimsListForUser: async (params: { userId: string }) => {    
-    return request(`GET`, `/api/users/${encodeURIComponent(params.userId)}/claims`);
+    return request(`GET`, `/users/${encodeURIComponent(params.userId)}/claims`);
   },
   GrantController_claimGrant: async (params: { userId: string }) => {    
-    return request(`POST`, `/api/users/${encodeURIComponent(params.userId)}/claims`);
+    return request(`POST`, `/users/${encodeURIComponent(params.userId)}/claims`);
   },
   GrantController_getEffectiveClaims: async (params: { userId: string }) => {    
-    return request(`GET`, `/api/users/${encodeURIComponent(params.userId)}/claims/effective`);
+    return request(`GET`, `/users/${encodeURIComponent(params.userId)}/claims/effective`);
   },
   GrantController_claimRevoke: async (params: { userId: string; claimKey: string }) => {    
-    return request(`DELETE`, `/api/users/${encodeURIComponent(params.userId)}/claims/${encodeURIComponent(params.claimKey)}`);
+    return request(`DELETE`, `/users/${encodeURIComponent(params.userId)}/claims/${encodeURIComponent(params.claimKey)}`);
   },
   UserController_userGetMany: async () => {    
-    return request(`GET`, `/api/Users`);
+    return request(`GET`, `/Users`);
   },
   UserController_userCreate: async (body?: unknown) => {    
-    return request(`POST`, `/api/Users`, body);
+    return request(`POST`, `/Users`, body);
   },
   UserController_userGetById: async (params: { userId: string }) => {    
-    return request(`GET`, `/api/Users/${encodeURIComponent(params.userId)}`);
+    return request(`GET`, `/Users/${encodeURIComponent(params.userId)}`);
   },
   UserController_userUpdate: async (params: { userId: string }, body?: unknown) => {    
-    return request(`PATCH`, `/api/Users/${encodeURIComponent(params.userId)}`, body);
-  },
-  LoginInteractionController_loginForm: async (params: { uid: string }) => {    
-    return request(`GET`, `/interaction/${encodeURIComponent(params.uid)}`);
-  },
-  LoginInteractionController_loginSubmit: async (params: { uid: string }) => {    
-    return request(`POST`, `/interaction/${encodeURIComponent(params.uid)}`);
-  },
-  LoginInteractionController_changePassword: async (params: { uid: string }) => {    
-    return request(`POST`, `/interaction/${encodeURIComponent(params.uid)}/password`);
+    return request(`PATCH`, `/Users/${encodeURIComponent(params.userId)}`, body);
   },
   DevAdminTokenController_devAdminToken: async () => {    
-    return request(`POST`, `/api/auth/dev-admin-token`);
+    return request(`POST`, `/auth/dev-admin-token`);
   },
   OidcExchangeController_exchange: async () => {    
-    return request(`POST`, `/api/auth/exchange`);
+    return request(`POST`, `/auth/exchange`);
   },
   SessionController_sessionGetActive: async () => {    
-    return request(`GET`, `/api/sessions`);
+    return request(`GET`, `/sessions`);
   },
   SessionController_online: async () => {    
-    return request(`GET`, `/api/sessions/online`);
+    return request(`GET`, `/sessions/online`);
   },
   SessionController_sessionRevoke: async (params: { sessionId: string }) => {    
-    return request(`POST`, `/api/sessions/${encodeURIComponent(params.sessionId)}/revoke`);
+    return request(`POST`, `/sessions/${encodeURIComponent(params.sessionId)}/revoke`);
   },
   SessionController_sessionRevokeAll: async (params: { userId: string }) => {    
-    return request(`POST`, `/api/sessions/users/${encodeURIComponent(params.userId)}/revoke-all`);
+    return request(`POST`, `/sessions/users/${encodeURIComponent(params.userId)}/revoke-all`);
   },
 };
