@@ -1,0 +1,86 @@
+/**
+ * OIDC client for the hr-portal — the same conventions as @idp/iam-sdk's
+ * IamOidcClientService (kept dependency-free here so the Next.js app needs
+ * no Nest wiring):
+ *
+ * - authorization: PKCE S256 + resource indicator + prompt=consent when
+ *   offline_access is scoped (the IdP resolves it without a consent page;
+ *   without it refresh tokens are silently dropped)
+ * - token exchange: client_secret_basic + PKCE verifier
+ * - refresh: strict rotation (the caller must persist the replacement)
+ */
+import { createHash, randomBytes } from 'node:crypto';
+import type { PortalConfig } from './config.js';
+
+export interface TokenSet {
+  access_token: string;
+  refresh_token?: string;
+  id_token?: string;
+  expires_in?: number;
+  token_type?: string;
+}
+
+const b64url = (buf: Buffer) => buf.toString('base64url');
+
+export function createPkce(): { verifier: string; challenge: string; state: string } {
+  const verifier = b64url(randomBytes(48));
+  return {
+    verifier,
+    challenge: b64url(createHash('sha256').update(verifier).digest()),
+    state: b64url(randomBytes(16)),
+  };
+}
+
+export function authorizationUrl(
+  cfg: PortalConfig,
+  pkce: { challenge: string; state: string },
+): string {
+  const url = new URL('/oidc/auth', cfg.issuer);
+  url.searchParams.set('client_id', cfg.clientId);
+  url.searchParams.set('redirect_uri', cfg.redirectUri);
+  url.searchParams.set('response_type', 'code');
+  url.searchParams.set('scope', 'openid profile email offline_access');
+  url.searchParams.set('state', pkce.state);
+  url.searchParams.set('nonce', b64url(randomBytes(16)));
+  url.searchParams.set('code_challenge', pkce.challenge);
+  url.searchParams.set('code_challenge_method', 'S256');
+  url.searchParams.set('resource', cfg.resource);
+  // offline_access requires prompt=consent (scope dropped otherwise)
+  url.searchParams.set('prompt', 'consent');
+  return url.toString();
+}
+
+async function tokenRequest(cfg: PortalConfig, body: Record<string, string>): Promise<TokenSet> {
+  const basic = Buffer.from(`${cfg.clientId}:${cfg.clientSecret}`).toString('base64');
+  const res = await fetch(new URL('/oidc/token', cfg.issuer), {
+    method: 'POST',
+    headers: {
+      authorization: `Basic ${basic}`,
+      'content-type': 'application/x-www-form-urlencoded',
+    },
+    body: new URLSearchParams(body).toString(),
+  });
+  const json = (await res.json().catch(() => ({}))) as TokenSet & { error?: string; error_description?: string };
+  if (!res.ok) {
+    throw new Error(`token endpoint ${res.status}: ${json.error ?? 'unknown'} — ${json.error_description ?? ''}`);
+  }
+  return json;
+}
+
+export function codeExchange(cfg: PortalConfig, code: string, verifier: string): Promise<TokenSet> {
+  return tokenRequest(cfg, {
+    grant_type: 'authorization_code',
+    code,
+    redirect_uri: cfg.redirectUri,
+    code_verifier: verifier,
+    resource: cfg.resource,
+  });
+}
+
+export function refreshToken(cfg: PortalConfig, token: string): Promise<TokenSet> {
+  return tokenRequest(cfg, {
+    grant_type: 'refresh_token',
+    refresh_token: token,
+    resource: cfg.resource,
+  });
+}

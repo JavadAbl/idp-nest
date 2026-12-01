@@ -108,7 +108,9 @@ async function seedHrClient() {
       clientId,
       clientName: 'HR Portal',
       clientSecret,
-      redirectUris: JSON.stringify(['http://localhost:4100/callback']),
+      // two callbacks: the plain hr-portal landing route and the Next.js
+      // dummy client (apps/hr-portal-next) — same client, two app shells
+      redirectUris: JSON.stringify(['http://localhost:4100/callback', 'http://localhost:4100/api/auth/callback']),
       postLogoutRedirectUris: JSON.stringify([]),
       serviceNamespace: 'hr',
     },
