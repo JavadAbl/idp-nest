@@ -1,0 +1,102 @@
+import { describe, expect, it, vi } from 'vitest';
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+
+// Mock the API module — pages import { api } from '../api/client.js'.
+const apiMock = vi.hoisted(() => ({
+  users: vi.fn(),
+  onlineSessions: vi.fn(),
+  revokeSession: vi.fn(),
+  revokeAllSessions: vi.fn(),
+  securityEvents: vi.fn(),
+  groupRules: vi.fn(),
+}));
+vi.mock('../api/client.js', () => ({ api: apiMock }));
+
+import { SessionsPage } from './Sessions.js';
+import type { OnlineUserGroup } from '../api/client.js';
+
+function group(over: Partial<OnlineUserGroup> = {}): OnlineUserGroup {
+  return {
+    userId: 'user-1',
+    username: 'jdoe',
+    displayName: null,
+    sessionCount: 1,
+    lastActivityAt: null,
+    sessions: [
+      {
+        id: 'sess-aaaa-bbbb',
+        userId: 'user-1',
+        status: 'active',
+        ip: '10.0.0.5',
+        device: 'work-laptop',
+        userAgent: null,
+        clientIds: ['demo-service'],
+        createdAt: '2026-11-30T10:00:00Z',
+        expiresAt: '2026-12-07T10:00:00Z',
+        lastRefreshAt: null,
+        revokedAt: null,
+        revokedBy: null,
+      },
+    ],
+    ...over,
+  };
+}
+
+describe('SessionsPage', () => {
+  it('renders online user groups with their sessions', async () => {
+    apiMock.onlineSessions.mockResolvedValue([group()]);
+    render(<SessionsPage />);
+    expect(await screen.findByText('jdoe')).toBeInTheDocument();
+    expect(screen.getByText(/1 session/)).toBeInTheDocument();
+    expect(screen.getByText('10.0.0.5')).toBeInTheDocument();
+  });
+
+  it('revokes a single session and reports the deny-list consequence', async () => {
+    apiMock.onlineSessions.mockResolvedValue([group()]);
+    apiMock.revokeSession.mockResolvedValue(undefined);
+    render(<SessionsPage />);
+    await screen.findByText('jdoe');
+
+    await userEvent.click(screen.getByRole('button', { name: 'Revoke' }));
+    await waitFor(() => expect(apiMock.revokeSession).toHaveBeenCalledWith('sess-aaaa-bbbb'));
+    expect(await screen.findByRole('status')).toHaveTextContent(/deny-list written/);
+  });
+
+  it('logout everywhere: asks for confirmation and sweeps the family on confirm', async () => {
+    apiMock.onlineSessions.mockResolvedValue([
+      group({ userId: 'user-1', sessionCount: 3, sessions: [] }),
+    ]);
+    apiMock.revokeAllSessions.mockResolvedValue(undefined);
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+
+    render(<SessionsPage />);
+    await screen.findByText('jdoe');
+
+    await userEvent.click(screen.getByRole('button', { name: /logout everywhere/i }));
+    expect(confirmSpy).toHaveBeenCalledWith(expect.stringContaining('jdoe'));
+    await waitFor(() => expect(apiMock.revokeAllSessions).toHaveBeenCalledWith('user-1'));
+    expect(await screen.findByRole('status')).toHaveTextContent(/all 3 session\(s\) revoked/);
+  });
+
+  it('logout everywhere: a cancelled confirm sends nothing', async () => {
+    apiMock.onlineSessions.mockResolvedValue([group()]);
+    vi.spyOn(window, 'confirm').mockReturnValue(false);
+
+    render(<SessionsPage />);
+    await screen.findByText('jdoe');
+
+    await userEvent.click(screen.getByRole('button', { name: /logout everywhere/i }));
+    expect(apiMock.revokeAllSessions).not.toHaveBeenCalled();
+  });
+
+  it('shows the API error message when a revoke fails', async () => {
+    apiMock.onlineSessions.mockResolvedValue([group()]);
+    apiMock.revokeSession.mockRejectedValue(new Error('revocation refused'));
+    render(<SessionsPage />);
+    await screen.findByText('jdoe');
+
+    await userEvent.click(screen.getByRole('button', { name: 'Revoke' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('revocation refused');
+  });
+});
