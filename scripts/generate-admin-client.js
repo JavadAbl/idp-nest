@@ -38,7 +38,10 @@ const tmpSpec = join(outDir, 'openapi.json');
 writeFileSync(tmpSpec, spec + '\n');
 
 // 2) openapi-typescript → schema.d.ts
-execFileSync('npx', ['openapi-typescript', tmpSpec, '-o', schemaPath], {
+// Spawn the CLI through node directly: `npx` is a .cmd shim on Windows (which
+// execFileSync can't spawn), and passing args with shell:true is deprecated.
+const cli = join(root, 'node_modules', 'openapi-typescript', 'bin', 'cli.js');
+execFileSync(process.execPath, [cli, tmpSpec, '-o', schemaPath], {
   cwd: root,
   stdio: 'inherit',
 });
