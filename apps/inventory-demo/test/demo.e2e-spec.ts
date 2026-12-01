@@ -10,15 +10,16 @@ import { INestApplication } from '@nestjs/common';
 import { beforeAll, afterAll, describe, expect, it } from 'vitest';
 import 'reflect-metadata';
 
-// IdP side — the COMPILED app (dist), booted by the local factory that
-// reproduces main.ts's assembly (oidc-provider mount at /oidc, 'api' prefix
-// with the interaction routes excluded). Keep `npm run build` fresh.
+// IdP side — the COMPILED app (apps/idp-api/dist), booted by the local factory
+// that reproduces main.ts's assembly (oidc-provider mount at /oidc, 'api'
+// prefix with the interaction routes excluded). Resolved through the
+// @idp/idp-api workspace link, so turbo's ^build ordering keeps it fresh.
 import { createIdpTestApp } from './idp-app.factory.js';
-import { BrokerDriverToken as IdpBrokerDriverToken } from '../../../dist/common/infrastructure/broker/broker.driver.js';
-import { MemoryBrokerDriver as IdpMemoryDriver } from '../../../dist/common/infrastructure/broker/memory-broker.driver.js';
-import { BrokerService as IdpBrokerService } from '../../../dist/common/infrastructure/broker/broker.service.js';
-import { PrismaProvider } from '../../../dist/common/infrastructure/database/prisma.provider.js';
-import type { BrokerEnvelope as IdpBrokerEnvelope } from '../../../dist/common/infrastructure/broker/broker.contracts.js';
+import { BrokerDriverToken as IdpBrokerDriverToken } from '@idp/idp-api/dist/common/infrastructure/broker/broker.driver.js';
+import { MemoryBrokerDriver as IdpMemoryDriver } from '@idp/idp-api/dist/common/infrastructure/broker/memory-broker.driver.js';
+import { BrokerService as IdpBrokerService } from '@idp/idp-api/dist/common/infrastructure/broker/broker.service.js';
+import { PrismaProvider } from '@idp/idp-api/dist/common/infrastructure/database/prisma.provider.js';
+import type { BrokerEnvelope as IdpBrokerEnvelope } from '@idp/idp-api/dist/common/infrastructure/broker/broker.contracts.js';
 
 // Demo side — the COMPILED app (dist), same reasoning as the IdP imports
 // above: one module graph, everything through compiled JS + Node resolution.

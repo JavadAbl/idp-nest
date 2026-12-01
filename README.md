@@ -35,6 +35,32 @@ NestJS 12 · `oidc-provider` (certified OIDC core) · `ldapts` (AD over LDAPS) �
 
 **Implemented — v1 complete (Phases 1–4, incl. exit criteria).** The IdP core, shared SDK (`libs/iam-sdk`), admin console (`apps/admin-web`), sessions/revocation/hardening and the deployment packaging are done. Current state and per-phase deliverables: [docs/10-implementation-status.md](./docs/10-implementation-status.md).
 
+## Monorepo layout
+
+npm workspaces + [Turborepo](https://turborepo.com). One install, one lockfile, cached and
+dependency-ordered tasks.
+
+```
+apps/idp-api        the IdP itself — NestJS API (/api, /oidc, /interaction) + Prisma
+apps/admin-web      React admin console (Vite)
+apps/inventory-demo demo client service on @idp/iam-sdk
+libs/iam-sdk        shared client-service SDK
+scripts/            repo-level tooling (admin client generation, smoke drivers)
+```
+
+Common tasks (run from the repo root):
+
+```bash
+npm run build      # turbo: iam-sdk → idp-api → inventory-demo, plus admin-web
+npm test           # unit suites (IdP + SDK)
+npm run test:e2e   # e2e suites (IdP + demo)
+npm run lint       # oxlint across all packages
+npm run dev        # all dev servers in parallel
+```
+
+Scope any task to one package with turbo filters, e.g.
+`npx turbo run build --filter=@idp/idp-api`.
+
 ## Running it
 
 Backend, frontend, demo service — dev and prod, with env setup, seeded
@@ -44,11 +70,16 @@ credentials and failure modes — is documented once in
 Quickstart (dev):
 
 ```bash
-$ cp .env.example .env && npm install
-$ npx prisma db push && npx tsx prisma/seed.ts && node scripts/generate-jwks.mjs
-$ npm run dev                        # IdP on :3000
-$ npm run dev -w apps/admin-web      # console on :5173
+$ npm install
+$ cp apps/idp-api/.env.example apps/idp-api/.env
+$ cd apps/idp-api && npx prisma db push && npx tsx prisma/seed.ts && node scripts/generate-jwks.mjs && cd ../..
+$ npm run dev -w @idp/idp-api          # IdP on :3000
+$ npm run dev -w admin-web             # console on :5173
 ```
+
+Dev config lives with the app package (`apps/idp-api/.env`) so the cwd-relative
+`dev.db`, `jwks.json` and `logs/` resolve inside it. Production secrets stay at the
+repo root (`.env.production` → `.env`) for docker-compose interpolation.
 
 Production (docker-compose): [docs/12-deploy-runbook.md](./docs/12-deploy-runbook.md).
 

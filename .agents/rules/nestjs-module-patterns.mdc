@@ -1,12 +1,12 @@
 ---
 description: Module patterns — repository, controller, service, GetMany helpers, naming, contracts
-globs: src/modules/**/*.ts
+globs: apps/idp-api/src/modules/**/*.ts
 alwaysApply: false
 ---
 
 # Domain modules
 
-Mirror `src/modules/user/` for new domains.
+Mirror `apps/idp-api/src/modules/user/` for new domains.
 
 ## Naming (domain + verb)
 

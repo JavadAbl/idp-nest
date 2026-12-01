@@ -4,7 +4,7 @@ Target shape (`docker-compose.yml`):
 
 ```
             ┌──────────── edge nginx :443 (TLS) ────────────┐
-            │  /api/* /oidc/* /jwks.json → idp:3000          │
+            │  /api/* /oidc/* → idp:3000                     │
             │  /*                      → admin-web:80 (SPA)  │
             └──────────────┬───────────────────┬─────────────┘
                      ┌─────┴─────┐      ┌──────┴──────┐
@@ -31,6 +31,9 @@ is RabbitMQ — production refuses the memory driver).
   `sso.corp.local` (DNS or /etc/hosts on the clients).
 - A TLS certificate for `sso.corp.local` from the internal CA (staging:
   the self-signed one-liner in `deploy/edge.nginx.conf`).
+- Run every command below **from the repo root** — compose builds the IdP from
+  `apps/idp-api/Dockerfile` with the root as build context (the workspace
+  lockfile lives there).
 
 ## 2. Configure
 
@@ -68,7 +71,7 @@ docker compose restart idp
 Run through this in order — each step proves one docs/09 exit criterion:
 
 1. **Health**: `curl -k https://sso.corp.local/api/health` → `{"status":"ok"…}`
-2. **JWKS**: `curl -k https://sso.corp.local/jwks.json` → JSON with an ES256 key
+2. **JWKS**: `curl -k https://sso.corp.local/oidc/jwks` → JSON with an ES256 key
 3. **Console OIDC login**: browser → `https://sso.corp.local/` → "Sign in
    with SSO" → admin credentials land you on Users.
 4. **SSO moment**: log into the demo client, then the second client

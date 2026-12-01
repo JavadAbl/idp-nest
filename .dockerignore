@@ -1,11 +1,26 @@
-node_modules
-dist
+# Dependencies & build output (recursive — workspace packages have their own).
+**/node_modules
+**/dist
+**/*.tsbuildinfo
+.turbo
 logs
+**/logs
 coverage
+
+# VCS & editor
 .git
+.zcode
+.vscode
+.idea
+
+# Env & secrets. `.env.example` is needed by nothing at build time but stays
+# for parity; real env files must never enter an image layer.
 .env
 .env.*
 !.env.example
+
+# Local runtime state
 *.db
 *.db-journal
+jwks.json
 *.log

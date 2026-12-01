@@ -1,10 +1,12 @@
 services:
   app:
-    build: .
+    build:
+      context: .
+      dockerfile: apps/idp-api/Dockerfile
     image: template-nestjs
     restart: unless-stopped
     env_file:
-      - .env
+      - apps/idp-api/.env
     environment:
       NODE_ENV: production
       APP_PORT: 3000
@@ -14,14 +16,15 @@ services:
       LOG_PRETTY: "false"
       LOG_CONSOLE: "true"
       LOG_FILE_ENABLED: "true"
-      # Relative to /app; the pino-roll transport joins it with process.cwd()
+      # Relative to the app's WORKDIR (/app/apps/idp-api); pino-roll joins it
+      # with process.cwd()
       LOG_DIR: logs
     ports:
       - "${APP_PORT:-3000}:3000"
     volumes:
       - app-data:/app/data
       # Logs are written directly to ./logs on the host machine
-      - ./logs:/app/logs
+      - ./logs:/app/apps/idp-api/logs
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/Users').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
       interval: 30s

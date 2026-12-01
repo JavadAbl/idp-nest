@@ -32,7 +32,7 @@ services:
   idp:
     build:
       context: .
-      dockerfile: Dockerfile
+      dockerfile: apps/idp-api/Dockerfile
     restart: unless-stopped
     environment:
       NODE_ENV: production

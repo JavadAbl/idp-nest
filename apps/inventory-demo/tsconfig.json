@@ -20,16 +20,7 @@
     "forceConsistentCasingInFileNames": true,
     "types": [
       "node"
-    ],
-    "baseUrl": ".",
-    "paths": {
-      "#common/*": [
-        "../../src/common/*"
-      ],
-      "#modules/*": [
-        "../../src/modules/*"
-      ]
-    }
+    ]
   },
   "include": [
     "src/**/*.ts",

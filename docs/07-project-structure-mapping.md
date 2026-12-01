@@ -2,6 +2,11 @@
 
 How the IdP maps onto this repo's template conventions (see `.agents/rules/nestjs-project-structure.mdc` and `nestjs-module-patterns.mdc`). The rules stay authoritative; this document is the plan for *which modules exist* inside that layout.
 
+> **Path scope:** every `src/…` path below is relative to the IdP package root,
+> `apps/idp-api/`. The repo is an npm-workspaces + Turborepo monorepo: `apps/*`
+> are deployables, `libs/*` are shared packages (`libs/iam-sdk`). So
+> `src/modules/` means `apps/idp-api/src/modules/`.
+
 ## New domain modules (`src/modules/`)
 
 ```

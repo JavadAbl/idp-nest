@@ -99,15 +99,28 @@ Still unimplemented (planned, by design, later phases): Redis adapter (in-memory
 
 ```bash
 npm install
-cp .env.example .env                      # IDENTITY_DEV_MODE=true → fixture AD user jdoe
-node scripts/generate-jwks.mjs            # writes jwks.json (git-ignored)
-npx prisma db push --accept-data-loss     # creates dev.db (SQLite)
-npx tsx prisma/seed.ts                    # admin/admin-password-123 + demo client + catalog
-npm run build && node dist/main.js        # or: npm run dev
-node scripts/e2e-login-flow.mjs           # full OIDC round-trip check
+cp apps/idp-api/.env.example apps/idp-api/.env   # IDENTITY_DEV_MODE=true → fixture AD user jdoe
+cd apps/idp-api
+node scripts/generate-jwks.mjs                   # writes jwks.json (git-ignored)
+npx prisma db push --accept-data-loss            # creates dev.db (SQLite)
+npx tsx prisma/seed.ts                           # admin/admin-password-123 + demo client + catalog
+cd ../..
+npm run build && npm run start:prod -w @idp/idp-api   # or: npm run dev -w @idp/idp-api
+node scripts/e2e-login-flow.mjs                       # full OIDC round-trip check
 ```
 
 Admin API: `http://localhost:3000/api` (Swagger UI in dev). Discovery: `http://localhost:3000/oidc/.well-known/openid-configuration`.
+
+> **Layout note (2026-12-01):** the IdP moved from the repo root into
+> `apps/idp-api` (npm workspaces + Turborepo). Paths like `src/common/...` in
+> this document are relative to that package; `scripts/` in the block above
+> refers to `apps/idp-api/scripts/` for the JWKS commands and to the repo-level
+> `scripts/` for the smoke drivers. Test commands also moved: run them from the
+> repo root (`npm test`, `npm run test:e2e`) or scoped with
+> `npm run test -w @idp/iam-sdk`. The demo package has no unit specs, so its
+> suite is `npm run test:e2e -w @idp/inventory-demo` (previously `npm test`).
+> Test counts quoted later in this document are the historical per-phase
+> results, not the current totals.
 
 ## Key gotchas discovered (for future contributors)
 
@@ -126,7 +139,7 @@ Admin API: `http://localhost:3000/api` (Swagger UI in dev). Discovery: `http://l
 13. **Express 5 moved the router** from `app._router` to `app.router` — the SDK's catalog scanner reads `expressApp.router?.stack ?? expressApp?._router?.stack` to work on both.
 14. **`isolatedModules` forbids re-exporting types without `export type`**, and decorated constructor signatures must import types via `import type` — plain value re-exports of interfaces fail the SDK build.
 15. **Inline `import('…')` types vanish from emitted decorator metadata** — `constructor(x: import('pkg').Thing)` compiles to `Object` in `design:paramtypes`, which Nest cannot resolve at runtime. Value-import the class and type the parameter with the imported name. Same class of bug: a plain (un-decorated) options-object constructor parameter on a guard registered as a class provider surfaces as an unresolvable `?` — inject it through an `@Inject(SYMBOL)` token instead (see `IamGuard` + `IAM_GUARD_OPTIONS`).
-16. **Vite's package `types` condition splits module graphs in vitest** — a TS spec importing `@idp/iam-sdk` resolves to the SDK's **src/** while the compiled app under test uses **dist/**: two `Symbol()` tokens, so `overrideProvider`/DI silently miss. Cross-package e2e specs must import everything by relative path into `libs/*/dist` (or the IdP's `dist`) — never via package names. Related: importing the IdP's compiled `dist/foo.js` from a spec makes vitest follow its source maps and fail on internal relative `.js` specifiers; a local factory module that `await import()`s the dist keeps the chain on plain Node resolution (`apps/inventory-demo/test/idp-app.factory.ts`).
+16. **Vite's package `types` condition splits module graphs in vitest** — a TS spec importing `@idp/iam-sdk` resolves to the SDK's **src/** while the compiled app under test uses **dist/**: two `Symbol()` tokens, so `overrideProvider`/DI silently miss. Cross-package e2e specs must pull runtime values from the same registry the dist uses (`createRequire` anchored at a compiled module, per `demo.e2e-spec.ts`) — never a bare package-name import. Related: importing the IdP's compiled `dist/foo.js` from a spec makes vitest follow its source maps and fail on internal relative `.js` specifiers; a local factory module that `await import()`s the dist keeps the chain on plain Node resolution (`apps/inventory-demo/test/idp-app.factory.ts`). That factory now imports **`@idp/idp-api/dist/…`** rather than `../../../dist/…`: `@idp/idp-api` declares no `exports` map, so deep paths resolve literally through the workspace link and stay on plain Node resolution.
 18. **oidc-provider v9 event names** — model lifecycle events are `<snake_case(kind)>.<saved|issued|destroyed>` and pass ONLY the model (no ctx): `access_token.issued`, `refresh_token.issued`, `session.saved`. Use model fields (`sessionUid`, `clientId`, `accountId`) directly — there is no `token.issued` and no `ctx.oidc`. Static token-family revocation is `provider.<Model>.revokeByGrantId(grantId)` (there is no `provider.Grant.revoke`).
 19. **The provider keystore is ES256/EC** (docs/02) — anything signing with the IdP's key (logout_token) must filter `kty: 'EC'`, `importJWK(jwk, 'ES256')`; a copy-pasted RSA filter fails at revoke-time with 'no private RSA signing key', not at boot.
 20. **Persistent credential lockout outlives test runs** — failed logins persist `LocalCredential.failedAttempts/lockedUntil` (by design, docs/08). Suites that assert on login outcomes MUST reset those rows in beforeAll, and suites that deliberately lock the admin login (Phase 4) poison every suite that runs after — every suite resets in beforeAll; the root e2e config pins `fileParallelism: false` so order is deterministic.
@@ -150,7 +163,7 @@ Every row of [08](./08-security-considerations.md) against the code as built:
 | Revocation: family kill + broker + deny-cache in seconds | ✅ (grant sweep added in Phase 4) | session registry, SDK |
 | Redis deny-list hard guarantee (shared, opt-in) | ✅ IdP writes `iam:denylist:sid:<sid>` on revoke; SDK guard opts in via `sharedDenyListRedisUrl` (one extra GET, fail-open on Redis errors); key layout contract-tested from BOTH sides | `shared-deny-list.service.ts`, SDK `shared-deny-list.client.ts` |
 | Secure/HttpOnly cookies, idle+absolute session timeouts | ✅ provider config (secure flag asserted in the TLS staging pass, not in dev http) | oidc config |
-| JWKS `kid` rotation, keys never leave IdP, rehearsed runbook | ✅ docs/11 + script | `scripts/rotate-jwks.mjs` |
+| JWKS `kid` rotation, keys never leave IdP, rehearsed runbook | ✅ docs/11 + script | `apps/idp-api/scripts/rotate-jwks.mjs` |
 | Namespace ownership enforced server-side | ✅ | broker event validation |
 | Per-service HMAC on broker messages | ✅ | envelope verify (IdP + SDK) |
 | Catalog pending → admin approval | ✅ | catalog service |

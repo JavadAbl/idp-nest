@@ -38,11 +38,10 @@ service persists PKCE verifier + tokens against its own session.
 ## Running
 
 ```bash
-# from the repo root
-npm run build                       # IdP + SDK + demo (workspaces)
-node dist/main.js                   # IdP on :3000 (needs .env + seeded dev.db)
-cd apps/inventory-demo
-node dist/main.js                   # demo on :4000
+# from the repo root — turbo builds SDK → IdP → demo
+npm run build
+npm run start:prod -w @idp/idp-api     # IdP on :3000 (needs .env + seeded dev.db)
+npm run start -w @idp/inventory-demo   # demo on :4000
 ```
 
 At boot the demo publishes its claim catalog to the IdP (new keys land
@@ -53,16 +52,19 @@ At boot the demo publishes its claim catalog to the IdP (new keys land
 ## Tests
 
 ```bash
-cd apps/inventory-demo && npm test
+npm run test:e2e -w @idp/inventory-demo   # or: cd apps/inventory-demo && npm run test:e2e
 ```
 
-Boots the **compiled** IdP (via `test/idp-app.factory.ts`, which reproduces
-`main.ts`'s oidc-provider mount + prefix excludes) and the compiled demo in
-one process, wired by `test/bridge.driver.ts` (the demo's broker driver —
-IdP outbound events reach the demo's deny-cache, demo outbound events reach
-the IdP's consumer). Nine scenarios: catalog scan → pending → approve, the
-full login round-trip, claims enforcement, the revoke/refresh lifecycle,
-session-revocation kill via deny-cache, and the Event B runtime binding.
+Boots the **compiled** IdP (via `test/idp-app.factory.ts`, resolved through the
+`@idp/idp-api` workspace link and reproducing `main.ts`'s oidc-provider mount +
+prefix excludes) and the compiled demo in one process, wired by
+`test/bridge.driver.ts` (the demo's broker driver — IdP outbound events reach
+the demo's deny-cache, demo outbound events reach the IdP's consumer). Ten
+scenarios: catalog scan → pending → approve, the full login round-trip, claims
+enforcement, the revoke/refresh lifecycle, session-revocation kill via
+deny-cache, the Event B runtime binding, and back-channel logout.
 
-Keep the root `npm run build` fresh before running — the suite loads
-`../../dist` and `../dist`.
+The suite needs fresh `@idp/idp-api/dist`, `@idp/iam-sdk/dist` and `../dist`.
+Prefer `npm run test:e2e` from the repo root — turbo builds those first via
+`dependsOn`. Running the suite in this package directly requires a prior
+`npm run build`.

@@ -4,13 +4,19 @@ The IdP signs access tokens and `logout_token`s with the ES256 key in
 `OIDC_JWKS_PATH` (default `jwks.json`). Services verify against the public
 half via `GET /oidc/jwks` — **the trust root is the JWKS endpoint, so
 rotation never touches service configuration.** Rotation is zero-downtime
-by overlap, driven by `scripts/rotate-jwks.mjs`:
+by overlap, driven by `apps/idp-api/scripts/rotate-jwks.mjs`. Run it from
+`apps/idp-api` (the script resolves `OIDC_JWKS_PATH` against the cwd, and the
+keyset lives in that package):
 
 ```bash
+cd apps/idp-api
 node scripts/rotate-jwks.mjs verify   # inspect the current set
 node scripts/rotate-jwks.mjs add      # step 1 — new key starts signing
 node scripts/rotate-jwks.mjs prune    # step 3 — old key leaves the set
 ```
+
+In a container, the same paths apply relative to the image's workdir
+(`/app/apps/idp-api`), and `docker compose exec idp …` runs there.
 
 ## When to rotate
 

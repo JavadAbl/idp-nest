@@ -1,6 +1,6 @@
 # 06 — Data Model (Prisma)
 
-Planned Prisma schema, mapped onto this template's Prisma 7 setup (SQLite dev / MSSQL prod, generated client into `src/common/infrastructure/database/generated/prisma`). Field-level details may shift during implementation; the *entities and relations* are the design.
+Planned Prisma schema, mapped onto this template's Prisma 7 setup (SQLite dev / MSSQL prod, generated client into `apps/idp-api/src/common/infrastructure/database/generated/prisma`). Field-level details may shift during implementation; the *entities and relations* are the design.
 
 ```prisma
 generator client {

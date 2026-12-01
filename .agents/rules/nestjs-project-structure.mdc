@@ -3,7 +3,31 @@ description: NestJS template folder layout — config, infrastructure, libs, mod
 alwaysApply: true
 ---
 
-# Project Structure
+# Repo & Project Structure
+
+This is an **npm-workspaces + Turborepo monorepo**. Two layers of conventions
+apply; don't mix them up.
+
+## Repo-level layout
+
+| Path | Purpose |
+|------|---------|
+| `apps/idp-api/` | The IdP service — everything below in "Project Structure" lives under this package |
+| `apps/admin-web/` | React admin console (Vite) |
+| `apps/inventory-demo/` | Demo client service consuming `@idp/iam-sdk` |
+| `libs/iam-sdk/` | Shared client-service SDK |
+| `scripts/` | Repo-level tooling only (admin client generation, smoke drivers) |
+
+- `apps/*` are deployables/executables; `libs/*` are shared packages. Don't put
+  an app under `libs/` or shared code under `apps/`.
+- Cross-package imports go through the workspace package name (`@idp/iam-sdk`,
+  `@idp/idp-api`), never through relative `../../dist/...` paths.
+- Tasks are orchestrated by Turborepo (`turbo.json`). Add a task to
+  `turbo.json` and the repo root scripts, not by hand-chaining package scripts.
+- Ops scripts that only the IdP needs (JWKS generation/rotation) live in
+  `apps/idp-api/scripts/` because they resolve paths against the app's cwd.
+
+## Project Structure (`apps/idp-api/`)
 
 Follow this layout. Do not invent alternate homes for these concerns.
 
@@ -19,6 +43,8 @@ Follow this layout. Do not invent alternate homes for these concerns.
 
 - Add new settings under `src/common/config/configs/<name>.config.ts` with `registerAs`, Joi validation schema, and exported config type.
 - Register the loader + schema in `AppModule` `ConfigModule.forRoot` and extend `Configs` in `config.type.ts`.
+- Dev env lives in `apps/idp-api/.env`; the app reads it from its own cwd, so
+  package-local paths (`dev.db`, `jwks.json`, `logs/`) stay relative.
 
 ## Libs vs infrastructure
 
