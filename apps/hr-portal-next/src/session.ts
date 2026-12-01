@@ -39,19 +39,23 @@ export const verifierStore = (g.__hrPortalVerifiers ??= new Map<string, string>(
 export const SESSION_COOKIE = 'hr_portal_session';
 
 const jwksCache = new Map<string, ReturnType<typeof createRemoteJWKSet>>();
-function jwksFor(issuer: string) {
-  let jwks = jwksCache.get(issuer);
+function jwksFor(base: string) {
+  let jwks = jwksCache.get(base);
   if (!jwks) {
-    // the IdP serves its keyset at /oidc/jwks (not the .json path)
-    jwks = createRemoteJWKSet(new URL('/oidc/jwks', issuer));
-    jwksCache.set(issuer, jwks);
+    // the IdP serves its keyset at /oidc/jwks (not the .json path).
+    // Fetched server-side → internalIssuer (docker: host.docker.internal);
+    // the keys are the same whichever host serves them.
+    jwks = createRemoteJWKSet(new URL('/oidc/jwks', base));
+    jwksCache.set(base, jwks);
   }
   return jwks;
 }
 
 /** Verify an access token and return the session context. Throws on any failure. */
 export async function verifyAccessToken(cfg: PortalConfig, token: string): Promise<Session> {
-  const { payload } = await jwtVerify(token, jwksFor(cfg.issuer), {
+  // iss/aud are the values baked into the token — always the PUBLIC
+  // issuer/resource, even when JWKS was fetched via internalIssuer.
+  const { payload } = await jwtVerify(token, jwksFor(cfg.internalIssuer), {
     issuer: cfg.issuer,
     audience: cfg.resource,
   });

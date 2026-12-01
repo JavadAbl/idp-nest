@@ -1,7 +1,7 @@
 # Dev environment for idp-nest (docs/02, docs/09 Phase 0):
 # Redis + RabbitMQ + a Samba AD DC that behaves like a real domain controller
 # (real LDAP + Kerberos), so the full login flow is testable without touching
-# production AD.
+# production AD — plus the hr-portal-next dummy client (containerized).
 #
 #   docker compose -f compose.dev.yml up -d
 #
@@ -11,6 +11,11 @@
 #   LDAP_UPN_DOMAIN=corp.local
 #   IDENTITY_DEV_MODE=false
 #   REDIS_URL=redis://localhost:6379
+#
+# The IdP itself still runs on the HOST in dev (npm run dev -w @idp/idp-api,
+# :3000 — docs/13). hr-portal reaches it from inside its container via
+# host.docker.internal; browser-facing URLs stay localhost so the seeded
+# redirect URIs / resource indicators keep matching.
 
 services:
   redis:
@@ -57,3 +62,40 @@ services:
       - /run
       - /var/cache/samba
       - /var/lib/samba/private
+
+  # Dummy Next.js client (apps/hr-portal-next) — the framework-agnostic OIDC
+  # proving ground, containerized. Needs the IdP on the HOST :3000 (dev mode,
+  # seeded):
+  #   npm run dev -w @idp/idp-api
+  # then http://localhost:4100 → "Sign in" → jdoe / domain-password-123.
+  #
+  # URL split (why IDP_INTERNAL_ISSUER exists):
+  #   - the BROWSER sees localhost everywhere — issuer, redirect_uri and the
+  #     resource indicator must match the seed exactly;
+  #   - the CONTAINER's server-side token/JWKS calls can't use localhost
+  #     (its own loopback) → host.docker.internal via the host-gateway below.
+  # If the IdP ever moves into this compose file, set
+  # IDP_INTERNAL_ISSUER=http://idp:3000 — nothing else changes.
+  hr-portal:
+    build:
+      context: .
+      dockerfile: apps/hr-portal-next/Dockerfile
+    restart: unless-stopped
+    ports:
+      - '4100:4100'
+    environment:
+      PORT: '4100'
+      IDP_ISSUER: ${IDP_ISSUER:-http://localhost:3000}
+      IDP_INTERNAL_ISSUER: ${IDP_INTERNAL_ISSUER:-http://host.docker.internal:3000}
+      IDP_RESOURCE: ${IDP_RESOURCE:-http://localhost:3000/rs/hr}
+      OIDC_CLIENT_ID: ${HR_OIDC_CLIENT_ID:-hr-portal}
+      OIDC_CLIENT_SECRET: ${HR_CLIENT_SECRET:-hr-secret}
+      OIDC_REDIRECT_URI: ${HR_REDIRECT_URI:-http://localhost:4100/api/auth/callback}
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
+    healthcheck:
+      test: ['CMD', 'wget', '-qO-', 'http://localhost:4100/']
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s

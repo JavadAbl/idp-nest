@@ -52,7 +52,9 @@ export function authorizationUrl(
 
 async function tokenRequest(cfg: PortalConfig, body: Record<string, string>): Promise<TokenSet> {
   const basic = Buffer.from(`${cfg.clientId}:${cfg.clientSecret}`).toString('base64');
-  const res = await fetch(new URL('/oidc/token', cfg.issuer), {
+  // server-to-server: internalIssuer (docker: host.docker.internal), while
+  // the authorization redirect the BROWSER follows uses the public issuer.
+  const res = await fetch(new URL('/oidc/token', cfg.internalIssuer), {
     method: 'POST',
     headers: {
       authorization: `Basic ${basic}`,

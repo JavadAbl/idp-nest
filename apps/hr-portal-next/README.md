@@ -59,6 +59,44 @@ namespace `hr`), resource `http://localhost:3000/rs/hr`, callback
 `http://localhost:4100/api/auth/callback` (registered in the seed alongside
 the original `/callback`).
 
+| Env | Default | Purpose |
+| --- | --- | --- |
+| `PORT` | `4100` | listen port |
+| `IDP_ISSUER` | `http://localhost:3000` | **browser-facing** issuer — authorization redirects + the `iss`/`aud` values verified in tokens |
+| `IDP_INTERNAL_ISSUER` | = `IDP_ISSUER` | **server-to-server** base for the token endpoint + JWKS (docker only, see below) |
+| `IDP_RESOURCE` | `http://localhost:3000/rs/hr` | resource indicator (access-token `aud`) |
+| `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` | `hr-portal` / `hr-secret` | seeded confidential client |
+| `OIDC_REDIRECT_URI` | `http://localhost:4100/api/auth/callback` | must be in the seeded `redirectUris` |
+
+## Run in Docker (dev stack)
+
+The app ships a Dockerfile (repo-root build context, like the other apps)
+and is a service in `compose.dev.yml`:
+
+```bash
+docker compose -f compose.dev.yml up -d --build hr-portal   # portal on :4100
+npm run dev -w @idp/idp-api                                 # IdP on the HOST :3000
+```
+
+Then `http://localhost:4100` → sign in as `jdoe` / `domain-password-123`.
+The claims-sync script runs unchanged from the host:
+`node apps/hr-portal-next/scripts/claims-sync.mjs`.
+
+**The URL split** — why `IDP_INTERNAL_ISSUER` exists: the browser must keep
+seeing `localhost` (the seeded redirect URIs, resource indicator and the
+token `iss` are all `http://localhost:3000/…`), but inside the container
+`localhost` is the container's own loopback, not the host-run IdP. So
+compose sets `IDP_INTERNAL_ISSUER=http://host.docker.internal:3000`
+(`extra_hosts: host-gateway`) and only the server-side calls — code
+exchange, refresh, JWKS fetch — use it. `iss`/`aud` verification always
+uses the public `IDP_ISSUER`/`IDP_RESOURCE`. If the IdP ever moves into the
+same compose file, point `IDP_INTERNAL_ISSUER` at `http://idp:3000`.
+
+The image is the standalone Next bundle (`output: 'standalone'` in
+`next.config.ts`, traced from the monorepo root) — `node server.js` on
+:4100, no `node_modules` install in the runtime stage. Sessions are
+in-memory, so a container restart logs everyone out (demo-grade by design).
+
 ## Implementation notes (the interesting bits)
 
 - **Route-isolated module state**: Next bundles each route handler

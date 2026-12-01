@@ -15,6 +15,8 @@ restructure (commit `f1cc1f7`).
 ├── apps/admin-web/       React console (vite) — .env.development, its own
 │                         Dockerfile (build context is the repo ROOT)
 ├── apps/inventory-demo/  demo client service on @idp/iam-sdk
+├── apps/hr-portal-next/  dummy Next.js client (plain fetch + jose, no SDK) —
+│                         Dockerfile, service in compose.dev.yml
 └── libs/iam-sdk/         the shared SDK every client service uses
 ```
 
@@ -23,13 +25,14 @@ IdP reads `apps/idp-api/.env` — a missing file fails config validation with
 `APP_PORT: "APP_PORT" is required`, and a missing keyset with
 `ENOENT: jwks.json` (see failure-modes table at the end).
 
-## The three runnables
+## The runnables
 
 | Process | Port | Dev (from repo root) | Prod |
 | --- | --- | --- | --- |
 | **IdP backend** (`apps/idp-api`) | 3000 | `npm run dev -w @idp/idp-api` | docker-compose `idp` service |
 | **admin-web** (`apps/admin-web`) | 5173 | `npm run dev -w admin-web` | docker-compose `admin-web` (nginx, behind edge :443) |
 | **inventory-demo** (`apps/inventory-demo`) | 4000 | `npm run dev -w @idp/inventory-demo` | not deployed (verification tool) |
+| **hr-portal-next** (`apps/hr-portal-next`) | 4100 | `npm run dev -w @idp/hr-portal-next` or docker `compose.dev.yml` `hr-portal` | not deployed (verification tool) |
 
 One command to start everything at once (turbo, parallel):
 
@@ -128,7 +131,35 @@ Then `http://localhost:4000/api/auth/login` → IdP login (`jdoe` /
 `domain-password-123`) → back to the demo with tokens. Full route/claim
 map: [`apps/inventory-demo/README.md`](../apps/inventory-demo/README.md).
 
-### 4. Tests (turbo, from the repo root)
+### 4. HR dummy client (Next.js, optional — host or docker)
+
+`apps/hr-portal-next` proves the framework-agnostic path (plain fetch +
+`jose`, no Nest/SDK). Two ways to run it against the dev IdP on :3000:
+
+```bash
+# a) on the host, like the other apps
+npm run dev -w @idp/hr-portal-next          # http://localhost:4100
+
+# b) containerized, in the dev docker stack (IdP stays on the host)
+docker compose -f compose.dev.yml up -d --build hr-portal
+```
+
+In docker the browser-facing URLs stay `localhost` (seeded redirect URIs,
+resource indicator, token `iss`), while the container's server-side
+token/JWKS calls reach the host IdP via
+`IDP_INTERNAL_ISSUER=http://host.docker.internal:3000` (compose sets it,
+`extra_hosts: host-gateway`). Details + env table:
+[`apps/hr-portal-next/README.md`](../apps/hr-portal-next/README.md).
+
+Login: `jdoe` / `domain-password-123`. The claims-sync e2e (16 assertions,
+grant → refresh → 200, revoke → refresh → 403) runs from the host against
+either shape:
+
+```bash
+node apps/hr-portal-next/scripts/claims-sync.mjs
+```
+
+### 5. Tests (turbo, from the repo root)
 
 ```bash
 npm test              # all unit suites (IdP 54, SDK 28) — --concurrency=1
@@ -190,6 +221,7 @@ broker sync).
 | `P2002` on seed | dev.db already seeded | delete `apps/idp-api/dev.db`, re-run `db:push` + `db:seed` |
 | Console "Sign in with SSO" fails from vite | stale/missing `apps/admin-web/.env.development` | file sets `VITE_IDP_ISSUER=http://localhost:3000`; restart vite |
 | Demo login 401 `invalid_client` | seed/client mismatch | `npm run db:seed`, restart demo |
+| hr-portal (docker) login 502 `token_exchange_failed` / JWKS fetch errors | IdP not running on the host :3000, or `host.docker.internal` not mapped | start `npm run dev -w @idp/idp-api`; keep the `extra_hosts: host-gateway` entry (Docker Engine ≥ 20.10) |
 | e2e suite `EADDRINUSE :3000` | a dev server is still running | stop `npm run dev` (turbo Ctrl-C kills all three) |
 | Prod boot fails with `required variable` | root `.env` secrets unfilled | every `<SET-ME>` in `.env.production` must be set |
 | docker build can't find Dockerfile | building from inside an app dir | build context is the repo root: `docker compose up --build` from `/` |
