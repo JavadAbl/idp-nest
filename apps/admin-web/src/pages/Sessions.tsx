@@ -40,6 +40,29 @@ export function SessionsPage() {
     }
   }
 
+  /** "Logout everywhere": sweeps the user's token families (docs/05) —
+   *  refresh fails, deny-list written, back-channel logout pushed. */
+  async function revokeAll(group: OnlineUserGroup) {
+    if (
+      !window.confirm(
+        `Revoke ALL sessions of ${group.username} (${group.sessionCount})?\n` +
+          'Every device loses its tokens within seconds.',
+      )
+    )
+      return;
+    setBusy(true);
+    setNotice(null);
+    try {
+      await api.revokeAllSessions(group.userId);
+      setNotice(`${group.username}: all ${group.sessionCount} session(s) revoked — every device logged out`);
+      await load();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <section>
       <h2>
@@ -55,6 +78,15 @@ export function SessionsPage() {
         <div key={g.userId} className="drawer">
           <h3>
             {g.username} <span className="meta">({g.sessionCount} session{g.sessionCount === 1 ? '' : 's'})</span>
+            <button
+              disabled={busy}
+              className="danger"
+              style={{ marginLeft: '0.75rem' }}
+              onClick={() => void revokeAll(g)}
+              title="Sweep this user's token families — every device logged out"
+            >
+              Logout everywhere
+            </button>
           </h3>
           <table>
             <thead>

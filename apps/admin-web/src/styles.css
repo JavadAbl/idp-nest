@@ -41,6 +41,10 @@ tr.active { background: #eef4ff; }
 .meta { color: var(--muted); font-size: 0.85rem; }
 .hint { color: var(--muted); font-size: 0.8rem; }
 .error { background: #fdecec; color: #991b1b; border: 1px solid #f5c6c6; padding: 0.5rem 0.75rem; border-radius: 6px; }
+/* Security audit rows worth immediate attention (lockout / token-family
+   revocation / backchannel logout) — same red family as .error, lighter. */
+tr.alert-row td { background: #fff5f5; }
+tr.alert-row td:first-child { border-left: 3px solid var(--danger); }
 .ok { background: #ecfdf5; color: #065f46; border: 1px solid #a7f3d0; padding: 0.5rem 0.75rem; border-radius: 6px; }
 .badge { font-size: 0.72rem; padding: 0.15rem 0.5rem; border-radius: 999px; text-transform: uppercase; letter-spacing: 0.03em; }
 .badge.active { background: #d1fae5; color: #065f46; }

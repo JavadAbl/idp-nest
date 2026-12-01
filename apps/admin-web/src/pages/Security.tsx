@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, type GroupRule, type SecurityEvent } from '../api/client.js';
 
 /** detail arrives JSON-encoded from the API — best-effort flatten. */
@@ -13,6 +13,11 @@ function formatDetail(detail: string): string {
   }
 }
 
+/** Event types worth an admin's immediate attention (docs/08):
+ *  lockouts = attack in progress, family revocation = refresh-token reuse
+ *  detected, backchannel failure = a service still trusts a dead session. */
+const ALERT_TYPES = new Set(['login_locked', 'token_family_revoked', 'backchannel_logout']);
+
 /**
  * Security: the audit event stream + directory group→claim rules. Events
  * cover logins, failed logins, session revocations, token-family
@@ -25,6 +30,8 @@ export function SecurityPage() {
   const [busy, setBusy] = useState(false);
   const [groupName, setGroupName] = useState('');
   const [claimKey, setClaimKey] = useState('');
+  const [typeFilter, setTypeFilter] = useState('all');
+  const [userFilter, setUserFilter] = useState('');
 
   const load = useCallback(async () => {
     try {
@@ -41,6 +48,23 @@ export function SecurityPage() {
     const t = setInterval(() => void load(), 15_000);
     return () => clearInterval(t);
   }, [load]);
+
+  // Derived client-side (the stream is capped at 50): distinct types from
+  // the data itself, so the filter never drifts from what the IdP emits.
+  const types = useMemo(
+    () => ['all', ...new Set(events.map((e) => e.type))].sort((a, b) => (a === 'all' ? -1 : b === 'all' ? 1 : a.localeCompare(b))),
+    [events],
+  );
+  const shown = useMemo(
+    () =>
+      events.filter(
+        (e) =>
+          (typeFilter === 'all' || e.type === typeFilter) &&
+          (!userFilter.trim() || (e.userId ?? '').toLowerCase().includes(userFilter.trim().toLowerCase())),
+      ),
+    [events, typeFilter, userFilter],
+  );
+  const alertCount = useMemo(() => shown.filter((e) => ALERT_TYPES.has(e.type)).length, [shown]);
 
   async function addRule() {
     if (!groupName.trim() || !claimKey.trim()) return;
@@ -78,7 +102,41 @@ export function SecurityPage() {
         </p>
       )}
 
-      <h3>Recent events</h3>
+      <h3>
+        Recent events
+        {alertCount > 0 && (
+          <span className="meta" style={{ color: '#b00', fontWeight: 600 }}>
+            {' '}
+            ⚠ {alertCount} alert{alertCount === 1 ? '' : 's'} in view
+          </span>
+        )}
+      </h3>
+      <div className="row">
+        <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} aria-label="filter by event type">
+          {types.map((t) => (
+            <option key={t} value={t}>
+              {t === 'all' ? 'all types' : t}
+            </option>
+          ))}
+        </select>
+        <input
+          placeholder="filter by user id"
+          value={userFilter}
+          onChange={(e) => setUserFilter(e.target.value)}
+          aria-label="filter by user id"
+        />
+        {(typeFilter !== 'all' || userFilter) && (
+          <button
+            className="link"
+            onClick={() => {
+              setTypeFilter('all');
+              setUserFilter('');
+            }}
+          >
+            clear
+          </button>
+        )}
+      </div>
       <table>
         <thead>
           <tr>
@@ -89,8 +147,8 @@ export function SecurityPage() {
           </tr>
         </thead>
         <tbody>
-          {events.map((e) => (
-            <tr key={e.id}>
+          {shown.map((e) => (
+            <tr key={e.id} className={ALERT_TYPES.has(e.type) ? 'alert-row' : undefined}>
               <td>{new Date(e.createdAt).toLocaleString()}</td>
               <td>
                 <code>{e.type}</code>
@@ -99,10 +157,10 @@ export function SecurityPage() {
               <td className="meta">{formatDetail(e.detail)}</td>
             </tr>
           ))}
-          {events.length === 0 && (
+          {shown.length === 0 && (
             <tr>
               <td colSpan={4} className="meta">
-                no events yet
+                {events.length === 0 ? 'no events yet' : 'no events match the filters'}
               </td>
             </tr>
           )}
