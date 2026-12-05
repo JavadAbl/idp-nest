@@ -19,7 +19,7 @@ const DEMO_CATALOG = [
 
 async function seedAdmin() {
   const username = process.env.IDP_ADMIN_USERNAME ?? 'admin';
-  const password = process.env.IDP_ADMIN_PASSWORD ?? 'admin-password-123';
+  const password = process.env.IDP_ADMIN_PASSWORD ?? 'admin';
 
   const existing = await prisma.user.findUnique({ where: { username } });
   if (existing) {
