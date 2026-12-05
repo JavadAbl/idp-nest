@@ -43,8 +43,12 @@ services:
 
   # Samba AD DC — dev domain CORP.LOCAL.
   # Admin password: set SAMBA_PASSWORD below (min 8 chars, not weak).
-  # Create a test user after first boot:
-  #   docker exec -it samba-ad-dc samba-tool user create jdoe 'domain-password-123'
+  #
+  # Test users are created automatically on boot by deploy/samba-seed-users.sh
+  # (mounted below and chained into the image's `samba-domain-provision &&
+  # samba -F` command). It is idempotent, so restarts and `down -v` both work.
+  # Add/change users via SEED_USERS / SEED_USER_PASSWORD, or run it by hand:
+  #   docker compose -f compose.dev.yml exec samba-ad-dc idp-seed-users
   samba-ad-dc:
     image: diegogslomp/samba-ad-dc:latest # ← real AD DC image
     container_name: samba-ad-dc
@@ -53,6 +57,18 @@ services:
     # cap_add:
     #   - SYS_ADMIN
     #   - NET_ADMIN
+    # The image's default command provisions the domain then runs samba in the
+    # foreground; we insert the seed step between them (samba-tool needs the
+    # DB, not a running server).
+    command:
+      - /bin/bash
+      - -c
+      - >-
+        samba-domain-provision && bash /usr/local/bin/idp-seed-users && exec samba -F
+    volumes:
+      # Bind mounts arrive with the host's exec bits (often none on Windows),
+      # so the command above invokes it through `bash` explicitly.
+      - ./deploy/samba-seed-users.sh:/usr/local/bin/idp-seed-users:ro
     environment:
       DOMAIN: CORP # NetBIOS name (keep)
       REALM: CORP.LOCAL # DNS domain (replaces DOMAIN_DNS)
@@ -64,6 +80,12 @@ services:
       # crash-loops. Samba needs an upstream resolver anyway (it serves
       # CORP.LOCAL authoritatively and forwards everything else).
       DNS_FORWARDER: ${DNS_FORWARDER:-8.8.8.8}
+      # Test accounts for the login flow / HR portal (see ad-sync-live.mjs).
+      # Comma-separated; must satisfy the domain policy (≥7 chars, complexity).
+      SEED_USERS: ${SEED_USERS:-user1,user2,user3}
+      SEED_USER_PASSWORD: ${SEED_USER_PASSWORD:-domain-password-123}
+      # Optional: e.g. SEED_USER_GROUPS=Domain Admins
+      SEED_USER_GROUPS: ${SEED_USER_GROUPS:-}
     ports:
       - '6360:636' # LDAPS (mapped as before)
     # tmpfs:                                       # optional – adjust paths if needed
