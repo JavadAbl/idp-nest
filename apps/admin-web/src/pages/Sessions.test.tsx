@@ -30,7 +30,7 @@ function group(over: Partial<OnlineUserGroup> = {}): OnlineUserGroup {
         userId: 'user-1',
         status: 'active',
         ip: '10.0.0.5',
-        device: 'work-laptop',
+        device: { browser: 'Chrome', os: 'Windows' },
         userAgent: null,
         clientIds: ['demo-service'],
         createdAt: '2026-11-30T10:00:00Z',

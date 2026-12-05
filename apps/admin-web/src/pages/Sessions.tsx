@@ -104,7 +104,7 @@ export function SessionsPage() {
                     <code>{s.id.slice(0, 10)}…</code>
                   </td>
                   <td>{s.ip ?? '—'}</td>
-                  <td>{s.device ?? s.userAgent ?? '—'}</td>
+                  <td>{s.device ? `${s.device.browser} · ${s.device.os}` : (s.userAgent ?? '—')}</td>
                   <td>{new Date(s.createdAt).toLocaleString()}</td>
                   <td>{s.expiresAt ? new Date(s.expiresAt).toLocaleDateString() : '—'}</td>
                   <td>

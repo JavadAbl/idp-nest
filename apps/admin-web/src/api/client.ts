@@ -96,7 +96,8 @@ export interface SessionRow {
   userId: string;
   status: string;
   ip: string | null;
-  device: string | null;
+  /** API's describeDevice(): parsed UA, NOT a plain string. */
+  device: { browser: string; os: string } | null;
   userAgent: string | null;
   clientIds: string[];
   createdAt: string;
