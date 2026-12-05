@@ -58,7 +58,12 @@ services:
       REALM: CORP.LOCAL # DNS domain (replaces DOMAIN_DNS)
       ADMIN_PASS: ${SAMBA_PASSWORD:-S3cretPass!}
       BIND_NETWORK_INTERFACES: 'false' # avoids binding to container-only NIC
-      # DNS_FORWARDER: "8.8.8.8"                   # optional, if you need upstream DNS
+      # NOT optional: samba-domain-provision runs under `set -u` and expands
+      # ${DNS_FORWARDER} in BOTH branches, so leaving it unset aborts
+      # provisioning with "DNS_FORWARDER: unbound variable" and the container
+      # crash-loops. Samba needs an upstream resolver anyway (it serves
+      # CORP.LOCAL authoritatively and forwards everything else).
+      DNS_FORWARDER: ${DNS_FORWARDER:-8.8.8.8}
     ports:
       - '6360:636' # LDAPS (mapped as before)
     # tmpfs:                                       # optional – adjust paths if needed
