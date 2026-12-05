@@ -54,7 +54,27 @@ async function bootstrap() {
 
   if (!isProd()) {
     app.use(compression());
-    app.use(helmet());
+    app.use(
+      helmet({
+        contentSecurityPolicy: {
+          // Helmet defaults to `form-action 'self'`, and CSP enforces
+          // form-action on EVERY redirect of a form submission — not just the
+          // form's action URL. The login form POSTs to /interaction/:uid
+          // (self, fine), which 303s to /oidc/auth/:uid (self, fine), which
+          // 303s to the CLIENT's redirect_uri — a different origin. Browsers
+          // block that last hop and silently leave the user on the login
+          // page, while the IdP has already issued the code. This broke every
+          // browser-driven login (hr-portal, admin-web SSO) while curl/node
+          // clients — which ignore CSP — passed.
+          //
+          // Dropping the directive is safe here: the destinations a form
+          // submission can reach are constrained by the per-client
+          // redirect_uri allow-list in the OidcClient registry (exact-match
+          // validated by oidc-provider), not by CSP.
+          directives: { 'form-action': null },
+        },
+      }),
+    );
   }
 
   // ======================================================
@@ -68,6 +88,22 @@ async function bootstrap() {
   const httpAdapter = app.getHttpAdapter();
   const providerHandler = provider.callback();
   httpAdapter.use('/oidc', (req: any, res: any) => {
+    // Ground truth for protocol traffic: the provider is mounted BEFORE the
+    // Nest router (and its pino middleware), so /oidc requests — authorize,
+    // resume, token, jwks — never reach the request logger. Without this,
+    // a login that dies between the form POST and the client's callback
+    // leaves no trace anywhere. Dev only: prod keeps the noise out.
+    if (isDev()) {
+      const originalUrl = req.url;
+      const started = Date.now();
+      res.on('finish', () => {
+        const location = res.getHeader?.('location');
+        logger.log(
+          `${req.method} /oidc${originalUrl} -> ${res.statusCode}` +
+            `${location ? ` location=${String(location)}` : ''} (${Date.now() - started}ms)`,
+        );
+      });
+    }
     // Rewrite the URL the Koa app sees: strip the /oidc mount prefix so the
     // provider's routes (/auth, /token, /.well-known/…) match their defaults
     // and issuer-derived URLs stay consistent.

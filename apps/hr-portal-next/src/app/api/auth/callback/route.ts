@@ -31,7 +31,13 @@ export async function GET(req: NextRequest) {
     verifierStore.delete(state);
     saveSession(state, tokens);
 
-    const res = NextResponse.redirect(new URL('/', url.origin));
+    // Redirect to the app root. NOT url.origin: Next builds request.nextUrl
+    // from its BIND address, not the Host header, so it yields
+    // http://0.0.0.0:4100 whenever the server listens on 0.0.0.0 (always in
+    // the dev container, and next dev's default) — a URL browsers refuse to
+    // navigate to. The redirect URI is by definition this app's public
+    // browser-facing origin, so take it from there.
+    const res = NextResponse.redirect(new URL('/', new URL(cfg.redirectUri).origin));
     res.cookies.set(SESSION_COOKIE, state, {
       httpOnly: true,
       sameSite: 'lax',
