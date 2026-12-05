@@ -26,6 +26,7 @@ export const ADMIN_CLAIM_META = 'idp:admin-claim';
 
 export const ADMIN_CLAIMS = {
   users: 'idp.admin.users',
+  clients: 'idp.admin.clients',
   claims: 'idp.admin.claims',
   sessions: 'idp.admin.sessions',
 } as const;

@@ -73,6 +73,24 @@ export interface UserPage {
   items: AdminUser[];
 }
 
+/** Registered OIDC client (GET /Clients — never carries the secret). */
+export interface OidcClientView {
+  id: string;
+  clientId: string;
+  clientName: string;
+  redirectUris: string[];
+  postLogoutRedirectUris: string[];
+  serviceNamespace: string;
+  createdAt: string;
+}
+
+/** create / rotate-secret response — the only place a secret ever appears. */
+export interface ClientSecretView {
+  id: string;
+  clientId: string;
+  clientSecret: string;
+}
+
 export interface SessionRow {
   id: string;
   userId: string;
@@ -172,6 +190,15 @@ export const api = {
   // gets mustChangePw=true, so their first login prompts a new password
   createUser: (payload: { username: string; password: string; email?: string; displayName?: string }) =>
     request<AdminUser>('POST', `/Users`, payload),
+
+  // oidc clients (AdminGuard: idp.admin.clients) — the secret appears ONLY
+  // in the create / rotate responses (GitHub-PAT style); list never has it
+  clients: () => request<OidcClientView[]>('GET', '/Clients'),
+  createClient: (payload: { clientId: string; clientName: string; serviceNamespace: string; redirectUris: string[]; postLogoutRedirectUris?: string[] }) =>
+    request<ClientSecretView>('POST', '/Clients', payload),
+  rotateClientSecret: (id: string) => request<ClientSecretView>('POST', `/Clients/${id}/rotate-secret`),
+  updateClient: (id: string, payload: { clientName?: string; redirectUris?: string[]; postLogoutRedirectUris?: string[] }) =>
+    request<void>('PATCH', `/Clients/${id}`, payload),
 
   // user claims grant (idp.admin.claims) — body is { claimKey, reason }
   grantClaim: (userId: string, claimKey: string, reason = 'admin console') =>

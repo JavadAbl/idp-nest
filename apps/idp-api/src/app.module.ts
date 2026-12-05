@@ -12,6 +12,7 @@ import { getLoggerAsyncConfig } from '#common/libs/pino/pino.config.js';
 import { Configs } from '#common/config/config.type.js';
 import Joi from 'joi';
 import { UserModule } from '#modules/user/user.module.js';
+import { ClientModule } from '#modules/client/client.module.js';
 import { PrismaModule } from '#common/infrastructure/database/prisma.module.js';
 import { RedisModule } from '#common/infrastructure/redis/redis.module.js';
 import { OidcModule } from '#common/libs/oidc/oidc.module.js';
@@ -56,6 +57,7 @@ import { HealthController } from '#modules/health/health.controller.js';
     SecurityModule,
     ClaimsModule,
     UserModule,
+    ClientModule,
     IdentityModule,
     SessionModule,
     OidcModule,

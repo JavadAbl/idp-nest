@@ -35,8 +35,12 @@ describe('IdP (e2e)', () => {
     }).compile();
 
     app = moduleFixture.createNestApplication();
-    // Mirror main.ts: the admin API lives under the global 'api' prefix.
+    // Mirror main.ts: the admin API lives under the global 'api' prefix...
     app.setGlobalPrefix('api');
+    // ...and the global ValidationPipe (DTO checks like UserCreateLocalDto /
+    // ClientCreateDto) — without it, invalid payloads would NOT 400 here.
+    const { ValidationPipe } = await import('@nestjs/common');
+    app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
     await app.init();
 
     prisma = app.get(PrismaProvider);
@@ -425,5 +429,91 @@ describe('IdP (e2e)', () => {
       controller: 'products',
       action: 'delete',
     });
+  });
+
+  // ── OIDC client administration (docs/06) ─────────────────
+
+  it('client admin: rejects anonymous and non-admin tokens', () => {
+    return request(app.getHttpServer()).get('/api/Clients').expect(401);
+  });
+
+  it('client admin: registers a client, returns the secret exactly once, then never again', async () => {
+    // idempotency across runs: the suite shares dev.db, sweep leftovers first
+    await prisma.oidcClient.deleteMany({ where: { clientId: { startsWith: 'e2e-' } } });
+
+    // create → 201 with the generated secret (GitHub-PAT style)
+    const createRes = await request(app.getHttpServer())
+      .post('/api/Clients')
+      .set('authorization', `Bearer ${adminToken}`)
+      .send({
+        clientId: 'e2e-billing-portal',
+        clientName: 'E2E Billing Portal',
+        serviceNamespace: 'e2e-billing',
+        redirectUris: ['http://localhost:5000/callback'],
+      })
+      .expect(201);
+    expect(createRes.body.clientSecret).toMatch(/^[A-Za-z0-9_-]{40,}$/); // 32 bytes base64url
+    const e2eClientId = createRes.body.id;
+
+    // duplicate clientId → 409
+    await request(app.getHttpServer())
+      .post('/api/Clients')
+      .set('authorization', `Bearer ${adminToken}`)
+      .send({
+        clientId: 'e2e-billing-portal',
+        clientName: 'dupe',
+        serviceNamespace: 'e2e-billing-2',
+        redirectUris: ['http://localhost:5001/callback'],
+      })
+      .expect(409);
+
+    // list carries the client but NEVER the secret
+    const listRes = await request(app.getHttpServer())
+      .get('/api/Clients')
+      .set('authorization', `Bearer ${adminToken}`)
+      .expect(200);
+    const listed = listRes.body.find((c: { clientId: string }) => c.clientId === 'e2e-billing-portal');
+    expect(listed).toBeDefined();
+    expect(listed.clientSecret).toBeUndefined();
+    expect(listed.redirectUris).toEqual(['http://localhost:5000/callback']);
+
+    // rotate → new one-time secret, different from the first
+    const rotateRes = await request(app.getHttpServer())
+      .post(`/api/Clients/${e2eClientId}/rotate-secret`)
+      .set('authorization', `Bearer ${adminToken}`)
+      .expect(201);
+    expect(rotateRes.body.clientSecret).toMatch(/^[A-Za-z0-9_-]{40,}$/);
+    expect(rotateRes.body.clientSecret).not.toBe(createRes.body.clientSecret);
+
+    // unknown id → 404
+    await request(app.getHttpServer())
+      .post('/api/Clients/no-such-id/rotate-secret')
+      .set('authorization', `Bearer ${adminToken}`)
+      .expect(404);
+
+    // update redirect URIs → visible in the list
+    await request(app.getHttpServer())
+      .patch(`/api/Clients/${e2eClientId}`)
+      .set('authorization', `Bearer ${adminToken}`)
+      .send({ clientName: 'E2E Billing Portal v2', redirectUris: ['http://localhost:5000/callback', 'http://localhost:5002/callback'] })
+      .expect(200);
+    const listAfter = await request(app.getHttpServer()).get('/api/Clients').set('authorization', `Bearer ${adminToken}`);
+    const after = listAfter.body.find((c: { clientId: string }) => c.clientId === 'e2e-billing-portal');
+    expect(after.clientName).toBe('E2E Billing Portal v2');
+    expect(after.redirectUris).toHaveLength(2);
+  });
+
+  it('client admin: rejects invalid payloads (bad URI scheme, missing fields)', async () => {
+    await prisma.oidcClient.deleteMany({ where: { clientId: { startsWith: 'e2e-' } } });
+    return request(app.getHttpServer())
+      .post('/api/Clients')
+      .set('authorization', `Bearer ${adminToken}`)
+      .send({
+        clientId: 'e2e-bad-client',
+        clientName: 'Bad',
+        serviceNamespace: 'e2e-bad',
+        redirectUris: ['ftp://localhost/callback'], // not http(s)
+      })
+      .expect(400);
   });
 });

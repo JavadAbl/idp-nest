@@ -60,6 +60,11 @@ button.link { background: none; color: var(--accent); padding: 0; font-weight: 5
 input { border: 1px solid var(--line); border-radius: 6px; padding: 0.45rem 0.6rem; font-size: 0.9rem; min-width: 0; }
 input:focus { outline: 2px solid #bfdbfe; border-color: var(--accent); }
 
+/* Clients page: multi-line URI editor + one-time secret reveal. */
+textarea { border: 1px solid var(--line); border-radius: 6px; padding: 0.45rem 0.6rem; font-size: 0.9rem; font-family: ui-monospace, 'SF Mono', Menlo, monospace; width: 100%; min-width: 0; resize: vertical; }
+textarea:focus { outline: 2px solid #bfdbfe; border-color: var(--accent); }
+.secret { display: inline-block; padding: 0.4rem 0.6rem; border-radius: 6px; background: #fef9c3; border: 1px solid #fde047; word-break: break-all; font-size: 0.85rem; }
+
 .row { display: flex; gap: 0.5rem; margin-top: 0.75rem; flex-wrap: wrap; }
 .row input { flex: 1; min-width: 180px; }
 
