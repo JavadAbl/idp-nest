@@ -58,6 +58,73 @@ model User {
 - Admin creates a local user → same table, `source='local'`.
 - JWT `sub` is the canonical UUID in both cases; **downstream services and the claims broker never know or care which source a user came from**. (An optional `auth_source` claim exists for audit only — never for authorization decisions.)
 - `objectSid`, not the username, is the AD key: usernames get recycled; SIDs do not.
+  `objectSid` arrives as a **binary** LDAP attribute and is decoded by
+  `src/common/utils/sid.ts` — `String(buffer)` would produce garbage and break
+  the uniqueness key.
+
+## Directory import & sync
+
+JIT alone means the admin console only ever sees users who have already
+logged in, so claims cannot be pre-assigned to a new hire or a whole
+department. `AdSyncService` (`src/modules/identity/services/`) imports the
+directory:
+
+| Endpoint (AdminGuard, `idp.admin.users`) | Purpose |
+| --- | --- |
+| `POST /api/ad/sync` | Import now. 409 while another run is in flight. |
+| `GET /api/ad/sync/status` | Last 10 `AdSyncRun` rows + `running` flag + `adUsers` count |
+| `GET /api/ad/directory` | Live preview of the DC listing — writes nothing |
+
+Triggering: manual from the console ("Sync from AD"), plus optional
+`AD_SYNC_INTERVAL_MINUTES` (0 = off) and `AD_SYNC_ON_STARTUP=true`. The
+service uses a `setInterval` in `onModuleInit` (no scheduler dependency exists
+in the IdP) and is skipped entirely while `IDENTITY_DEV_MODE=true`.
+
+**Two independent state columns.** Authorization asks two questions:
+
+```
+User.status     -- the admin's intent inside the IdP   ('active' | 'disabled')
+User.adEnabled  -- what the directory said last sync   (false = disabled or gone)
+```
+
+A login requires **both**. Keeping them separate is what lets an admin
+disable an AD user without the next sync flipping them back on, and lets AD
+disable an account without erasing the admin's grants.
+
+**Never destructive.** The sync creates and updates; it never deletes.
+An account that is disabled in AD flips `adEnabled=false` in the same run.
+An account that disappeared from the directory is flipped by a sweep over
+rows whose `adSyncedAt` predates the run — which is also why a JIT-created
+user (adSyncedAt null) is deliberately exempt until a sync has actually seen
+them: a mis-scoped service-account search must not disable someone who can
+still authenticate. Grants, sessions and audit history always survive.
+
+**Imports grant nothing.** The sync never writes a `Grant`; provisioning and
+authorization stay separate actions. A username collision with an existing
+local user is counted in `skipped` and reported, never auto-merged.
+
+**Re-keying a recreated account.** If a username arrives under a different
+`objectSid` and the old SID is gone from the directory, the AD account was
+deleted and recreated (routine when a dev DC is rebuilt: `down -v` provisions
+a new domain, so every SID changes). The sync updates the existing row's
+`externalId` in place — counted as `rebound` — rather than tripping the
+username unique constraint. The row id is the JWT `sub`, so grants and
+sessions survive. A same-name collision against a **local** user is still
+reported and skipped: merging those is an admin decision, not a sync one.
+
+**Pre-assigning claims.** Once imported, a user can be granted claims before
+their first login — `POST /api/users/bulk-claims` with
+`{ userIds, claimKey, reason? }` grants one key (typically `service` or
+`service.controller`) to many users at once. `extraTokenClaims` re-reads grants
+at every code exchange, so the claim is already in the token on that first
+login. Bulk results report `{ granted, skipped: [{ userId, reason }] }` —
+per-user failures do not abort the batch.
+
+**Required service account.** `listUsers()` binds as
+`LDAP_BIND_DN`/`LDAP_BIND_PASSWORD` (the login path binds as the user
+themselves and never touches these). Dev DCs with a self-signed certificate
+need `LDAP_TLS_INSECURE_SKIP_VERIFY=true`; that flag is refused when
+`NODE_ENV=production`.
 
 ## Login resolution — who authenticates a typed username?
 

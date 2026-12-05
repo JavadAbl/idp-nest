@@ -100,8 +100,10 @@ curl -X POST http://localhost:3000/api/auth/dev-admin-token \
   -d '{"username":"admin","password":"admin"}'
 ```
 
-That endpoint exists **only** when `IDENTITY_DEV_MODE=true` — in prod the
-console logs in via OIDC (`admin-console` client, "Sign in with SSO").
+That endpoint exists **whenever `NODE_ENV` is not production** — deliberately
+not tied to `IDENTITY_DEV_MODE`, because a developer who points the IdP at a
+real DC still needs a way into the console. In prod the console logs in via
+OIDC (`admin-console` client, "Sign in with SSO").
 
 ### 2. Frontend — admin-web
 
@@ -170,14 +172,87 @@ node apps/hr-portal-next/scripts/claims-sync.mjs
 ### 5. Tests (turbo, from the repo root)
 
 ```bash
-npm test              # all unit suites (IdP 54, SDK 28) — --concurrency=1
-npm run test:e2e      # e2e suites (IdP 28, demo 10)
+npm test              # all unit suites (IdP 54+, SDK 28, admin-web 40) — --concurrency=1
+npm run test:e2e      # e2e suites (IdP 39, demo 10)
 npm run test:all      # everything
 ```
 
 Turbo wires `test`/`test:e2e` to depend on `build` — the compiled-output
 staleness problem (the demo suite loads `../dist`, `../../dist`) is now
 handled automatically. No manual pre-build needed.
+
+### 6. Directory sync against the dev Samba DC (optional)
+
+`compose.dev.yml` ships a real AD DC, so the import flow can be exercised
+end-to-end on the host — LDAPS, real SIDs, real `userAccountControl`.
+
+```bash
+docker compose -f compose.dev.yml up -d samba-ad-dc     # LDAPS on :6360
+```
+
+Test users are **created automatically** on boot: the container's default
+command is `samba-domain-provision && samba -F`, and compose inserts
+`deploy/samba-seed-users.sh` between them (`samba-tool` needs the provisioned
+DB, not a running server). The seeder is idempotent, so restarts and a full
+`down -v` rebuild both work. Configure it with env vars:
+
+| Variable | Default | Notes |
+| --- | --- | --- |
+| `SEED_USERS` | `user1,user2,user3` | comma-separated `sAMAccountName`s |
+| `SEED_USER_PASSWORD` | `domain-password-123` | domain policy: ≥7 chars + complexity |
+| `SEED_USER_GROUPS` | _(empty)_ | e.g. `Domain Admins` |
+
+```bash
+# add a user later without recreating the container
+docker compose -f compose.dev.yml exec samba-ad-dc idp-seed-users
+# or one-off, with different values
+docker compose -f compose.dev.yml exec \
+  -e SEED_USERS=alice,bob -e SEED_USER_PASSWORD='An0ther!Pass' \
+  samba-ad-dc idp-seed-users
+```
+
+> On Windows cmd.exe, do **not** wrap the password in single quotes when
+> calling `samba-tool` by hand — it stores them literally, and the bind then
+> fails with DSID 52e / error 0x31 ("invalid credentials") that looks exactly
+> like a code bug. The seeder passes the password as a properly-quoted argv
+> element, so it is immune.
+
+Point `apps/idp-api/.env` at the DC (no quotes, no trailing spaces):
+
+```env
+LDAP_URL=ldaps://localhost:6360
+LDAP_BIND_DN=CN=Administrator,CN=Users,DC=corp,DC=local   # service account (sync)
+LDAP_BIND_PASSWORD=S3cretPass!                            # SAMBA_PASSWORD
+LDAP_USER_BASE=DC=corp,DC=local
+LDAP_UPN_DOMAIN=corp.local
+LDAP_TLS_INSECURE_SKIP_VERIFY=true                        # dev-only self-signed cert
+IDENTITY_DEV_MODE=false
+```
+
+Then, with the IdP running:
+
+```bash
+node scripts/ad-list-probe.mjs "CN=Administrator,CN=Users,DC=corp,DC=local" "S3cretPass!"
+node scripts/ad-sync-live.mjs     # sync → list → bulk-grant → FIRST-login token claims
+node scripts/ad-sync-status.mjs   # run history (created/updated/disabled/reenabled/rebound/skipped)
+```
+
+`ad-sync-live.mjs` prints one line per step and ends with
+`ALL DIRECTORY-SYNC STEPS PASSED`: it imports the domain, confirms the users
+appear in `GET /api/Users?source=ad` **before any login**, bulk-grants `hr`
+(override with `TEST_CLAIM`), completes a real PKCE login as `user1`, and
+asserts the token carries `claims: ["hr"]` on that very first login.
+
+**Rebuilding the DC.** `docker compose down -v` provisions a brand-new domain
+with a new domain SID, so every account keeps its name but gets a new
+`objectSid`. The sync detects this (same username, different SID, old SID no
+longer in the directory) and **re-keys the existing row** instead of wedging
+on a username collision — grants, sessions and the canonical `sub` all
+survive. That shows up as `rebound=N` in the run summary.
+
+The console equivalent is on the Users page: a **Directory** card with
+"Sync from AD", an All/AD/Local source filter, a checkbox column and a
+"Grant to selected" bar.
 
 ---
 
