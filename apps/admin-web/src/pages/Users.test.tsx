@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 const apiMock = vi.hoisted(() => ({
   users: vi.fn(),
   user: vi.fn(),
+  createUser: vi.fn(),
   grantClaim: vi.fn(),
   revokeClaim: vi.fn(),
   effectiveClaims: vi.fn(),
@@ -183,5 +184,73 @@ describe('UsersPage pagination + search (server-side)', () => {
     apiMock.users.mockResolvedValue({ totalCount: 0, items: [] });
     renderPage();
     await screen.findByText(/no users$/);
+  });
+});
+
+describe('UsersPage create user (local)', () => {
+  const CREATED: AdminUser = {
+    id: 'user-2',
+    source: 'local',
+    username: 'jsmith',
+    email: 'jsmith@corp.local',
+    displayName: 'John Smith',
+    status: 'active',
+    createdAt: '2026-12-05T00:00:00Z',
+  };
+
+  it('creates a local user: form → API call → toast → list refreshed to page 1', async () => {
+    setup();
+    apiMock.createUser.mockResolvedValue(CREATED);
+    renderPage();
+
+    await userEvent.click(await screen.findByRole('button', { name: '+ Create user' }));
+    const form = screen.getByRole('form', { name: 'create user' });
+    await userEvent.type(within(form).getByLabelText(/Username/), 'jsmith');
+    await userEvent.type(within(form).getByLabelText(/Temporary password/), 'temp-password-123');
+    await userEvent.type(within(form).getByLabelText(/Email/), 'jsmith@corp.local');
+    await userEvent.type(within(form).getByLabelText(/Display name/), 'John Smith');
+    await userEvent.click(within(form).getByRole('button', { name: 'Create user' }));
+
+    await waitFor(() =>
+      expect(apiMock.createUser).toHaveBeenCalledWith({
+        username: 'jsmith',
+        password: 'temp-password-123',
+        email: 'jsmith@corp.local',
+        displayName: 'John Smith',
+      }),
+    );
+    expect(await screen.findByRole('status')).toHaveTextContent("user 'jsmith' created");
+    // list reset to page 1 with the empty search term
+    expect(apiMock.users).toHaveBeenLastCalledWith({ page: 1, pageSize: 20, search: '' });
+  });
+
+  it('rejects a short password client-side without calling the API', async () => {
+    setup();
+    renderPage();
+
+    await userEvent.click(await screen.findByRole('button', { name: '+ Create user' }));
+    const form = screen.getByRole('form', { name: 'create user' });
+    await userEvent.type(within(form).getByLabelText(/Username/), 'jsmith');
+    await userEvent.type(within(form).getByLabelText(/Temporary password/), 'short');
+    await userEvent.click(within(form).getByRole('button', { name: 'Create user' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('password must be 10');
+    expect(apiMock.createUser).not.toHaveBeenCalled();
+  });
+
+  it('surfaces the API error (e.g. duplicate username) in the alert region', async () => {
+    setup();
+    apiMock.createUser.mockRejectedValue(new Error("username 'jsmith' already exists"));
+    renderPage();
+
+    await userEvent.click(await screen.findByRole('button', { name: '+ Create user' }));
+    const form = screen.getByRole('form', { name: 'create user' });
+    await userEvent.type(within(form).getByLabelText(/Username/), 'jsmith');
+    await userEvent.type(within(form).getByLabelText(/Temporary password/), 'temp-password-123');
+    await userEvent.click(within(form).getByRole('button', { name: 'Create user' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('already exists');
+    // form stays open so the admin can fix the input
+    expect(screen.getByRole('form', { name: 'create user' })).toBeInTheDocument();
   });
 });

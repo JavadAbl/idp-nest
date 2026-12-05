@@ -168,6 +168,10 @@ export const api = {
     return request<UserPage>('GET', `/Users${q ? `?${q}` : ''}`);
   },
   user: (id: string) => request<AdminUser>('GET', `/Users/${id}`),
+  // create a local (non-AD) user — password must be 10+ chars; the user
+  // gets mustChangePw=true, so their first login prompts a new password
+  createUser: (payload: { username: string; password: string; email?: string; displayName?: string }) =>
+    request<AdminUser>('POST', `/Users`, payload),
 
   // user claims grant (idp.admin.claims) — body is { claimKey, reason }
   grantClaim: (userId: string, claimKey: string, reason = 'admin console') =>

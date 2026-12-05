@@ -21,6 +21,11 @@ export function UsersPage() {
   const [search, setSearch] = useState('');
   const PAGE_SIZE = 20;
 
+  // create-user form (local users: source=local, mustChangePw=true)
+  const [showCreate, setShowCreate] = useState(false);
+  const [form, setForm] = useState({ username: '', password: '', email: '', displayName: '' });
+  const [formError, setFormError] = useState<string | null>(null);
+
   const load = useCallback(
     async (opts?: { page?: number; search?: string }) => {
       try {
@@ -73,6 +78,44 @@ export function UsersPage() {
     }
   }
 
+  async function createUser() {
+    // mirror the IdP's UserCreateLocalDto rules for a fast error message
+    const username = form.username.trim();
+    const password = form.password;
+    const email = form.email.trim();
+    setFormError(null);
+    if (username.length < 3 || username.length > 100) {
+      setFormError('username must be 3–100 characters');
+      return;
+    }
+    if (password.length < 10 || password.length > 128) {
+      setFormError('password must be 10–128 characters');
+      return;
+    }
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setFormError('email is not a valid address');
+      return;
+    }
+    setBusy(true);
+    try {
+      const created = await api.createUser({
+        username,
+        password,
+        email: email || undefined,
+        displayName: form.displayName.trim() || undefined,
+      });
+      toast(`user '${created.username}' created — they must set a new password at first login`, 'ok');
+      setForm({ username: '', password: '', email: '', displayName: '' });
+      setShowCreate(false);
+      setSearch('');
+      await load({ page: 1, search: '' });
+    } catch (err) {
+      setFormError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <section>
       <h2>
@@ -98,7 +141,84 @@ export function UsersPage() {
             clear
           </button>
         )}
+        <button onClick={() => { setShowCreate(!showCreate); setFormError(null); }} aria-expanded={showCreate}>
+          + Create user
+        </button>
       </div>
+
+      {showCreate && (
+        <form
+          className="drawer"
+          onSubmit={(e) => { e.preventDefault(); void createUser(); }}
+          aria-label="create user"
+        >
+          <h3>
+            Create local user{' '}
+            <button type="button" className="link" onClick={() => setShowCreate(false)}>close</button>
+          </h3>
+          <p className="hint">
+            local (non-AD) account — the user must choose their own password at first login (must-change-password)
+          </p>
+          <div className="row">
+            <label>
+              Username *
+              <input
+                value={form.username}
+                onChange={(e) => setForm({ ...form, username: e.target.value })}
+                placeholder="jsmith"
+                autoComplete="off"
+                required
+                minLength={3}
+                maxLength={100}
+              />
+            </label>
+            <label>
+              Temporary password *
+              <input
+                type="password"
+                value={form.password}
+                onChange={(e) => setForm({ ...form, password: e.target.value })}
+                placeholder="10+ characters"
+                autoComplete="new-password"
+                required
+                minLength={10}
+                maxLength={128}
+              />
+            </label>
+          </div>
+          <div className="row">
+            <label>
+              Email
+              <input
+                type="email"
+                value={form.email}
+                onChange={(e) => setForm({ ...form, email: e.target.value })}
+                placeholder="jsmith@corp.local"
+                autoComplete="off"
+              />
+            </label>
+            <label>
+              Display name
+              <input
+                value={form.displayName}
+                onChange={(e) => setForm({ ...form, displayName: e.target.value })}
+                placeholder="John Smith"
+                autoComplete="off"
+              />
+            </label>
+          </div>
+          {formError && (
+            <p className="error" role="alert">
+              {formError}
+            </p>
+          )}
+          <div className="row">
+            <button type="submit" disabled={busy || !form.username.trim() || !form.password}>
+              Create user
+            </button>
+          </div>
+        </form>
+      )}
       <table>
         <thead>
           <tr>
