@@ -9,6 +9,18 @@ export abstract class ClaimsServiceContract {
   abstract claimGrant(userId: string, claimKey: string, grantedBy: string, reason?: string): Promise<void>;
   abstract claimRevoke(userId: string, claimKey: string): Promise<void>;
 
+  /**
+   * Grant one claim to many users at once (admin bulk action, e.g. after a
+   * directory import). The key is validated once; per-user failures are
+   * returned in `skipped` instead of aborting the batch.
+   */
+  abstract claimsBulkGrant(
+    userIds: string[],
+    claimKey: string,
+    grantedBy: string,
+    reason?: string,
+  ): Promise<{ granted: number; skipped: Array<{ userId: string; reason: string }> }>;
+
   /** Full catalog tree for the admin UI. */
   abstract claimCatalogGetTree(): Promise<
     Array<{ service: string; controllers: Array<{ controller: string; actions: string[] }> }>

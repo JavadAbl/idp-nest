@@ -11,14 +11,23 @@ export function hasClaim(granted: string[], required: string): boolean {
   return false; // checks 'inventory', then 'inventory.products', then the exact action
 }
 
-/** Is `claimKey` a valid catalog key or a valid service/controller-level grant? */
+/** Is `claimKey` a valid CATALOG key (service.controller[.action])? */
 export function isValidClaimKey(key: string): boolean {
   return /^[a-z0-9][a-z0-9_-]*(\.[a-z0-9][a-z0-9_-]*){1,2}$/.test(key);
 }
 
-/** Split a claim key; returns null when malformed. */
+/**
+ * Is `claimKey` GRANTABLE? docs/04 allows three grant depths — `service`,
+ * `service.controller`, `service.controller.action` — so this is one segment
+ * wider than the catalog-key rule above.
+ */
+export function isValidGrantKey(key: string): boolean {
+  return /^[a-z0-9][a-z0-9_-]*(\.[a-z0-9][a-z0-9_-]*){0,2}$/.test(key);
+}
+
+/** Split a grant key; returns null when malformed. 1 segment ⇒ service-level grant. */
 export function parseClaimKey(key: string): { service: string; controller?: string; action?: string } | null {
-  if (!isValidClaimKey(key)) return null;
+  if (!isValidGrantKey(key)) return null;
   const [service, controller, action] = key.split('.');
   return { service, controller, action };
 }

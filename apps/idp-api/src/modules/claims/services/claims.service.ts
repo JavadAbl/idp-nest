@@ -3,7 +3,7 @@ import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.
 import { BrokerService } from '#common/infrastructure/broker/broker.service.js';
 import { BROKER_IDP_KEY } from '#common/infrastructure/broker/broker.module.js';
 import { ClaimsServiceContract } from '../contracts/claims-service.contract.js';
-import { isValidClaimKey, parseClaimKey } from '#common/utils/claims.js';
+import { parseClaimKey } from '#common/utils/claims.js';
 import { ClaimNotFoundError, ClaimValidationError } from './claim-errors.js';
 
 /**
@@ -51,17 +51,79 @@ export class ClaimsService extends ClaimsServiceContract {
     if (user.status !== 'active') {
       throw new ClaimValidationError(`user '${userId}' is not active — grants require an active user`);
     }
-    if (!isValidClaimKey(claimKey)) {
+    await this.assertGrantable(claimKey);
+
+    await this.prisma.grant.upsert({
+      where: { userId_claimKey: { userId, claimKey } },
+      update: { grantedBy, reason },
+      create: { userId, claimKey, grantedBy, reason },
+    });
+
+    await this.notifyClaimsUpdated(userId);
+  }
+
+  /**
+   * Grant one claim to many users (admin bulk action on the imported
+   * directory). The claim key is validated ONCE — same catalog rules as
+   * claimGrant, shared through assertGrantable so the two paths cannot drift.
+   * Per-user failures (unknown/disabled) are reported, not thrown, so one bad
+   * id in a 500-user selection does not discard the whole batch.
+   */
+  async claimsBulkGrant(
+    userIds: string[],
+    claimKey: string,
+    grantedBy: string,
+    reason?: string,
+  ): Promise<{ granted: number; skipped: Array<{ userId: string; reason: string }> }> {
+    const unique = [...new Set(userIds.filter((id) => typeof id === 'string' && id.trim()))];
+    if (unique.length === 0) throw new ClaimValidationError('userIds must not be empty');
+    await this.assertGrantable(claimKey);
+
+    const users = await this.prisma.user.findMany({
+      where: { id: { in: unique } },
+      select: { id: true, status: true },
+    });
+    const byId = new Map(users.map((u) => [u.id, u]));
+
+    const skipped: Array<{ userId: string; reason: string }> = [];
+    const granted: string[] = [];
+    for (const userId of unique) {
+      const user = byId.get(userId);
+      if (!user) {
+        skipped.push({ userId, reason: 'unknown user' });
+        continue;
+      }
+      if (user.status !== 'active') {
+        skipped.push({ userId, reason: 'user is not active' });
+        continue;
+      }
+      await this.prisma.grant.upsert({
+        where: { userId_claimKey: { userId, claimKey } },
+        update: { grantedBy, reason },
+        create: { userId, claimKey, grantedBy, reason },
+      });
+      granted.push(userId);
+    }
+
+    // One publish per affected user — services flush the right profiles only.
+    await Promise.all(granted.map((userId) => this.notifyClaimsUpdated(userId)));
+
+    return { granted: granted.length, skipped };
+  }
+
+  /**
+   * Catalog gate shared by every admin grant path (docs/08: typos may not
+   * become security holes). Full keys must reference an APPROVED entry;
+   * service/controller-level grants must reference a known node.
+   */
+  private async assertGrantable(claimKey: string): Promise<void> {
+    const parsed = parseClaimKey(claimKey);
+    if (!parsed) {
       throw new ClaimValidationError(
-        `invalid claim key '${claimKey}' — expected service[.controller[.action]], 2-3 lowercase dot-separated segments`,
+        `invalid claim key '${claimKey}' — expected service[.controller[.action]], 1-3 lowercase dot-separated segments`,
       );
     }
 
-    const parsed = parseClaimKey(claimKey)!;
-
-    // Full-key grants must reference an APPROVED catalog entry (docs/08:
-    // typos may not become security holes). Service/controller-level grants
-    // must reference a known service/controller in the catalog.
     if (parsed.action) {
       const entry = await this.prisma.claimCatalogEntry.findUnique({ where: { key: claimKey } });
       if (entry?.status === 'retired') {
@@ -85,14 +147,6 @@ export class ClaimsService extends ClaimsServiceContract {
       const exists = await this.prisma.claimCatalogEntry.findFirst({ where: { service: parsed.service } });
       if (!exists) throw new ClaimValidationError(`service '${parsed.service}' is not in the catalog`);
     }
-
-    await this.prisma.grant.upsert({
-      where: { userId_claimKey: { userId, claimKey } },
-      update: { grantedBy, reason },
-      create: { userId, claimKey, grantedBy, reason },
-    });
-
-    await this.notifyClaimsUpdated(userId);
   }
 
   async claimRevoke(userId: string, claimKey: string): Promise<void> {
