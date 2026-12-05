@@ -9,7 +9,9 @@ export type SecurityEventType =
   | 'session_revoked'
   | 'backchannel_logout'
   | 'group_rules_applied'
-  | 'token_family_revoked';
+  | 'token_family_revoked'
+  | 'ad_sync_completed'
+  | 'ad_sync_failed';
 
 export interface RecordSecurityEventInput {
   type: SecurityEventType;

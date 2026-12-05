@@ -50,7 +50,11 @@ export class IdentityResolverService {
 
     // 3) Get-or-create the canonical user keyed by objectSid.
     const user = await this.usersService.userEnsureCanonicalFromAd(adIdentity);
-    if (user.status !== 'active') {
+    // Two independent gates: `status` is the admin's intent in the IdP,
+    // `adEnabled` is the directory's state as of the last sync (docs/03). A
+    // successful bind normally proves the account is enabled, but an account
+    // disabled between syncs — or one the admin disabled — must not get in.
+    if (user.status !== 'active' || !user.adEnabled) {
       throw new UnauthorizedException('account disabled');
     }
 

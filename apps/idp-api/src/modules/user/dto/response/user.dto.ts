@@ -9,6 +9,9 @@ export class UserDto {
   source: string; // 'ad' | 'local'
 
   @Expose()
+  externalId?: string; // AD objectSid (textual); null for local users
+
+  @Expose()
   username: string;
 
   @Expose()
@@ -19,6 +22,13 @@ export class UserDto {
 
   @Expose()
   status: string;
+
+  /** AD state from the last directory sync (docs/03); always true for local users. */
+  @Expose()
+  adEnabled: boolean;
+
+  @Expose()
+  adSyncedAt?: Date;
 
   @Expose()
   createdAt: Date;

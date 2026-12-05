@@ -6,16 +6,19 @@ import { ConfigService } from '@nestjs/config';
 import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.js';
 import { verifyPassword } from '#common/utils/password.js';
 import { OidcConfigs } from '#common/config/configs/oidc.config.js';
-import { LdapConfigs } from '#common/config/configs/ldap.config.js';
 import { Configs } from '#common/config/config.type.js';
+import { isProd } from '#common/config/configs/app.config.js';
 
 /**
  * DEV-ONLY bootstrap: exchange the seeded admin's credentials for an
  * idp.admin JWT so the guarded admin API is usable before any real user
  * has gone through an OIDC flow (docs/09 Phase 2 interim).
  *
- * Hard-gated on IDENTITY_DEV_MODE=true; the route throws otherwise.
- * Production admins obtain their token via the normal authorization-code
+ * Hard-gated on NODE_ENV !== production. It deliberately does NOT depend on
+ * IDENTITY_DEV_MODE: that flag means "no domain controller", and a developer
+ * who wires a real DC still needs a way into the console (the alternative —
+ * a full OIDC login through admin-console — needs the SPA running).
+ * Production admins always obtain their token via the authorization-code
  * flow against the IdP (their user carries idp.admin.* grants).
  */
 @ApiTags('Auth')
@@ -29,9 +32,8 @@ export class DevAdminTokenController {
   @Post('dev-admin-token')
   @ApiOperation({ summary: 'DEV ONLY: credentials → idp.admin JWT (bootstrap)' })
   async devAdminToken(@Body() body: { username: string; password: string }): Promise<{ token: string }> {
-    const ldap = this.configService.getOrThrow<LdapConfigs>('ldap');
-    if (!ldap.devMode) {
-      throw new ForbiddenException('dev-only endpoint (IDENTITY_DEV_MODE required)');
+    if (isProd()) {
+      throw new ForbiddenException('dev-only endpoint (never available in production)');
     }
 
     const user = await this.prisma.user.findUnique({

@@ -39,10 +39,12 @@ export abstract class UsersServiceContract {
   /** Admin disable/enable — affects AD-sourced and local users alike. */
   abstract userSetStatus(userId: string, status: 'active' | 'disabled', actor: string): Promise<void>;
 
-  /** Paginated list for the admin UI. */
+  /** Paginated list for the admin UI (optionally filtered by source/status). */
   abstract userGetMany(query: {
     page?: number;
     pageSize?: number;
     search?: string;
+    source?: 'ad' | 'local';
+    status?: 'active' | 'disabled';
   }): Promise<{ items: User[]; totalCount: number }>;
 }

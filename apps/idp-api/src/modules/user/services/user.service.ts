@@ -37,22 +37,26 @@ export class UsersService extends UsersServiceContract {
       where: { source_externalId: { source: 'ad', externalId: identity.externalId } },
     });
     if (existing) {
-      // Keep profile fresh from AD on every login.
-      if (
+      // Keep profile fresh from AD on every login. A successful bind also
+      // proves the AD account is enabled, so clear the sync flag.
+      // NB: adSyncedAt is NOT stamped here — it means "observed by a sync
+      // run", and only the sync may set it (a JIT-created user must stay out
+      // of the vanished-account sweep until a sync has actually seen them).
+      const stale =
         existing.email !== identity.email ||
         existing.displayName !== identity.displayName ||
-        existing.username !== identity.username
-      ) {
-        return this.userRep.update({
-          where: { id: existing.id },
-          data: {
-            username: identity.username,
-            email: identity.email,
-            displayName: identity.displayName,
-          },
-        });
-      }
-      return existing;
+        existing.username !== identity.username ||
+        !existing.adEnabled;
+      if (!stale) return existing;
+      return this.userRep.update({
+        where: { id: existing.id },
+        data: {
+          username: identity.username,
+          email: identity.email,
+          displayName: identity.displayName,
+          adEnabled: true,
+        },
+      });
     }
 
     // First AD login for this objectSid — create. A username collision with a
@@ -72,6 +76,7 @@ export class UsersService extends UsersServiceContract {
         email: identity.email,
         displayName: identity.displayName,
         status: 'active',
+        adEnabled: true,
       },
     });
   }
@@ -156,21 +161,29 @@ export class UsersService extends UsersServiceContract {
     page?: number;
     pageSize?: number;
     search?: string;
+    source?: 'ad' | 'local';
+    status?: 'active' | 'disabled';
   }): Promise<{ items: User[]; totalCount: number }> {
     const page = Math.max(query.page ?? 1, 1);
     const pageSize = Math.min(query.pageSize ?? 20, 100);
-    const where = query.search
-      ? {
-          OR: [
-            { username: { contains: query.search } },
-            { email: { contains: query.search } },
-            { displayName: { contains: query.search } },
-          ],
-        }
-      : undefined;
+    const where = {
+      ...(query.source ? { source: query.source } : {}),
+      ...(query.status ? { status: query.status } : {}),
+      ...(query.search
+        ? {
+            OR: [
+              { username: { contains: query.search } },
+              { email: { contains: query.search } },
+              { displayName: { contains: query.search } },
+            ],
+          }
+        : {}),
+    };
 
     const { items, totalCount } = await this.userRep.findMany({
-      where,
+      // An empty object is equivalent to no filter; keep it simple (and let
+      // the repository's count use the same `where`).
+      where: Object.keys(where).length > 0 ? where : undefined,
       skip: (page - 1) * pageSize,
       take: pageSize,
       orderBy: { createdAt: 'desc' },

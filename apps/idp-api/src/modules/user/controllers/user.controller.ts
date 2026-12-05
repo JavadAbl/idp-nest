@@ -38,13 +38,27 @@ export class UserController {
   @ApiQuery({ name: 'page', required: false, schema: { type: 'integer', minimum: 1, default: 1 }, description: '1-based page number' })
   @ApiQuery({ name: 'pageSize', required: false, schema: { type: 'integer', minimum: 1, maximum: 100, default: 20 }, description: 'Items per page (capped at 100)' })
   @ApiQuery({ name: 'search', required: false, schema: { type: 'string' }, description: 'Substring match on username / email / displayName' })
-  userGetMany(@Query() query: GetManyQuery): Promise<GetManyReply<UserDto>> {
-    return this.usersService.userGetMany({ page: query.page, pageSize: query.pageSize, search: query.search }).then(
-      ({ items, totalCount }) => ({
+  @ApiQuery({ name: 'source', required: false, enum: ['ad', 'local'], description: 'Filter by identity source' })
+  @ApiQuery({ name: 'status', required: false, enum: ['active', 'disabled'], description: 'Filter by IdP status' })
+  userGetMany(
+    @Query() query: GetManyQuery,
+    @Query('source') source?: 'ad' | 'local',
+    @Query('status') status?: 'active' | 'disabled',
+  ): Promise<GetManyReply<UserDto>> {
+    return this.usersService
+      .userGetMany({
+        page: query.page,
+        pageSize: query.pageSize,
+        search: query.search,
+        // Coerce defensively: the query string is untyped at runtime, and an
+        // unknown value must not silently produce an empty list.
+        ...(source === 'ad' || source === 'local' ? { source } : {}),
+        ...(status === 'active' || status === 'disabled' ? { status } : {}),
+      })
+      .then(({ items, totalCount }) => ({
         totalCount,
         items: plainToInstance(UserDto, items, { excludeExtraneousValues: false }),
-      }),
-    );
+      }));
   }
 
   @Get(':userId')

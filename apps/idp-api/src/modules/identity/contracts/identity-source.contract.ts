@@ -6,6 +6,20 @@ export interface IdentitySourceResult {
   groups?: string[];
 }
 
+/**
+ * One account as returned by a full directory listing (docs/03 sync).
+ * `enabled` is the directory's own state (AD ACCOUNTDISABLE), separate from
+ * the IdP's `User.status`.
+ */
+export interface AdDirectoryUser {
+  externalId: string; // objectSid, textual
+  username: string; // sAMAccountName
+  email?: string;
+  displayName?: string;
+  enabled: boolean;
+  distinguishedName?: string;
+}
+
 export const IDENTITY_SOURCE = 'IDENTITY_SOURCE' as const;
 
 export type IdentitySourceName = 'ad' | 'local';
