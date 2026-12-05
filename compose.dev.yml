@@ -46,22 +46,25 @@ services:
   # Create a test user after first boot:
   #   docker exec -it samba-ad-dc samba-tool user create jdoe 'domain-password-123'
   samba-ad-dc:
-    image: dockurr/samba-ad-dc:latest
+    image: diegogslomp/samba-ad-dc:latest # ← real AD DC image
     container_name: samba-ad-dc
     restart: unless-stopped
+    privileged: true # or keep cap_add below
+    # cap_add:
+    #   - SYS_ADMIN
+    #   - NET_ADMIN
     environment:
-      DOMAIN: CORP
-      DOMAIN_DNS: corp.local
+      DOMAIN: CORP # NetBIOS name (keep)
+      REALM: CORP.LOCAL # DNS domain (replaces DOMAIN_DNS)
       ADMIN_PASS: ${SAMBA_PASSWORD:-S3cretPass!}
+      BIND_NETWORK_INTERFACES: 'false' # avoids binding to container-only NIC
+      # DNS_FORWARDER: "8.8.8.8"                   # optional, if you need upstream DNS
     ports:
-      - '6360:636' # LDAPS (mapped to avoid clashing with host LDAP)
-    cap_add:
-      - SYS_ADMIN
-      - NET_ADMIN
-    tmpfs:
-      - /run
-      - /var/cache/samba
-      - /var/lib/samba/private
+      - '6360:636' # LDAPS (mapped as before)
+    # tmpfs:                                       # optional – adjust paths if needed
+    #   - /run
+    #   - /var/cache/samba
+    #   - /usr/local/samba/private
 
   # Dummy Next.js client (apps/hr-portal-next) — the framework-agnostic OIDC
   # proving ground, containerized. Needs the IdP on the HOST :3000 (dev mode,
