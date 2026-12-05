@@ -52,12 +52,20 @@ Install once at the root (`npm install`) — workspaces cover all packages.
 cp apps/idp-api/.env.example apps/idp-api/.env   # dev-ready defaults
 npm install
 npm run db:push                                  # → apps/idp-api/dev.db
+npm run prisma:generate                          # → generated Prisma client
 npm run db:seed                                  # admin, demo clients, catalog
 node apps/idp-api/scripts/generate-jwks.mjs apps/idp-api/jwks.json
 ```
 
-`db:push`/`db:seed` are root shortcuts into the `@idp/idp-api` workspace —
-run them from the root or from `apps/idp-api`, both work.
+`db:push`/`db:seed`/`prisma:generate` are root shortcuts into the `@idp/idp-api`
+workspace — run them from the root or from `apps/idp-api`, both work.
+
+`prisma:generate` is required on a fresh clone: the generated client is
+gitignored (`**/generated/prisma`), and Prisma 7's `db push` does **not**
+generate it as a side effect (the v6 `--generate` flag is gone). The seed
+imports that client, so the order above matters. `npm run build` also runs it
+(turbo `build dependsOn prisma:generate`), which is why an existing checkout
+can appear to work without ever running it by hand.
 
 What the seed gives you — the credentials every doc and test assumes:
 
@@ -219,6 +227,7 @@ broker sync).
 | Boot fails `APP_PORT is required` | `apps/idp-api/.env` missing (root `.env` is compose-only) | `cp apps/idp-api/.env.example apps/idp-api/.env` |
 | Boot fails `ENOENT: jwks.json` | no keyset in `apps/idp-api/` | `node apps/idp-api/scripts/generate-jwks.mjs apps/idp-api/jwks.json` |
 | `P2002` on seed | dev.db already seeded | delete `apps/idp-api/dev.db`, re-run `db:push` + `db:seed` |
+| Seed fails `ERR_MODULE_NOT_FOUND … generated/prisma/client.js` | Prisma client not generated (fresh clone; `db push` doesn't generate in Prisma 7) | `npm run prisma:generate` before `db:seed` |
 | Console "Sign in with SSO" fails from vite | stale/missing `apps/admin-web/.env.development` | file sets `VITE_IDP_ISSUER=http://localhost:3000`; restart vite |
 | Demo login 401 `invalid_client` | seed/client mismatch | `npm run db:seed`, restart demo |
 | hr-portal (docker) login 502 `token_exchange_failed` / JWKS fetch errors | IdP not running on the host :3000, or `host.docker.internal` not mapped | start `npm run dev -w @idp/idp-api`; keep the `extra_hosts: host-gateway` entry (Docker Engine ≥ 20.10) |

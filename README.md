@@ -72,7 +72,8 @@ Quickstart (dev):
 ```bash
 $ npm install
 $ cp apps/idp-api/.env.example apps/idp-api/.env
-$ cd apps/idp-api && npx prisma db push && npx tsx prisma/seed.ts && node scripts/generate-jwks.mjs && cd ../..
+$ npm run db:push && npm run prisma:generate && npm run db:seed
+$ node apps/idp-api/scripts/generate-jwks.mjs apps/idp-api/jwks.json
 $ npm run dev -w @idp/idp-api          # IdP on :3000
 $ npm run dev -w admin-web             # console on :5173
 ```

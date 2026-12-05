@@ -33,9 +33,7 @@ async function seedAdmin() {
       username,
       displayName: 'IdP Admin',
       status: 'active',
-      localCredential: {
-        create: { passwordHash: await argon2.hash(password), mustChangePw: false },
-      },
+      localCredential: { create: { passwordHash: await argon2.hash(password), mustChangePw: false } },
     },
   });
   console.log(`✅ bootstrap admin created: '${username}' / '${password}' (id: ${admin.id})`);
@@ -97,25 +95,30 @@ async function seedHrClient() {
   const clientId = 'hr-portal';
   const clientSecret = process.env.HR_CLIENT_SECRET ?? 'hr-secret';
 
-  const existing = await prisma.oidcClient.findUnique({ where: { clientId } });
-  if (existing) {
-    console.log(`✅ hr client '${clientId}' already exists`);
-    return;
-  }
+  // two callbacks: the plain hr-portal landing route and the Next.js
+  // dummy client (apps/hr-portal-next) — same client, two app shells
+  const redirectUris = JSON.stringify([
+    'http://localhost:4100/callback',
+    'http://localhost:4100/api/auth/callback',
+  ]);
 
-  await prisma.oidcClient.create({
-    data: {
+  // Upsert rather than skip-if-exists: redirect URIs drift between releases,
+  // and a stale row rejects logins with invalid_redirect_uri even though this
+  // seed already lists the new callback. The secret is left untouched on
+  // update so a rotated one isn't clobbered by re-seeding.
+  await prisma.oidcClient.upsert({
+    where: { clientId },
+    update: { redirectUris },
+    create: {
       clientId,
       clientName: 'HR Portal',
       clientSecret,
-      // two callbacks: the plain hr-portal landing route and the Next.js
-      // dummy client (apps/hr-portal-next) — same client, two app shells
-      redirectUris: JSON.stringify(['http://localhost:4100/callback', 'http://localhost:4100/api/auth/callback']),
+      redirectUris,
       postLogoutRedirectUris: JSON.stringify([]),
       serviceNamespace: 'hr',
     },
   });
-  console.log(`✅ hr OIDC client: '${clientId}' / '${clientSecret}' (namespace: hr)`);
+  console.log(`✅ hr OIDC client: '${clientId}' (namespace: hr, callbacks: ${redirectUris})`);
 }
 
 async function seedCatalog() {

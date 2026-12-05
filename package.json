@@ -20,6 +20,7 @@
     "format": "prettier --write \"apps/**/*.{ts,tsx}\" \"libs/**/*.ts\"",
     "db:push": "npm run db:push --workspace @idp/idp-api",
     "db:seed": "npm run db:seed --workspace @idp/idp-api",
+    "prisma:generate": "npm run prisma:generate --workspace @idp/idp-api",
     "generate:admin-client": "node scripts/generate-admin-client.js"
   },
   "devDependencies": {
