@@ -18,6 +18,8 @@ import 'reflect-metadata';
 import { createIdpTestApp } from '../src/testing/idp-test-app.js';
 import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.js';
 
+// Only a base for resolving the provider's relative Location headers —
+// requests themselves go through supertest against the in-process app.
 const IDP = 'http://localhost:3000';
 const REDIRECT = 'http://localhost:4000/callback';
 const RESOURCE = 'http://localhost:3000/rs/inventory';
@@ -80,24 +82,26 @@ describe('IdP Phase 4 (e2e)', () => {
     if (!code) return { status: 500 };
 
     const basic = Buffer.from('demo-service:demo-secret').toString('base64');
-    const token = await fetch(`${IDP}/oidc/token`, {
-      method: 'POST',
-      headers: {
-        authorization: `Basic ${basic}`,
-        'content-type': 'application/x-www-form-urlencoded',
-      },
-      body: new URLSearchParams({
+    // Through supertest against THIS app — never fetch(`http://localhost:3000`):
+    // the code was issued by the in-process provider, so a live dev server on
+    // :3000 would see an unknown grant and answer invalid_grant (docs/10 "the
+    // suite also needs its own port" trap).
+    const token = await request(app.getHttpServer())
+      .post('/oidc/token')
+      .set('authorization', `Basic ${basic}`)
+      .type('form')
+      .send({
         grant_type: 'authorization_code',
         code,
         redirect_uri: REDIRECT,
         code_verifier: pkcePair().verifier,
-      }),
-    });
+        resource: RESOURCE,
+      });
     if (token.status !== 200) {
-      console.log('LOGIN DEBUG token:', token.status, (await token.text()).slice(0, 160));
+      console.log('LOGIN DEBUG token:', token.status, String(token.text ?? '').slice(0, 160));
       return { status: token.status };
     }
-    const dbg = (await token.json()) as Record<string, unknown>;
+    const dbg = token.body as Record<string, unknown>;
     if (opts.offline && !dbg.refresh_token) {
       console.log('LOGIN DEBUG no-refresh:', Object.keys(dbg), JSON.stringify(dbg).slice(0, 200));
       return { status: 200, tokens: dbg as { access_token: string } };
@@ -108,7 +112,8 @@ describe('IdP Phase 4 (e2e)', () => {
   beforeAll(async () => {
     app = await createIdpTestApp();
     await app.init();
-    await app.listen(3000, '127.0.0.1');
+    // No app.listen(): every request goes through supertest's own ephemeral
+    // listener, so the suite never collides with a dev server on :3000.
 
     prisma = app.get(PrismaProvider);
 
@@ -226,19 +231,16 @@ describe('IdP Phase 4 (e2e)', () => {
 
     const basic = Buffer.from('demo-service:demo-secret').toString('base64');
     const refresh = (rt: string) =>
-      fetch(`${IDP}/oidc/token`, {
-        method: 'POST',
-        headers: {
-          authorization: `Basic ${basic}`,
-          'content-type': 'application/x-www-form-urlencoded',
-        },
-        body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: rt }),
-      });
+      request(app.getHttpServer())
+        .post('/oidc/token')
+        .set('authorization', `Basic ${basic}`)
+        .type('form')
+        .send({ grant_type: 'refresh_token', refresh_token: rt, resource: RESOURCE });
 
     // Sanity: refresh works while the session lives (rotation).
     const ok = await refresh(refreshToken);
     expect(ok.status).toBe(200);
-    const rotated = (await ok.json()) as { refresh_token: string };
+    const rotated = ok.body as { refresh_token: string };
 
     // Revoke the session via the admin API.
     const sessions = await request(app.getHttpServer())
@@ -268,19 +270,16 @@ describe('IdP Phase 4 (e2e)', () => {
 
     const basic = Buffer.from('demo-service:demo-secret').toString('base64');
     const refresh = (rt: string) =>
-      fetch(`${IDP}/oidc/token`, {
-        method: 'POST',
-        headers: {
-          authorization: `Basic ${basic}`,
-          'content-type': 'application/x-www-form-urlencoded',
-        },
-        body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: rt }),
-      });
+      request(app.getHttpServer())
+        .post('/oidc/token')
+        .set('authorization', `Basic ${basic}`)
+        .type('form')
+        .send({ grant_type: 'refresh_token', refresh_token: rt, resource: RESOURCE });
 
     // 1) Use it once — rotation hands back a replacement.
     const first = await refresh(original);
     expect(first.status).toBe(200);
-    const rotated = ((await first.json()) as { refresh_token: string }).refresh_token;
+    const rotated = (first.body as { refresh_token: string }).refresh_token;
 
     // 2) Replay the ORIGINAL: provider detects reuse → family revoked.
     const replay = await refresh(original);
@@ -381,22 +380,19 @@ describe('IdP Phase 4 (e2e)', () => {
     expect(code).toBeTruthy();
 
     const basic = Buffer.from('hr-portal:hr-secret').toString('base64');
-    const token = await fetch(`${IDP}/oidc/token`, {
-      method: 'POST',
-      headers: {
-        authorization: `Basic ${basic}`,
-        'content-type': 'application/x-www-form-urlencoded',
-      },
-      body: new URLSearchParams({
+    const token = await request(app.getHttpServer())
+      .post('/oidc/token')
+      .set('authorization', `Basic ${basic}`)
+      .type('form')
+      .send({
         grant_type: 'authorization_code',
         code: code!,
         redirect_uri: 'http://localhost:4100/callback',
         code_verifier: pkcePair().verifier,
         resource: 'http://localhost:3000/rs/hr',
-      }),
-    });
+      });
     expect(token.status).toBe(200);
-    const tokens = (await token.json()) as { access_token?: string };
+    const tokens = token.body as { access_token?: string };
     expect(tokens.access_token, JSON.stringify(Object.keys(tokens)).slice(0, 200)).toBeTruthy();
     // Audience is the hr resource; admin's inventory grant must NOT leak in.
     if (!tokens.access_token!.includes('.')) {
