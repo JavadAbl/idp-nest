@@ -61,10 +61,15 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 export interface AdminUser {
   id: string;
   source: string;
+  /** AD objectSid (textual) for source='ad'; null/absent for local users. */
+  externalId?: string | null;
   username: string;
   email: string | null;
   displayName: string | null;
   status: string;
+  /** Directory state from the last AD sync (always true for local users). */
+  adEnabled?: boolean;
+  adSyncedAt?: string | null;
   createdAt: string;
 }
 
@@ -142,6 +147,45 @@ export interface PendingCatalogEntry {
   syncedAt: string;
 }
 
+/** One directory import run (POST /api/ad/sync, GET /api/ad/sync/status). */
+export interface AdSyncRun {
+  id: string;
+  trigger: 'manual' | 'schedule' | 'startup';
+  status: 'running' | 'success' | 'failed';
+  startedAt: string;
+  finishedAt: string | null;
+  created: number;
+  updated: number;
+  disabled: number;
+  reenabled: number;
+  skipped: number;
+  error: string | null;
+}
+
+export interface AdSyncStatus {
+  running: boolean;
+  adUsers: number;
+  runs: AdSyncRun[];
+}
+
+export interface AdSyncSummary {
+  runId: string;
+  trigger: string;
+  created: number;
+  updated: number;
+  disabled: number;
+  reenabled: number;
+  skipped: number;
+  skippedReasons: Array<{ username: string; reason: string }>;
+  totalInDirectory: number;
+  durationMs: number;
+}
+
+export interface BulkGrantResult {
+  granted: number;
+  skipped: Array<{ userId: string; reason: string }>;
+}
+
 /** Effective-permissions view: a grant with provenance + catalog status. */
 export interface EffectiveGrant {
   claimKey: string;
@@ -178,11 +222,13 @@ export const api = {
     request<{ accessToken: string }>('POST', '/auth/exchange', { code, codeVerifier, redirectUri, resource }),
 
   // users (AdminGuard: idp.admin.users) — paged envelope
-  users: (opts: { page?: number; pageSize?: number; search?: string } = {}) => {
+  users: (opts: { page?: number; pageSize?: number; search?: string; source?: 'ad' | 'local'; status?: 'active' | 'disabled' } = {}) => {
     const qs = new URLSearchParams();
     if (opts.page) qs.set('page', String(opts.page));
     if (opts.pageSize) qs.set('pageSize', String(opts.pageSize));
     if (opts.search?.trim()) qs.set('search', opts.search.trim());
+    if (opts.source) qs.set('source', opts.source);
+    if (opts.status) qs.set('status', opts.status);
     const q = qs.toString();
     return request<UserPage>('GET', `/Users${q ? `?${q}` : ''}`);
   },
@@ -191,6 +237,10 @@ export const api = {
   // gets mustChangePw=true, so their first login prompts a new password
   createUser: (payload: { username: string; password: string; email?: string; displayName?: string }) =>
     request<AdminUser>('POST', `/Users`, payload),
+
+  // directory import (AdminGuard: idp.admin.users) — docs/03
+  syncAd: () => request<AdSyncSummary>('POST', '/ad/sync'),
+  adSyncStatus: () => request<AdSyncStatus>('GET', '/ad/sync/status'),
 
   // oidc clients (AdminGuard: idp.admin.clients) — the secret appears ONLY
   // in the create / rotate responses (GitHub-PAT style); list never has it
@@ -208,6 +258,9 @@ export const api = {
     request<EffectiveClaimsView>('GET', `/users/${userId}/claims/effective`),
   revokeClaim: (userId: string, claimKey: string) =>
     request<void>('DELETE', `/users/${userId}/claims/${encodeURIComponent(claimKey)}`),
+  /** Grant one claim (usually service or service.controller) to many users. */
+  bulkGrantClaim: (userIds: string[], claimKey: string, reason = 'admin console bulk grant') =>
+    request<BulkGrantResult>('POST', '/users/bulk-claims', { userIds, claimKey, reason }),
 
   // sessions (idp.admin.sessions) — grouped by user
   onlineSessions: () => request<OnlineUserGroup[]>('GET', '/sessions/online'),

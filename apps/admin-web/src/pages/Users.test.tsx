@@ -7,11 +7,18 @@ const apiMock = vi.hoisted(() => ({
   user: vi.fn(),
   createUser: vi.fn(),
   grantClaim: vi.fn(),
+  bulkGrantClaim: vi.fn(),
   revokeClaim: vi.fn(),
   effectiveClaims: vi.fn(),
   revokeAllSessions: vi.fn(),
+  syncAd: vi.fn(),
+  adSyncStatus: vi.fn(),
 }));
-vi.mock('../api/client.js', () => ({ api: apiMock }));
+vi.mock('../api/client.js', () => ({
+  api: apiMock,
+  // the real helper is a pure regex — mirror it so the page's validation works
+  isValidClaimKey: (key: string) => /^[a-z0-9][a-z0-9_-]*(\.[a-z0-9][a-z0-9_-]*){1,2}$/.test(key),
+}));
 
 import { UsersPage } from './Users.js';
 import { ToastProvider } from '../components/Toasts.js';
@@ -61,6 +68,8 @@ function setup() {
   apiMock.users.mockResolvedValue({ totalCount: 1, items: [USER] });
   apiMock.user.mockResolvedValue(USER);
   apiMock.effectiveClaims.mockResolvedValue(EFFECTIVE);
+  // directory card: no DC configured → the card degrades to a hint
+  apiMock.adSyncStatus.mockRejectedValue(new Error('unavailable'));
 }
 
 describe('UsersPage', () => {
@@ -184,6 +193,116 @@ describe('UsersPage pagination + search (server-side)', () => {
     apiMock.users.mockResolvedValue({ totalCount: 0, items: [] });
     renderPage();
     await screen.findByText(/no users$/);
+  });
+});
+
+describe('UsersPage directory sync + bulk grant (docs/03)', () => {
+  const RUN = {
+    id: 'run-1',
+    trigger: 'manual' as const,
+    status: 'success' as const,
+    startedAt: '2026-12-05T09:00:00Z',
+    finishedAt: '2026-12-05T09:00:02Z',
+    created: 3,
+    updated: 1,
+    disabled: 0,
+    reenabled: 0,
+    skipped: 0,
+    error: null,
+  };
+
+  it('shows the sync card with the last run and refreshes the list after a sync', async () => {
+    setup();
+    apiMock.adSyncStatus.mockResolvedValue({ running: false, adUsers: 4, runs: [RUN] });
+    apiMock.syncAd.mockResolvedValue({
+      runId: 'run-2',
+      trigger: 'manual',
+      created: 2,
+      updated: 0,
+      disabled: 1,
+      reenabled: 0,
+      skipped: 1,
+      skippedReasons: [{ username: 'jsmith', reason: 'username already exists as a local user' }],
+      totalInDirectory: 7,
+      durationMs: 120,
+    });
+    renderPage();
+
+    expect(await screen.findByText(/4 AD users imported/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Sync from AD' }));
+
+    await waitFor(() => expect(apiMock.syncAd).toHaveBeenCalled());
+    const statuses = await screen.findAllByRole('status');
+    expect(statuses.some((el) => /2 new/.test(el.textContent ?? ''))).toBe(true);
+    // the skipped account is reported as an error toast, not silently dropped
+    const alerts = await screen.findAllByRole('alert');
+    expect(alerts.some((el) => /jsmith/.test(el.textContent ?? ''))).toBe(true);
+  });
+
+  it('filters by source and sends the param to the API', async () => {
+    setup();
+    renderPage();
+    await screen.findByText('jdoe');
+
+    await userEvent.click(screen.getByRole('button', { name: 'AD' }));
+    await waitFor(() =>
+      expect(apiMock.users).toHaveBeenLastCalledWith({ page: 1, pageSize: 20, search: '', source: 'ad' }),
+    );
+  });
+
+  it('badges an AD user that the directory reports as disabled', async () => {
+    apiMock.users.mockResolvedValue({
+      totalCount: 1,
+      items: [{ ...USER, adEnabled: false }],
+    });
+    apiMock.adSyncStatus.mockRejectedValue(new Error('unavailable'));
+    renderPage();
+
+    expect(await screen.findByText(/disabled in AD/)).toBeInTheDocument();
+  });
+
+  it('bulk-grants one claim to the selected users', async () => {
+    setup();
+    apiMock.bulkGrantClaim.mockResolvedValue({ granted: 1, skipped: [] });
+    renderPage();
+    await screen.findByText('jdoe');
+
+    await userEvent.click(screen.getByLabelText('select jdoe'));
+    await userEvent.type(screen.getByLabelText('bulk claim key'), 'inventory.products');
+    await userEvent.click(screen.getByRole('button', { name: 'Grant to selected' }));
+
+    await waitFor(() =>
+      expect(apiMock.bulkGrantClaim).toHaveBeenCalledWith(['user-1'], 'inventory.products'),
+    );
+    expect(await screen.findByRole('status')).toHaveTextContent('granted inventory.products to 1 user(s)');
+  });
+
+  it('rejects a malformed bulk key client-side without calling the API', async () => {
+    setup();
+    renderPage();
+    await screen.findByText('jdoe');
+
+    await userEvent.click(screen.getByLabelText('select jdoe'));
+    await userEvent.type(screen.getByLabelText('bulk claim key'), 'not a key');
+    await userEvent.click(screen.getByRole('button', { name: 'Grant to selected' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('is not a claim key');
+    expect(apiMock.bulkGrantClaim).not.toHaveBeenCalled();
+  });
+
+  it('select-all on the page toggles every visible row', async () => {
+    apiMock.users.mockResolvedValue({
+      totalCount: 2,
+      items: [USER, { ...USER, id: 'user-2', username: 'asmith' }],
+    });
+    apiMock.user.mockResolvedValue(USER);
+    apiMock.effectiveClaims.mockResolvedValue(EFFECTIVE);
+    apiMock.adSyncStatus.mockRejectedValue(new Error('unavailable'));
+    renderPage();
+    await screen.findByText('jdoe');
+
+    await userEvent.click(screen.getByLabelText('select all on page'));
+    expect(await screen.findByText('2 selected')).toBeInTheDocument();
   });
 });
 
