@@ -28,30 +28,43 @@ export function LoginPage() {
   }
 
   return (
-    <div className="login-wrap">
-      <form className="login" onSubmit={submit}>
-        <h1>IdP Admin Console</h1>
-        {error && <p className="error" role="alert">{error}</p>}
-        <label>
-          Username
-          <input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" required />
-        </label>
-        <label>
-          Password
-          <input
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            autoComplete="current-password"
-            required
-          />
-        </label>
-        <button disabled={busy}>{busy ? 'Signing in…' : 'Sign in (dev)'}</button>
-        <hr />
-        <button type="button" className="secondary" onClick={startOidcLogin}>
-          Sign in with SSO (OIDC)
-        </button>
-        <p className="hint">dev form requires IDENTITY_DEV_MODE=true · OIDC works everywhere</p>
+    <div className="min-h-screen grid place-items-center bg-neutral">
+      <form className="card w-90 max-w-[90vw] bg-base-100 shadow-xl" onSubmit={submit}>
+        <div className="card-body gap-4">
+          <h1 className="card-title text-xl">IdP Admin Console</h1>
+          {error && <p className="error" role="alert">{error}</p>}
+          <label className="form-control w-full">
+            <div className="label pb-1"><span className="label-text">Username</span></div>
+            <input
+              className="input input-bordered w-full"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              autoComplete="username"
+              required
+            />
+          </label>
+          <label className="form-control w-full">
+            <div className="label pb-1"><span className="label-text">Password</span></div>
+            <input
+              className="input input-bordered w-full"
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              autoComplete="current-password"
+              required
+            />
+          </label>
+          <button className="btn btn-primary" disabled={busy}>
+            {busy ? <span className="loading loading-spinner loading-sm" /> : 'Sign in (dev)'}
+          </button>
+          <div className="divider my-0">or</div>
+          <button type="button" className="btn btn-outline" onClick={startOidcLogin}>
+            Sign in with SSO (OIDC)
+          </button>
+          <p className="hint text-center">
+            dev form requires IDENTITY_DEV_MODE=true · OIDC works everywhere
+          </p>
+        </div>
       </form>
     </div>
   );

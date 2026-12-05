@@ -120,120 +120,137 @@ export function ClientsPage() {
   }
 
   return (
-    <section>
-      <h2>Clients <span className="meta">{clients.length} registered</span></h2>
+    <section className="flex flex-col gap-4">
+      <h2 className="text-xl font-bold">
+        Clients <span className="meta font-normal">{clients.length} registered</span>
+      </h2>
 
       {secret && (
-        <div className="drawer" role="alertdialog" aria-label="client secret">
-          <h3>
-            Secret for <code>{secret.clientId}</code>{' '}
-            <button className="link" onClick={() => setSecret(null)}>dismiss</button>
-          </h3>
-          <p className="hint">shown once — copy it now; the IdP will never return it again</p>
-          <div className="row">
-            <code className="secret">{secret.clientSecret}</code>
-            <button onClick={() => void copySecret(secret.clientSecret)}>Copy</button>
+        <div className="alert alert-warning shadow-sm" role="alertdialog" aria-label="client secret">
+          <div className="flex flex-col gap-2 w-full">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <h3 className="font-semibold">
+                Secret for <code className="kbd kbd-sm">{secret.clientId}</code>
+              </h3>
+              <button className="btn btn-ghost btn-xs" onClick={() => setSecret(null)}>dismiss</button>
+            </div>
+            <p className="hint">shown once — copy it now; the IdP will never return it again</p>
+            <div className="flex items-center gap-2 flex-wrap">
+              <code className="secret">{secret.clientSecret}</code>
+              <button className="btn btn-sm" onClick={() => void copySecret(secret.clientSecret)}>Copy</button>
+            </div>
           </div>
         </div>
       )}
 
       {error && (
         <p className="error" role="alert">
-          {error} <button className="link" onClick={() => setError(null)}>×</button>
+          {error} <button className="btn btn-ghost btn-xs" onClick={() => setError(null)}>×</button>
         </p>
       )}
 
-      <div className="row">
-        <button onClick={() => { setShowCreate(!showCreate); setFormError(null); }} aria-expanded={showCreate}>
+      <div>
+        <button className="btn btn-secondary btn-sm" onClick={() => { setShowCreate(!showCreate); setFormError(null); }} aria-expanded={showCreate}>
           + Register client
         </button>
       </div>
 
       {showCreate && (
-        <form className="drawer" onSubmit={(e) => { e.preventDefault(); void createClient(); }} aria-label="register client">
-          <h3>Register a client</h3>
-          <p className="hint">a confidential OIDC client (client_secret_basic) — the service exchanges code for token with id + secret</p>
-          <div className="row">
-            <label>
-              Client id *
-              <input value={form.clientId} onChange={(e) => setForm({ ...form, clientId: e.target.value })} placeholder="billing-portal" autoComplete="off" />
+        <form className="card bg-base-100 shadow-sm" onSubmit={(e) => { e.preventDefault(); void createClient(); }} aria-label="register client">
+          <div className="card-body p-4 gap-3">
+            <h3 className="font-semibold">Register a client</h3>
+            <p className="hint">a confidential OIDC client (client_secret_basic) — the service exchanges code for token with id + secret</p>
+            <div className="grid sm:grid-cols-3 gap-3">
+              <label className="form-control w-full">
+                <div className="label pb-1"><span className="label-text">Client id *</span></div>
+                <input className="input input-bordered input-sm w-full" value={form.clientId} onChange={(e) => setForm({ ...form, clientId: e.target.value })} placeholder="billing-portal" autoComplete="off" />
+              </label>
+              <label className="form-control w-full">
+                <div className="label pb-1"><span className="label-text">Display name *</span></div>
+                <input className="input input-bordered input-sm w-full" value={form.clientName} onChange={(e) => setForm({ ...form, clientName: e.target.value })} placeholder="Billing Portal" autoComplete="off" />
+              </label>
+              <label className="form-control w-full">
+                <div className="label pb-1"><span className="label-text">Service namespace *</span></div>
+                <input className="input input-bordered input-sm w-full" value={form.serviceNamespace} onChange={(e) => setForm({ ...form, serviceNamespace: e.target.value })} placeholder="billing" autoComplete="off" />
+              </label>
+            </div>
+            <label className="form-control w-full">
+              <div className="label pb-1"><span className="label-text">Redirect URIs * (one per line)</span></div>
+              <textarea
+                className="textarea textarea-bordered w-full font-mono"
+                value={form.redirectUris}
+                onChange={(e) => setForm({ ...form, redirectUris: e.target.value })}
+                placeholder={'http://localhost:5000/callback'}
+                rows={2}
+                autoComplete="off"
+              />
             </label>
-            <label>
-              Display name *
-              <input value={form.clientName} onChange={(e) => setForm({ ...form, clientName: e.target.value })} placeholder="Billing Portal" autoComplete="off" />
-            </label>
-            <label>
-              Service namespace *
-              <input value={form.serviceNamespace} onChange={(e) => setForm({ ...form, serviceNamespace: e.target.value })} placeholder="billing" autoComplete="off" />
-            </label>
-          </div>
-          <label>
-            Redirect URIs * (one per line)
-            <textarea
-              value={form.redirectUris}
-              onChange={(e) => setForm({ ...form, redirectUris: e.target.value })}
-              placeholder={'http://localhost:5000/callback'}
-              rows={2}
-              autoComplete="off"
-            />
-          </label>
-          {formError && <p className="error" role="alert">{formError}</p>}
-          <div className="row">
-            <button type="submit" disabled={busy || !form.clientId.trim() || !form.clientName.trim() || !form.serviceNamespace.trim() || !form.redirectUris.trim()}>
-              Register client
-            </button>
+            {formError && <p className="error" role="alert">{formError}</p>}
+            <div>
+              <button
+                type="submit"
+                className="btn btn-primary btn-sm"
+                disabled={busy || !form.clientId.trim() || !form.clientName.trim() || !form.serviceNamespace.trim() || !form.redirectUris.trim()}
+              >
+                Register client
+              </button>
+            </div>
           </div>
         </form>
       )}
 
-      <table>
-        <thead>
-          <tr>
-            <th>Client id</th>
-            <th>Name</th>
-            <th>Namespace</th>
-            <th>Redirect URIs</th>
-            <th>Created</th>
-            <th></th>
-          </tr>
-        </thead>
-        <tbody>
-          {clients.map((c) => (
-            <tr key={c.id}>
-              <td><code>{c.clientId}</code></td>
-              <td>{c.clientName}</td>
-              <td><code>{c.serviceNamespace}</code></td>
-              <td className="hint">{c.redirectUris.join(', ')}</td>
-              <td className="hint">{new Date(c.createdAt).toLocaleDateString()}</td>
-              <td>
-                <div className="row">
-                  <button className="link" onClick={() => openEdit(c)}>edit</button>
-                  <button className="link danger" disabled={busy} onClick={() => void rotate(c.id, c.clientId)}>rotate secret</button>
-                </div>
-              </td>
+      <div className="overflow-x-auto rounded-box border border-base-300 bg-base-100">
+        <table className="table table-sm">
+          <thead>
+            <tr>
+              <th>Client id</th>
+              <th>Name</th>
+              <th>Namespace</th>
+              <th>Redirect URIs</th>
+              <th>Created</th>
+              <th></th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {clients.map((c) => (
+              <tr key={c.id} className="hover">
+                <td><code className="kbd kbd-sm">{c.clientId}</code></td>
+                <td>{c.clientName}</td>
+                <td><code className="kbd kbd-sm">{c.serviceNamespace}</code></td>
+                <td className="max-w-64"><span className="hint break-all">{c.redirectUris.join(', ')}</span></td>
+                <td><span className="hint">{new Date(c.createdAt).toLocaleDateString()}</span></td>
+                <td>
+                  <div className="flex gap-1">
+                    <button className="btn btn-ghost btn-xs" onClick={() => openEdit(c)}>edit</button>
+                    <button className="btn btn-ghost btn-xs text-error" disabled={busy} onClick={() => void rotate(c.id, c.clientId)}>rotate secret</button>
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
       {clients.length === 0 && <p className="meta">no clients registered — register one to let a service authenticate</p>}
 
       {editing && (
-        <div className="drawer">
-          <h3>
-            <code>{editing.clientId}</code>{' '}
-            <button className="link" onClick={() => setEditing(null)}>close</button>
-          </h3>
-          <label>
-            Display name
-            <input value={editForm.clientName} onChange={(e) => setEditForm({ ...editForm, clientName: e.target.value })} />
-          </label>
-          <label>
-            Redirect URIs (one per line)
-            <textarea value={editForm.redirectUris} onChange={(e) => setEditForm({ ...editForm, redirectUris: e.target.value })} rows={3} />
-          </label>
-          <div className="row">
-            <button disabled={busy} onClick={() => void saveEdit()}>Save</button>
-            <button className="link" onClick={() => setEditing(null)}>cancel</button>
+        <div className="card bg-base-100 shadow-sm">
+          <div className="card-body p-4 gap-3">
+            <h3 className="font-semibold flex items-center gap-2">
+              <code className="kbd kbd-sm">{editing.clientId}</code>
+              <button className="btn btn-ghost btn-xs" onClick={() => setEditing(null)}>close</button>
+            </h3>
+            <label className="form-control w-full">
+              <div className="label pb-1"><span className="label-text">Display name</span></div>
+              <input className="input input-bordered input-sm w-full" value={editForm.clientName} onChange={(e) => setEditForm({ ...editForm, clientName: e.target.value })} />
+            </label>
+            <label className="form-control w-full">
+              <div className="label pb-1"><span className="label-text">Redirect URIs (one per line)</span></div>
+              <textarea className="textarea textarea-bordered w-full font-mono" value={editForm.redirectUris} onChange={(e) => setEditForm({ ...editForm, redirectUris: e.target.value })} rows={3} />
+            </label>
+            <div className="flex gap-2">
+              <button className="btn btn-primary btn-sm" disabled={busy} onClick={() => void saveEdit()}>Save</button>
+              <button className="btn btn-ghost btn-sm" onClick={() => setEditing(null)}>cancel</button>
+            </div>
           </div>
         </div>
       )}

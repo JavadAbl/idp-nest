@@ -1,126 +1,35 @@
-/* IdP admin console — deliberately plain: no UI kit, no theme engine. */
-
-:root {
-  --bg: #f5f6f8;
-  --panel: #ffffff;
-  --ink: #1c2733;
-  --muted: #6b7683;
-  --line: #dfe3e8;
-  --accent: #2563eb;
-  --danger: #dc2626;
-  --ok: #059669;
-  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+/*
+  IdP admin console styling — daisyUI 5 on Tailwind 4.
+  Components are daisyUI classes in the markup; this file only carries the
+  plugin entry, the theme, and the handful of semantic helpers the pages
+  share (.meta/.hint/.error etc. — kept so page markup stays readable and
+  tests keep their contracts, e.g. Security.test's 'alert-row').
+*/
+@import 'tailwindcss';
+@plugin 'daisyui' {
+  themes: light --default;
 }
 
-* { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--ink); font-size: 15px; }
-code { font-family: ui-monospace, 'SF Mono', Menlo, monospace; font-size: 0.86em; background: #eef1f4; padding: 0.1em 0.35em; border-radius: 4px; }
+/* One-time secret reveal (Clients page): warning-yellow, wraps anywhere. */
+.secret {
+  @apply inline-block rounded-lg bg-warning/15 border border-warning/60 px-2.5 py-1.5 text-sm break-all;
+}
 
-/* shell */
-.shell { display: flex; min-height: 100vh; }
-.sidebar { width: 220px; flex-shrink: 0; background: #101826; color: #dbe2ea; padding: 1.25rem 1rem; display: flex; flex-direction: column; gap: 0.5rem; }
-.sidebar h1 { font-size: 1.05rem; margin: 0; color: #fff; }
-.sidebar .who { color: #7d8b9c; font-size: 0.8rem; margin: 0 0 1rem; word-break: break-all; }
-.sidebar nav { display: flex; flex-direction: column; gap: 0.25rem; flex: 1; }
-.sidebar a { color: #c4cfda; text-decoration: none; padding: 0.45rem 0.6rem; border-radius: 6px; font-size: 0.92rem; }
-.sidebar a:hover { background: #1c2a3d; }
-.sidebar a.active { background: var(--accent); color: #fff; }
-.sidebar button { background: transparent; color: #8b99ab; border: 1px solid #2a3a50; border-radius: 6px; padding: 0.4rem; cursor: pointer; }
-.sidebar button:hover { color: #fff; }
-main { flex: 1; padding: 1.5rem 2rem; min-width: 0; }
+/* Semantic text helpers used across all pages. */
+.meta { @apply text-base-content/60 text-sm; }
+.hint { @apply text-base-content/50 text-xs; }
+.error { @apply alert alert-error py-2 px-3 text-sm; }
+.ok { @apply alert alert-success py-2 px-3 text-sm; }
 
-/* generic */
-h2 { margin: 0 0 1rem; font-size: 1.25rem; }
-h3 { margin: 1.75rem 0 0.75rem; font-size: 1.05rem; }
-table { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
-th { text-align: left; font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); padding: 0.55rem 0.75rem; border-bottom: 1px solid var(--line); background: #fafbfc; }
-td { padding: 0.55rem 0.75rem; border-bottom: 1px solid var(--line); vertical-align: top; }
-tbody tr:last-child td { border-bottom: none; }
-tbody tr:hover { background: #f7f9fb; }
-tr.active { background: #eef4ff; }
-.meta { color: var(--muted); font-size: 0.85rem; }
-.hint { color: var(--muted); font-size: 0.8rem; }
-.error { background: #fdecec; color: #991b1b; border: 1px solid #f5c6c6; padding: 0.5rem 0.75rem; border-radius: 6px; }
 /* Security audit rows worth immediate attention (lockout / token-family
-   revocation / backchannel logout) — same red family as .error, lighter. */
-tr.alert-row td { background: #fff5f5; }
-tr.alert-row td:first-child { border-left: 3px solid var(--danger); }
-.ok { background: #ecfdf5; color: #065f46; border: 1px solid #a7f3d0; padding: 0.5rem 0.75rem; border-radius: 6px; }
-.badge { font-size: 0.72rem; padding: 0.15rem 0.5rem; border-radius: 999px; text-transform: uppercase; letter-spacing: 0.03em; }
-.badge.active { background: #d1fae5; color: #065f46; }
-.badge.pending { background: #fef3c7; color: #92400e; }
-.badge.retired { background: #e5e7eb; color: #374151; }
-
-button { background: var(--accent); color: #fff; border: none; border-radius: 6px; padding: 0.45rem 0.9rem; cursor: pointer; font-size: 0.88rem; }
-button:disabled { opacity: 0.5; cursor: not-allowed; }
-button.danger { background: transparent; color: var(--danger); border: 1px solid #f3b4b4; }
-button.danger:hover:not(:disabled) { background: #fdecec; }
-button.link { background: none; color: var(--accent); padding: 0; font-weight: 500; }
-
-input { border: 1px solid var(--line); border-radius: 6px; padding: 0.45rem 0.6rem; font-size: 0.9rem; min-width: 0; }
-input:focus { outline: 2px solid #bfdbfe; border-color: var(--accent); }
-
-/* Clients page: multi-line URI editor + one-time secret reveal. */
-textarea { border: 1px solid var(--line); border-radius: 6px; padding: 0.45rem 0.6rem; font-size: 0.9rem; font-family: ui-monospace, 'SF Mono', Menlo, monospace; width: 100%; min-width: 0; resize: vertical; }
-textarea:focus { outline: 2px solid #bfdbfe; border-color: var(--accent); }
-.secret { display: inline-block; padding: 0.4rem 0.6rem; border-radius: 6px; background: #fef9c3; border: 1px solid #fde047; word-break: break-all; font-size: 0.85rem; }
-
-.row { display: flex; gap: 0.5rem; margin-top: 0.75rem; flex-wrap: wrap; }
-.row input { flex: 1; min-width: 180px; }
-
-/* login */
-.login-wrap { min-height: 100vh; display: grid; place-items: center; background: #101826; }
-.login { background: var(--panel); padding: 2rem; border-radius: 12px; width: min(380px, 90vw); display: flex; flex-direction: column; gap: 1rem; }
-.login h1 { margin: 0; font-size: 1.2rem; }
-.login label { display: flex; flex-direction: column; gap: 0.3rem; font-size: 0.85rem; color: var(--muted); }
-.login input { padding: 0.6rem 0.7rem; }
-.login button { padding: 0.65rem; }
-.login .hint { text-align: center; }
-
-/* user drawer */
-.drawer { margin-top: 1.25rem; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 1rem 1.25rem; }
-.claims { list-style: none; padding: 0; margin: 0.5rem 0; display: flex; flex-direction: column; gap: 0.4rem; }
-.claims li { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
-.claims .meta { flex: 1; }
-
-@media (max-width: 720px) {
-  .shell { flex-direction: column; }
-  .sidebar { width: auto; flex-direction: row; align-items: center; flex-wrap: wrap; }
-  .sidebar nav { flex-direction: row; flex-wrap: wrap; }
-  .sidebar .who { display: none; }
-  main { padding: 1rem; }
-  td, th { padding: 0.4rem 0.5rem; }
-}
-
-/* ── effective-permissions view (Phase 2) ── */
-
-table.compact {
-  font-size: 0.92rem;
-}
-table.compact td,
-table.compact th {
-  padding: 0.3rem 0.55rem;
-}
-
-.badge {
-  display: inline-block;
-  padding: 0.1rem 0.5rem;
-  border-radius: 999px;
-  font-size: 0.78rem;
-  font-weight: 600;
-  white-space: nowrap;
-}
-.badge-admin { background: #dbeafe; color: #1e40af; }
-.badge-group-rule { background: #dcfce7; color: #166534; }
-.badge-broker { background: #fef3c7; color: #92400e; }
-.badge-catalog-approved { background: #dcfce7; color: #166534; }
-.badge-catalog-pending { background: #fef3c7; color: #92400e; }
-.badge-catalog-retired { background: #fee2e2; color: #991b1b; }
-.badge-catalog-absent { background: #f3f4f6; color: #4b5563; }
+   revocation / backchannel logout) — kept as a class because
+   Security.test.tsx asserts on it. */
+tr.alert-row td { @apply bg-error/5; }
+tr.alert-row td:first-child { @apply border-l-4 border-l-error; }
 
 /* Toast layer (components/Toasts.tsx) — fixed bottom-right, stacked. */
-.toasts { position: fixed; bottom: 1rem; right: 1rem; display: flex; flex-direction: column; gap: 0.5rem; z-index: 50; max-width: min(24rem, 90vw); }
-.toast { display: flex; align-items: baseline; justify-content: space-between; gap: 0.75rem; padding: 0.6rem 0.9rem; border-radius: 6px; box-shadow: 0 4px 12px rgba(0,0,0,0.12); font-size: 0.92rem; }
-.toast-ok { background: #ecfdf5; color: #065f46; border: 1px solid #a7f3d0; }
-.toast-error { background: #fdecec; color: #991b1b; border: 1px solid #f5c6c6; }
-.toast-info { background: #eff6ff; color: #1e40af; border: 1px solid #bfdbfe; }
+.toasts { @apply fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-96; }
+.toast { @apply alert py-2 px-3.5 text-sm shadow-lg items-baseline; }
+.toast-ok { @apply alert-success; }
+.toast-error { @apply alert-error; }
+.toast-info { @apply alert-info; }

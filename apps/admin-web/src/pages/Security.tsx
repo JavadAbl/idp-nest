@@ -94,25 +94,22 @@ export function SecurityPage() {
   }
 
   return (
-    <section>
-      <h2>Security</h2>
+    <section className="flex flex-col gap-4">
+      <h2 className="text-xl font-bold">Security</h2>
       {error && (
         <p className="error" role="alert">
-          {error} <button onClick={() => setError(null)}>×</button>
+          {error} <button className="btn btn-ghost btn-xs" onClick={() => setError(null)}>×</button>
         </p>
       )}
 
-      <h3>
+      <h3 className="font-semibold text-lg flex items-center gap-2 flex-wrap">
         Recent events
         {alertCount > 0 && (
-          <span className="meta" style={{ color: '#b00', fontWeight: 600 }}>
-            {' '}
-            ⚠ {alertCount} alert{alertCount === 1 ? '' : 's'} in view
-          </span>
+          <span className="badge badge-error badge-sm">⚠ {alertCount} alert{alertCount === 1 ? '' : 's'} in view</span>
         )}
       </h3>
-      <div className="row">
-        <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} aria-label="filter by event type">
+      <div className="flex flex-wrap gap-2 items-center">
+        <select className="select select-bordered select-sm" value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} aria-label="filter by event type">
           {types.map((t) => (
             <option key={t} value={t}>
               {t === 'all' ? 'all types' : t}
@@ -120,6 +117,7 @@ export function SecurityPage() {
           ))}
         </select>
         <input
+          className="input input-bordered input-sm w-56"
           placeholder="filter by user id"
           value={userFilter}
           onChange={(e) => setUserFilter(e.target.value)}
@@ -127,7 +125,7 @@ export function SecurityPage() {
         />
         {(typeFilter !== 'all' || userFilter) && (
           <button
-            className="link"
+            className="btn btn-ghost btn-xs"
             onClick={() => {
               setTypeFilter('all');
               setUserFilter('');
@@ -137,74 +135,78 @@ export function SecurityPage() {
           </button>
         )}
       </div>
-      <table>
-        <thead>
-          <tr>
-            <th>Time</th>
-            <th>Type</th>
-            <th>User</th>
-            <th>Detail</th>
-          </tr>
-        </thead>
-        <tbody>
-          {shown.map((e) => (
-            <tr key={e.id} className={ALERT_TYPES.has(e.type) ? 'alert-row' : undefined}>
-              <td>{new Date(e.createdAt).toLocaleString()}</td>
-              <td>
-                <code>{e.type}</code>
-              </td>
-              <td>{e.userId?.slice(0, 8) ?? '—'}</td>
-              <td className="meta">{formatDetail(e.detail)}</td>
-            </tr>
-          ))}
-          {shown.length === 0 && (
+      <div className="overflow-x-auto rounded-box border border-base-300 bg-base-100">
+        <table className="table table-sm">
+          <thead>
             <tr>
-              <td colSpan={4} className="meta">
-                {events.length === 0 ? 'no events yet' : 'no events match the filters'}
-              </td>
+              <th>Time</th>
+              <th>Type</th>
+              <th>User</th>
+              <th>Detail</th>
             </tr>
-          )}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {shown.map((e) => (
+              <tr key={e.id} className={ALERT_TYPES.has(e.type) ? 'alert-row' : 'hover'}>
+                <td>{new Date(e.createdAt).toLocaleString()}</td>
+                <td>
+                  <code className="kbd kbd-sm">{e.type}</code>
+                </td>
+                <td>{e.userId?.slice(0, 8) ?? '—'}</td>
+                <td className="meta">{formatDetail(e.detail)}</td>
+              </tr>
+            ))}
+            {shown.length === 0 && (
+              <tr>
+                <td colSpan={4} className="meta">
+                  {events.length === 0 ? 'no events yet' : 'no events match the filters'}
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
 
-      <h3>Group rules (directory group → claim)</h3>
-      <table>
-        <thead>
-          <tr>
-            <th>AD group</th>
-            <th>Claim</th>
-            <th>Approved by</th>
-            <th></th>
-          </tr>
-        </thead>
-        <tbody>
-          {rules.map((r) => (
-            <tr key={r.id}>
-              <td>{r.groupName}</td>
-              <td>
-                <code>{r.claimKey}</code>
-              </td>
-              <td className="meta">{r.approvedBy}</td>
-              <td>
-                <button disabled={busy} className="danger" onClick={() => void removeRule(r.id)}>
-                  remove
-                </button>
-              </td>
-            </tr>
-          ))}
-          {rules.length === 0 && (
+      <h3 className="font-semibold text-lg">Group rules (directory group → claim)</h3>
+      <div className="overflow-x-auto rounded-box border border-base-300 bg-base-100">
+        <table className="table table-sm">
+          <thead>
             <tr>
-              <td colSpan={4} className="meta">
-                no rules — directory groups grant nothing until mapped here
-              </td>
+              <th>AD group</th>
+              <th>Claim</th>
+              <th>Approved by</th>
+              <th></th>
             </tr>
-          )}
-        </tbody>
-      </table>
-      <div className="row">
-        <input placeholder="AD group (CN), matched case-insensitively" value={groupName} onChange={(e) => setGroupName(e.target.value)} />
-        <input placeholder="claim, e.g. inventory.reports.export" value={claimKey} onChange={(e) => setClaimKey(e.target.value)} />
-        <button disabled={busy || !groupName.trim() || !claimKey.trim()} onClick={() => void addRule()}>
+          </thead>
+          <tbody>
+            {rules.map((r) => (
+              <tr key={r.id} className="hover">
+                <td>{r.groupName}</td>
+                <td>
+                  <code className="kbd kbd-sm">{r.claimKey}</code>
+                </td>
+                <td className="meta">{r.approvedBy}</td>
+                <td>
+                  <button className="btn btn-error btn-outline btn-xs" disabled={busy} onClick={() => void removeRule(r.id)}>
+                    remove
+                  </button>
+                </td>
+              </tr>
+            ))}
+            {rules.length === 0 && (
+              <tr>
+                <td colSpan={4} className="meta">
+                  no rules — directory groups grant nothing until mapped here
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+      <div className="flex flex-wrap gap-2 items-center">
+        <input className="input input-bordered input-sm w-72" placeholder="AD group (CN), matched case-insensitively" value={groupName} onChange={(e) => setGroupName(e.target.value)} />
+        <input className="input input-bordered input-sm w-72" placeholder="claim, e.g. inventory.reports.export" value={claimKey} onChange={(e) => setClaimKey(e.target.value)} />
+        <button className="btn btn-primary btn-sm" disabled={busy || !groupName.trim() || !claimKey.trim()} onClick={() => void addRule()}>
           Add rule
         </button>
       </div>

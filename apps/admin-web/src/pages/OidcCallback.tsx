@@ -49,17 +49,22 @@ export function OidcCallbackPage() {
   }, [loginWithToken, navigate]);
 
   return (
-    <div className="login-wrap">
-      <div className="login">
-        <h1>Signing in…</h1>
-        {error ? (
-          <>
-            <p className="error" role="alert">{error}</p>
-            <button onClick={() => navigate('/')}>back to login</button>
-          </>
-        ) : (
-          <p className="hint">completing the OIDC code exchange</p>
-        )}
+    <div className="min-h-screen grid place-items-center bg-neutral">
+      <div className="card w-90 max-w-[90vw] bg-base-100 shadow-xl">
+        <div className="card-body gap-4">
+          <h1 className="card-title text-xl">
+            Signing in…
+            {!error && <span className="loading loading-spinner loading-sm" />}
+          </h1>
+          {error ? (
+            <>
+              <p className="error" role="alert">{error}</p>
+              <button className="btn btn-primary" onClick={() => navigate('/')}>back to login</button>
+            </>
+          ) : (
+            <p className="hint">completing the OIDC code exchange</p>
+          )}
+        </div>
       </div>
     </div>
   );

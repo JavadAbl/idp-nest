@@ -37,49 +37,53 @@ export function PendingPage() {
   }
 
   return (
-    <section>
-      <h2>Pending approvals</h2>
+    <section className="flex flex-col gap-4">
+      <h2 className="text-xl font-bold">Pending approvals</h2>
       {error && (
         <p className="error" role="alert">
-          {error} <button onClick={() => setError(null)}>×</button>
+          {error} <button className="btn btn-ghost btn-xs" onClick={() => setError(null)}>×</button>
         </p>
       )}
-      <table>
-        <thead>
-          <tr>
-            <th>Key</th>
-            <th>Title</th>
-            <th>Synced</th>
-            <th></th>
-          </tr>
-        </thead>
-        <tbody>
-          {entries.map((e) => (
-            <tr key={e.key}>
-              <td>
-                <code>{e.key}</code>
-              </td>
-              <td>{e.title ?? '—'}</td>
-              <td>{new Date(e.syncedAt).toLocaleString()}</td>
-              <td className="row" style={{ border: 'none' }}>
-                <button disabled={busy} onClick={() => void decide(e.key, 'approve')}>
-                  Approve
-                </button>
-                <button disabled={busy} className="danger" onClick={() => void decide(e.key, 'retire')}>
-                  Reject
-                </button>
-              </td>
-            </tr>
-          ))}
-          {entries.length === 0 && (
+      <div className="overflow-x-auto rounded-box border border-base-300 bg-base-100">
+        <table className="table table-sm">
+          <thead>
             <tr>
-              <td colSpan={4} className="meta">
-                nothing pending — services with @RequireClaim promote entries here automatically
-              </td>
+              <th>Key</th>
+              <th>Title</th>
+              <th>Synced</th>
+              <th></th>
             </tr>
-          )}
+          </thead>
+          <tbody>
+            {entries.map((e) => (
+              <tr key={e.key} className="hover">
+                <td>
+                  <code className="kbd kbd-sm">{e.key}</code>
+                </td>
+                <td>{e.title ?? '—'}</td>
+                <td>{new Date(e.syncedAt).toLocaleString()}</td>
+                <td>
+                  <div className="flex gap-1">
+                    <button className="btn btn-success btn-xs" disabled={busy} onClick={() => void decide(e.key, 'approve')}>
+                      Approve
+                    </button>
+                    <button className="btn btn-error btn-outline btn-xs" disabled={busy} onClick={() => void decide(e.key, 'retire')}>
+                      Reject
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            ))}
+            {entries.length === 0 && (
+              <tr>
+                <td colSpan={4} className="meta">
+                  nothing pending — services with @RequireClaim promote entries here automatically
+                </td>
+              </tr>
+            )}
         </tbody>
       </table>
+      </div>
     </section>
   );
 }

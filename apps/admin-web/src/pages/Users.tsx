@@ -8,6 +8,19 @@ import {
 } from '../api/client.js';
 import { useToast } from '../components/Toasts.js';
 
+/** badge tone per provenance/catalog status (effective-permissions table). */
+const PROV_TONE: Record<string, string> = {
+  admin: 'badge-info',
+  'group-rule': 'badge-success',
+  broker: 'badge-warning',
+};
+const CATALOG_TONE: Record<string, string> = {
+  approved: 'badge-success',
+  pending: 'badge-warning',
+  retired: 'badge-error',
+  absent: 'badge-ghost',
+};
+
 /**
  * Users: list + detail drawer with direct-claim grant/revoke. Grants must
  * reference catalog keys (service[.controller[.action]]) — the IdP rejects
@@ -229,69 +242,73 @@ export function UsersPage() {
   const allOnPageChecked = users.length > 0 && users.every((u) => checked.has(u.id));
 
   return (
-    <section>
-      <h2>
-        Users{' '}
-        <span className="meta">
-          {totalCount} total
-        </span>
+    <section className="flex flex-col gap-4">
+      <h2 className="text-xl font-bold">
+        Users <span className="meta font-normal">{totalCount} total</span>
       </h2>
       {error && (
         <p className="error" role="alert">
-          {error} <button onClick={() => setError(null)}>×</button>
+          {error} <button className="btn btn-ghost btn-xs" onClick={() => setError(null)}>×</button>
         </p>
       )}
 
-      <div className="drawer" aria-label="directory sync">
-        <h3>Directory</h3>
-        {syncStatus === null ? (
-          <p className="hint">directory sync not available (dev mode or no domain controller configured)</p>
-        ) : (
-          <>
-            <p className="meta">
-              {lastRun
-                ? `last sync ${new Date(lastRun.startedAt).toLocaleString()} — ${lastRun.status}` +
-                  (lastRun.status === 'success'
-                    ? ` · ${lastRun.created} new · ${lastRun.updated} updated · ${lastRun.disabled} disabled`
-                    : '')
-                : 'never synced'}
-              {' · '}
-              {syncStatus.adUsers} AD users imported
-            </p>
-            {lastRun?.error && (
-              <p className="error" role="alert">
-                {lastRun.error}
+      <div className="card bg-base-100 shadow-sm" aria-label="directory sync">
+        <div className="card-body p-4 gap-2">
+          <h3 className="font-semibold">Directory</h3>
+          {syncStatus === null ? (
+            <p className="hint">directory sync not available (dev mode or no domain controller configured)</p>
+          ) : (
+            <>
+              <p className="meta">
+                {lastRun
+                  ? `last sync ${new Date(lastRun.startedAt).toLocaleString()} — ${lastRun.status}` +
+                    (lastRun.status === 'success'
+                      ? ` · ${lastRun.created} new · ${lastRun.updated} updated · ${lastRun.disabled} disabled`
+                      : '')
+                  : 'never synced'}
+                {' · '}
+                {syncStatus.adUsers} AD users imported
               </p>
-            )}
-            <div className="row">
-              <button disabled={syncing || syncStatus.running} onClick={() => void runSync()}>
-                {syncing || syncStatus.running ? 'syncing…' : 'Sync from AD'}
-              </button>
-              <span className="hint">
-                imports the whole domain so you can grant claims before a user&apos;s first login
-              </span>
-            </div>
-          </>
-        )}
+              {lastRun?.error && (
+                <p className="error" role="alert">
+                  {lastRun.error}
+                </p>
+              )}
+              <div className="flex flex-wrap gap-2 items-center">
+                <button
+                  className="btn btn-primary btn-sm"
+                  disabled={syncing || syncStatus.running}
+                  onClick={() => void runSync()}
+                >
+                  {syncing || syncStatus.running ? <span className="loading loading-spinner loading-xs" /> : 'Sync from AD'}
+                </button>
+                <span className="hint">
+                  imports the whole domain so you can grant claims before a user&apos;s first login
+                </span>
+              </div>
+            </>
+          )}
+        </div>
       </div>
 
-      <div className="row">
+      <div className="flex flex-wrap gap-2 items-center">
         <input
+          className="input input-bordered input-sm w-64"
           placeholder="search username / email / name"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           aria-label="search users"
         />
         {search && (
-          <button className="link" onClick={() => setSearch('')}>
+          <button className="btn btn-ghost btn-xs" onClick={() => setSearch('')}>
             clear
           </button>
         )}
-        <span role="group" aria-label="filter by source">
+        <div className="join" role="group" aria-label="filter by source">
           {([['', 'All'], ['ad', 'AD'], ['local', 'Local']] as const).map(([value, label]) => (
             <button
               key={value || 'all'}
-              className={source === value ? '' : 'link'}
+              className={`join-item btn btn-sm ${source === value ? 'btn-primary' : 'btn-ghost'}`}
               aria-pressed={source === value}
               onClick={() => {
                 setSource(value);
@@ -302,25 +319,30 @@ export function UsersPage() {
               {label}
             </button>
           ))}
-        </span>
-        <button onClick={() => { setShowCreate(!showCreate); setFormError(null); }} aria-expanded={showCreate}>
+        </div>
+        <button
+          className="btn btn-secondary btn-sm"
+          onClick={() => { setShowCreate(!showCreate); setFormError(null); }}
+          aria-expanded={showCreate}
+        >
           + Create user
         </button>
       </div>
 
       {checked.size > 0 && (
-        <div className="row" role="region" aria-label="bulk grant">
-          <strong>{checked.size} selected</strong>
+        <div className="flex flex-wrap gap-2 items-center" role="region" aria-label="bulk grant">
+          <span className="badge badge-primary">{checked.size} selected</span>
           <input
+            className="input input-bordered input-sm w-72"
             placeholder="claim key for all selected, e.g. inventory or inventory.products"
             value={bulkKey}
             onChange={(e) => setBulkKey(e.target.value)}
             aria-label="bulk claim key"
           />
-          <button disabled={busy || !bulkKey.trim()} onClick={() => void bulkGrant()}>
+          <button className="btn btn-primary btn-sm" disabled={busy || !bulkKey.trim()} onClick={() => void bulkGrant()}>
             Grant to selected
           </button>
-          <button className="link" onClick={() => setChecked(new Set())}>
+          <button className="btn btn-ghost btn-xs" onClick={() => setChecked(new Set())}>
             clear selection
           </button>
         </div>
@@ -328,237 +350,248 @@ export function UsersPage() {
 
       {showCreate && (
         <form
-          className="drawer"
+          className="card bg-base-100 shadow-sm"
           onSubmit={(e) => { e.preventDefault(); void createUser(); }}
           aria-label="create user"
         >
-          <h3>
-            Create local user{' '}
-            <button type="button" className="link" onClick={() => setShowCreate(false)}>close</button>
-          </h3>
-          <p className="hint">
-            local (non-AD) account — the user must choose their own password at first login (must-change-password)
-          </p>
-          <div className="row">
-            <label>
-              Username *
-              <input
-                value={form.username}
-                onChange={(e) => setForm({ ...form, username: e.target.value })}
-                placeholder="jsmith"
-                autoComplete="off"
-                required
-                minLength={3}
-                maxLength={100}
-              />
-            </label>
-            <label>
-              Temporary password *
-              <input
-                type="password"
-                value={form.password}
-                onChange={(e) => setForm({ ...form, password: e.target.value })}
-                placeholder="10+ characters"
-                autoComplete="new-password"
-                required
-                minLength={10}
-                maxLength={128}
-              />
-            </label>
-          </div>
-          <div className="row">
-            <label>
-              Email
-              <input
-                type="email"
-                value={form.email}
-                onChange={(e) => setForm({ ...form, email: e.target.value })}
-                placeholder="jsmith@corp.local"
-                autoComplete="off"
-              />
-            </label>
-            <label>
-              Display name
-              <input
-                value={form.displayName}
-                onChange={(e) => setForm({ ...form, displayName: e.target.value })}
-                placeholder="John Smith"
-                autoComplete="off"
-              />
-            </label>
-          </div>
-          {formError && (
-            <p className="error" role="alert">
-              {formError}
+          <div className="card-body p-4 gap-3">
+            <h3 className="font-semibold flex items-center gap-2">
+              Create local user
+              <button type="button" className="btn btn-ghost btn-xs" onClick={() => setShowCreate(false)}>close</button>
+            </h3>
+            <p className="hint">
+              local (non-AD) account — the user must choose their own password at first login (must-change-password)
             </p>
-          )}
-          <div className="row">
-            <button type="submit" disabled={busy || !form.username.trim() || !form.password}>
-              Create user
-            </button>
+            <div className="grid sm:grid-cols-2 gap-3">
+              <label className="form-control w-full">
+                <div className="label pb-1"><span className="label-text">Username *</span></div>
+                <input
+                  className="input input-bordered input-sm w-full"
+                  value={form.username}
+                  onChange={(e) => setForm({ ...form, username: e.target.value })}
+                  placeholder="jsmith"
+                  autoComplete="off"
+                  required
+                  minLength={3}
+                  maxLength={100}
+                />
+              </label>
+              <label className="form-control w-full">
+                <div className="label pb-1"><span className="label-text">Temporary password *</span></div>
+                <input
+                  className="input input-bordered input-sm w-full"
+                  type="password"
+                  value={form.password}
+                  onChange={(e) => setForm({ ...form, password: e.target.value })}
+                  placeholder="10+ characters"
+                  autoComplete="new-password"
+                  required
+                  minLength={10}
+                  maxLength={128}
+                />
+              </label>
+              <label className="form-control w-full">
+                <div className="label pb-1"><span className="label-text">Email</span></div>
+                <input
+                  className="input input-bordered input-sm w-full"
+                  type="email"
+                  value={form.email}
+                  onChange={(e) => setForm({ ...form, email: e.target.value })}
+                  placeholder="jsmith@corp.local"
+                  autoComplete="off"
+                />
+              </label>
+              <label className="form-control w-full">
+                <div className="label pb-1"><span className="label-text">Display name</span></div>
+                <input
+                  className="input input-bordered input-sm w-full"
+                  value={form.displayName}
+                  onChange={(e) => setForm({ ...form, displayName: e.target.value })}
+                  placeholder="John Smith"
+                  autoComplete="off"
+                />
+              </label>
+            </div>
+            {formError && (
+              <p className="error" role="alert">
+                {formError}
+              </p>
+            )}
+            <div>
+              <button className="btn btn-primary btn-sm" type="submit" disabled={busy || !form.username.trim() || !form.password}>
+                Create user
+              </button>
+            </div>
           </div>
         </form>
       )}
-      <table>
-        <thead>
-          <tr>
-            <th>
-              <input
-                type="checkbox"
-                aria-label="select all on page"
-                checked={allOnPageChecked}
-                onChange={toggleAllOnPage}
-              />
-            </th>
-            <th>Username</th>
-            <th>Source</th>
-            <th>Display name</th>
-            <th>Status</th>
-          </tr>
-        </thead>
-        <tbody>
-          {users.map((u) => (
-            <tr key={u.id} className={selected?.id === u.id ? 'active' : ''} onClick={() => void openUser(u.id)}>
-              <td onClick={(e) => e.stopPropagation()}>
+      <div className="overflow-x-auto rounded-box border border-base-300 bg-base-100">
+        <table className="table table-sm">
+          <thead>
+            <tr>
+              <th>
                 <input
                   type="checkbox"
-                  aria-label={`select ${u.username}`}
-                  checked={checked.has(u.id)}
-                  onChange={() => toggleChecked(u.id)}
+                  className="checkbox checkbox-xs"
+                  aria-label="select all on page"
+                  checked={allOnPageChecked}
+                  onChange={toggleAllOnPage}
                 />
-              </td>
-              <td>{u.username}</td>
-              <td>{u.source}</td>
-              <td>{u.displayName ?? '—'}</td>
-              <td>
-                {u.status}
-                {u.source === 'ad' && u.adEnabled === false && (
-                  <span className="badge badge-catalog-retired"> · disabled in AD</span>
-                )}
-              </td>
+              </th>
+              <th>Username</th>
+              <th>Source</th>
+              <th>Display name</th>
+              <th>Status</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {users.map((u) => (
+              <tr key={u.id} className={selected?.id === u.id ? 'bg-primary/10 hover' : 'hover'} onClick={() => void openUser(u.id)}>
+                <td onClick={(e) => e.stopPropagation()}>
+                  <input
+                    type="checkbox"
+                    className="checkbox checkbox-xs"
+                    aria-label={`select ${u.username}`}
+                    checked={checked.has(u.id)}
+                    onChange={() => toggleChecked(u.id)}
+                  />
+                </td>
+                <td className="font-medium">{u.username}</td>
+                <td>{u.source}</td>
+                <td>{u.displayName ?? '—'}</td>
+                <td>
+                  <span className={`badge badge-sm ${u.status === 'active' ? 'badge-success' : 'badge-ghost'}`}>{u.status}</span>
+                  {u.source === 'ad' && u.adEnabled === false && (
+                    <span className="badge badge-error badge-sm ml-1">disabled in AD</span>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
       {users.length === 0 && <p className="meta">{search ? `no users match "${search}"` : 'no users'}</p>}
 
-      <div className="row" role="navigation" aria-label="users pagination">
-        <button className="link" disabled={page <= 1} onClick={() => void load({ page: page - 1 })}>
-          ‹ prev
+      <div className="join" role="navigation" aria-label="users pagination">
+        <button className="join-item btn btn-sm" disabled={page <= 1} onClick={() => void load({ page: page - 1 })}>
+          « prev
         </button>
-        <span className="meta">
+        <button className="join-item btn btn-sm btn-disabled">
           page {page} / {pageCount}
-        </span>
-        <button className="link" disabled={page >= pageCount} onClick={() => void load({ page: page + 1 })}>
-          next ›
+        </button>
+        <button className="join-item btn btn-sm" disabled={page >= pageCount} onClick={() => void load({ page: page + 1 })}>
+          next »
         </button>
       </div>
 
       {selected && (
-        <div className="drawer">
-          <h3>
-            {selected.username} <button className="link" onClick={() => setSelected(null)}>close</button>
-          </h3>
-          <p>
-            {selected.email ?? 'no email'} · created {new Date(selected.createdAt).toLocaleDateString()}
-          </p>
-          <p className="meta">
-            {selected.source === 'ad' ? (
-              <>
-                AD account · objectSid <code>{selected.externalId ?? 'unknown'}</code>
-                {selected.adSyncedAt ? ` · last synced ${new Date(selected.adSyncedAt).toLocaleString()}` : ' · not in a sync yet'}
-                {selected.adEnabled === false && (
-                  <>
-                    {' '}
-                    <span className="badge badge-catalog-retired">disabled in AD</span>
-                  </>
-                )}
-              </>
-            ) : (
-              'local account — password managed here'
-            )}
-          </p>
-          <p className="hint">
-            direct grants live on the user until revoked — directory group claims are governed by group rules
-            (Security page)
-          </p>
-          <div className="row">
-            <input
-              placeholder="claim key, e.g. inventory.products.list"
-              value={claimKey}
-              onChange={(e) => setClaimKey(e.target.value)}
-            />
-            <button disabled={busy || !claimKey.trim()} onClick={() => void grant()}>Grant</button>
-            <button
-              className="danger"
-              disabled={busy || !claimKey.trim()}
-              onClick={() =>
-                void api
-                  .revokeClaim(selected.id, claimKey.trim())
-                  .then(() => {
-                    toast(`revoked ${claimKey.trim()}`, 'ok');
-                    setClaimKey('');
-                    return api.effectiveClaims(selected.id).catch(() => null);
-                  })
-                  .then((eff) => { if (eff) setEffective(eff); })
-                  .catch((e) => toast(String(e), 'error'))
-              }
-            >
-              Revoke this key
-            </button>
-          </div>
-          <p className="hint">keys: service · service.controller · full service.controller.action (must be in the approved catalog)</p>
+        <div className="card bg-base-100 shadow-sm">
+          <div className="card-body p-4 gap-3">
+            <h3 className="font-semibold text-lg flex items-center gap-2">
+              {selected.username}
+              <button className="btn btn-ghost btn-xs" onClick={() => setSelected(null)}>close</button>
+            </h3>
+            <p className="meta">
+              {selected.email ?? 'no email'} · created {new Date(selected.createdAt).toLocaleDateString()}
+            </p>
+            <p className="meta">
+              {selected.source === 'ad' ? (
+                <>
+                  AD account · objectSid <code className="kbd kbd-sm">{selected.externalId ?? 'unknown'}</code>
+                  {selected.adSyncedAt ? ` · last synced ${new Date(selected.adSyncedAt).toLocaleString()}` : ' · not in a sync yet'}
+                  {selected.adEnabled === false && (
+                    <span className="badge badge-error badge-sm ml-1">disabled in AD</span>
+                  )}
+                </>
+              ) : (
+                'local account — password managed here'
+              )}
+            </p>
+            <p className="hint">
+              direct grants live on the user until revoked — directory group claims are governed by group rules
+              (Security page)
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <input
+                className="input input-bordered input-sm w-64"
+                placeholder="claim key, e.g. inventory.products.list"
+                value={claimKey}
+                onChange={(e) => setClaimKey(e.target.value)}
+              />
+              <button className="btn btn-primary btn-sm" disabled={busy || !claimKey.trim()} onClick={() => void grant()}>Grant</button>
+              <button
+                className="btn btn-error btn-outline btn-sm"
+                disabled={busy || !claimKey.trim()}
+                onClick={() =>
+                  void api
+                    .revokeClaim(selected.id, claimKey.trim())
+                    .then(() => {
+                      toast(`revoked ${claimKey.trim()}`, 'ok');
+                      setClaimKey('');
+                      return api.effectiveClaims(selected.id).catch(() => null);
+                    })
+                    .then((eff) => { if (eff) setEffective(eff); })
+                    .catch((e) => toast(String(e), 'error'))
+                }
+              >
+                Revoke this key
+              </button>
+            </div>
+            <p className="hint">keys: service · service.controller · full service.controller.action (must be in the approved catalog)</p>
 
-          <h4>Effective permissions</h4>
-          {effective === null ? (
-            <p className="hint">loading…</p>
-          ) : effective.grants.length === 0 ? (
-            <p className="hint">no grants — this user has no claims at their next token</p>
-          ) : (
-            <table className="compact">
-              <thead>
-                <tr>
-                  <th>Claim</th>
-                  <th>Source</th>
-                  <th>Catalog</th>
-                  <th>Granted by</th>
-                </tr>
-              </thead>
-              <tbody>
-                {effective.grants.map((g) => (
-                  <tr key={g.claimKey}>
-                    <td>
-                      <code>{g.claimKey}</code>
-                      {g.claimKey.split('.').length < 3 && (
-                        <span className="hint"> · wildcard (covers future actions)</span>
-                      )}
-                    </td>
-                    <td>
-                      <span className={`badge badge-${g.provenance}`}>
-                        {g.provenance === 'group-rule' ? 'AD group' : g.provenance === 'broker' ? g.grantedBy : 'admin'}
-                      </span>
-                    </td>
-                    <td>
-                      {g.claimKey.split('.').length < 3 ? (
-                        <span className="hint">n/a (namespace)</span>
-                      ) : (
-                        <span className={`badge badge-catalog-${g.catalogStatus}`}>{g.catalogStatus}</span>
-                      )}
-                    </td>
-                    <td className="hint">{g.reason ?? '—'}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-          <div className="row">
-            <button
-              className="danger"
-              disabled={busy}
-              onClick={() => void api.revokeAllSessions(selected.id).then(() => toast('all sessions revoked — every device logged out', 'ok')).catch((e) => toast(String(e), 'error'))}
-            >
-              Revoke all sessions
-            </button>
+            <h4 className="font-semibold mt-2">Effective permissions</h4>
+            {effective === null ? (
+              <p className="hint">loading…</p>
+            ) : effective.grants.length === 0 ? (
+              <p className="hint">no grants — this user has no claims at their next token</p>
+            ) : (
+              <div className="overflow-x-auto rounded-box border border-base-300">
+                <table className="table table-sm">
+                  <thead>
+                    <tr>
+                      <th>Claim</th>
+                      <th>Source</th>
+                      <th>Catalog</th>
+                      <th>Granted by</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {effective.grants.map((g) => (
+                      <tr key={g.claimKey}>
+                        <td>
+                          <code className="kbd kbd-sm">{g.claimKey}</code>
+                          {g.claimKey.split('.').length < 3 && (
+                            <span className="hint"> · wildcard (covers future actions)</span>
+                          )}
+                        </td>
+                        <td>
+                          <span className={`badge badge-sm ${PROV_TONE[g.provenance] ?? 'badge-ghost'}`}>
+                            {g.provenance === 'group-rule' ? 'AD group' : g.provenance === 'broker' ? g.grantedBy : 'admin'}
+                          </span>
+                        </td>
+                        <td>
+                          {g.claimKey.split('.').length < 3 ? (
+                            <span className="hint">n/a (namespace)</span>
+                          ) : (
+                            <span className={`badge badge-sm ${CATALOG_TONE[g.catalogStatus] ?? 'badge-ghost'}`}>{g.catalogStatus}</span>
+                          )}
+                        </td>
+                        <td className="hint">{g.reason ?? '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            <div>
+              <button
+                className="btn btn-error btn-sm"
+                disabled={busy}
+                onClick={() => void api.revokeAllSessions(selected.id).then(() => toast('all sessions revoked — every device logged out', 'ok')).catch((e) => toast(String(e), 'error'))}
+              >
+                Revoke all sessions
+              </button>
+            </div>
           </div>
         </div>
       )}

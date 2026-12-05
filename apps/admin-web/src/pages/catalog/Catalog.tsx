@@ -72,76 +72,77 @@ export function CatalogPage() {
   }
 
   return (
-    <section>
-      <h2>Claim catalog</h2>
+    <section className="flex flex-col gap-4">
+      <h2 className="text-xl font-bold">Claim catalog</h2>
       {error && (
         <p className="error" role="alert">
-          {error} <button onClick={() => setError(null)}>×</button>
+          {error} <button className="btn btn-ghost btn-xs" onClick={() => setError(null)}>×</button>
         </p>
       )}
       {notice && <p className="ok" role="status">{notice}</p>}
-      <table>
-        <thead>
-          <tr>
-            <th>Service</th>
-            <th>Controller</th>
-            <th>Actions</th>
-            <th></th>
-          </tr>
-        </thead>
-        <tbody>
-          {tree.map((svc) => (
-            <tr key={svc.service}>
-              <td>
-                <code>{svc.service}</code>
-              </td>
-              <td>
-                {svc.controllers.map((c) => (
-                  <div key={c.controller}>{c.controller}</div>
-                ))}
-              </td>
-              <td>
-                {svc.controllers.map((c) => (
-                  <div key={c.controller}>
-                    {c.actions.map((a) => (
-                      <span key={a} className="badge active" style={{ marginRight: '0.35rem', display: 'inline-block', marginBottom: '0.25rem' }}>
-                        {a}
-                      </span>
-                    ))}
-                  </div>
-                ))}
-              </td>
-              <td>
-                {svc.controllers.flatMap((c) =>
-                  c.actions.map((a) => (
-                    <button
-                      key={`${c.controller}.${a}`}
-                      disabled={busy}
-                      className="danger"
-                      style={{ display: 'block', marginBottom: '0.25rem' }}
-                      onClick={() => void retire(`${svc.service}.${c.controller}.${a}`)}
-                    >
-                      retire {a}
-                    </button>
-                  )),
-                )}
-              </td>
-            </tr>
-          ))}
-          {tree.length === 0 && (
+      <div className="overflow-x-auto rounded-box border border-base-300 bg-base-100">
+        <table className="table table-sm">
+          <thead>
             <tr>
-              <td colSpan={4} className="meta">
-                empty catalog
-              </td>
+              <th>Service</th>
+              <th>Controller</th>
+              <th>Actions</th>
+              <th></th>
             </tr>
-          )}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {tree.map((svc) => (
+              <tr key={svc.service} className="hover">
+                <td>
+                  <code className="kbd kbd-sm">{svc.service}</code>
+                </td>
+                <td>
+                  {svc.controllers.map((c) => (
+                    <div key={c.controller}>{c.controller}</div>
+                  ))}
+                </td>
+                <td>
+                  {svc.controllers.map((c) => (
+                    <div key={c.controller} className="flex flex-wrap gap-1 mb-1">
+                      {c.actions.map((a) => (
+                        <span key={a} className="badge badge-success badge-sm">
+                          {a}
+                        </span>
+                      ))}
+                    </div>
+                  ))}
+                </td>
+                <td>
+                  {svc.controllers.flatMap((c) =>
+                    c.actions.map((a) => (
+                      <button
+                        key={`${c.controller}.${a}`}
+                        className="btn btn-error btn-outline btn-xs block mb-1"
+                        disabled={busy}
+                        onClick={() => void retire(`${svc.service}.${c.controller}.${a}`)}
+                      >
+                        retire {a}
+                      </button>
+                    )),
+                  )}
+                </td>
+              </tr>
+            ))}
+            {tree.length === 0 && (
+              <tr>
+                <td colSpan={4} className="meta">
+                  empty catalog
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
 
-      <div className="row">
-        <input placeholder="key: service.controller.action" value={key} onChange={(e) => setKey(e.target.value)} />
-        <input placeholder="title" value={title} onChange={(e) => setTitle(e.target.value)} />
-        <button disabled={busy || !key.trim() || !title.trim()} onClick={() => void register()}>
+      <div className="flex flex-wrap gap-2 items-center">
+        <input className="input input-bordered input-sm w-64" placeholder="key: service.controller.action" value={key} onChange={(e) => setKey(e.target.value)} />
+        <input className="input input-bordered input-sm w-48" placeholder="title" value={title} onChange={(e) => setTitle(e.target.value)} />
+        <button className="btn btn-primary btn-sm" disabled={busy || !key.trim() || !title.trim()} onClick={() => void register()}>
           Register
         </button>
       </div>
