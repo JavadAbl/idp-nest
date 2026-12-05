@@ -33,7 +33,7 @@ curl -s -b "$JAR" -c "$JAR" -o /dev/null "$INTERACTION"
 SUBMIT=$(curl -s -b "$JAR" -c "$JAR" -o /dev/null -w '%{http_code} %{redirect_url}' -X POST "$INTERACTION" \
   -H 'content-type: application/x-www-form-urlencoded' \
   --data-urlencode "username=admin" \
-  --data-urlencode "password=admin-password-123")
+  --data-urlencode "password=${IDP_ADMIN_PASSWORD:-admin}")
 CODE3=${SUBMIT%% *}; LOC=${SUBMIT#* }
 [[ "$CODE3" == "303" ]] || { echo "FAIL submit: $SUBMIT"; exit 1; }
 echo "   → resume at ${LOC%%\?*}"

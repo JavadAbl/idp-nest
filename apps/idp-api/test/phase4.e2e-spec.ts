@@ -22,6 +22,10 @@ const IDP = 'http://localhost:3000';
 const REDIRECT = 'http://localhost:4000/callback';
 const RESOURCE = 'http://localhost:3000/rs/inventory';
 
+// The seeded admin credential (apps/idp-api/.env IDP_ADMIN_PASSWORD). These
+// suites run against the shared dev.db, so they must track the seed's default.
+const ADMIN_PASSWORD = process.env.IDP_ADMIN_PASSWORD ?? 'admin';
+
 /** Deterministic PKCE pair so the code exchange actually succeeds. */
 function pkcePair(): { verifier: string; challenge: string } {
   const verifier = 'phase4-e2e-verifier-0123456789abcdefghijklmnopqrstuvwxyz0123456789';
@@ -120,7 +124,7 @@ describe('IdP Phase 4 (e2e)', () => {
 
     const res = await request(app.getHttpServer())
       .post('/api/auth/dev-admin-token')
-      .send({ username: 'admin', password: 'admin-password-123' });
+      .send({ username: 'admin', password: ADMIN_PASSWORD });
     adminToken = res.body.token as string;
 
     // Idempotency: clean rules, jdoe's group-rule grants, audit trail — and
@@ -215,7 +219,7 @@ describe('IdP Phase 4 (e2e)', () => {
   // ── 2) Revoke sweeps refresh tokens (docs/05 failed refresh) ──
 
   it('session revoke: grant sweep means the refresh token dies with it', async () => {
-    const login = await interactionLogin('admin', 'admin-password-123', { offline: true });
+    const login = await interactionLogin('admin', ADMIN_PASSWORD, { offline: true });
     expect(login.status).toBe(200);
     expect(login.tokens?.refresh_token).toBeTruthy();
     const refreshToken = login.tokens!.refresh_token!;
@@ -258,7 +262,7 @@ describe('IdP Phase 4 (e2e)', () => {
   // ── 2b) Refresh-token replay detection (docs/08) ──────────
 
   it('replaying a rotated refresh token revokes the family and is audited + alerted', async () => {
-    const login = await interactionLogin('admin', 'admin-password-123', { offline: true });
+    const login = await interactionLogin('admin', ADMIN_PASSWORD, { offline: true });
     expect(login.status).toBe(200);
     const original = login.tokens!.refresh_token!;
 
@@ -324,7 +328,7 @@ describe('IdP Phase 4 (e2e)', () => {
   // ── 4) Session views: enriched + who's online ──────────────
 
   it('session list is enriched (user + device) and /online groups by user', async () => {
-    const login = await interactionLogin('admin', 'admin-password-123', {
+    const login = await interactionLogin('admin', ADMIN_PASSWORD, {
       userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
     });
     expect(login.status).toBe(200);
@@ -367,7 +371,7 @@ describe('IdP Phase 4 (e2e)', () => {
     await agent.get(interactionUrl.pathname + interactionUrl.search);
     const submit = await agent
       .post(interactionUrl.pathname + interactionUrl.search)
-      .send({ username: 'admin', password: 'admin-password-123' });
+      .send({ username: 'admin', password: ADMIN_PASSWORD });
     expect(submit.status).toBe(303);
     const resumeUrl = new URL(submit.headers.location, IDP);
     const resume = await agent.get(resumeUrl.pathname + resumeUrl.search);
@@ -413,7 +417,7 @@ describe('IdP Phase 4 (e2e)', () => {
     }
 
     // Locked: even the CORRECT password is rejected (423 Locked).
-    const locked = await interactionLogin('admin', 'admin-password-123');
+    const locked = await interactionLogin('admin', ADMIN_PASSWORD);
     expect(locked.status).toBe(423);
 
     // A different username from the same ip is unaffected.

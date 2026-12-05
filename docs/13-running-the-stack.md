@@ -71,7 +71,7 @@ What the seed gives you — the credentials every doc and test assumes:
 
 | Credential | Value | Used for |
 | --- | --- | --- |
-| Local admin | `admin` / `admin-password-123` | console login, admin API |
+| Local admin | `admin` / `admin` | console login, admin API |
 | Fixture AD user | `jdoe` / `domain-password-123` | dev identity source (IDENTITY_DEV_MODE=true) |
 | OIDC clients | `demo-service`, `hr-portal`, `admin-console` | client services + console login |
 
@@ -97,7 +97,7 @@ Admin API bootstrap in dev (no browser needed — 30-min admin JWT):
 ```bash
 curl -X POST http://localhost:3000/api/auth/dev-admin-token \
   -H 'content-type: application/json' \
-  -d '{"username":"admin","password":"admin-password-123"}'
+  -d '{"username":"admin","password":"admin"}'
 ```
 
 That endpoint exists **only** when `IDENTITY_DEV_MODE=true` — in prod the
@@ -113,7 +113,7 @@ npm run dev -w admin-web          # vite on http://localhost:5173
   (vite on :5173 must reach the IdP cross-origin; CORS allowed by
   `ADMIN_WEB_ORIGIN`, defaulting to `http://localhost:5173`).
 - The vite dev server proxies `/api` → `http://localhost:3000`.
-- Login: `admin` / `admin-password-123` directly, or "Sign in with SSO"
+- Login: `admin` / `admin` directly, or "Sign in with SSO"
   (full OIDC round-trip through the IdP's `/interaction` login page).
 - Swagger of the API the console drives: http://localhost:3000/api-json.
 

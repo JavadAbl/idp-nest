@@ -42,6 +42,9 @@ const { BrokerDriverToken, CatalogScannerService, IamGuard, startIamCatalogSync 
 const IDP = 'http://localhost:3000';
 const DEMO_PORT = 4000;
 const DEMO = `http://localhost:${DEMO_PORT}`;
+// The seeded admin credential (apps/idp-api/.env IDP_ADMIN_PASSWORD). This
+// suite runs against the shared dev.db, so it must track the seed's default.
+const ADMIN_PASSWORD = process.env.IDP_ADMIN_PASSWORD ?? 'admin';
 
 /** Tap the IdP's outbound broker stream (its own e2e uses the same API). */
 function brokerSubscribeOutbound(
@@ -77,7 +80,7 @@ describe('inventory-demo ⇄ IdP (full-stack e2e)', () => {
     adminId = admin!.id;
     const res = await request(idp.getHttpServer())
       .post('/api/auth/dev-admin-token')
-      .send({ username: 'admin', password: 'admin-password-123' });
+      .send({ username: 'admin', password: ADMIN_PASSWORD });
     adminToken = res.body.token as string;
 
     // ── Demo (compiled app) with the bridge driver injected ─────
@@ -237,7 +240,7 @@ describe('inventory-demo ⇄ IdP (full-stack e2e)', () => {
 
     const submit = await agent
       .post(interactionUrl.pathname + interactionUrl.search)
-      .send({ username: 'admin', password: 'admin-password-123' });
+      .send({ username: 'admin', password: ADMIN_PASSWORD });
     expect(submit.status).toBe(303);
     const resumeUrl = new URL(submit.headers.location, IDP);
 
@@ -372,7 +375,7 @@ describe('inventory-demo ⇄ IdP (full-stack e2e)', () => {
     await agent.get(interactionUrl.pathname + interactionUrl.search);
     const submit = await agent
       .post(interactionUrl.pathname + interactionUrl.search)
-      .send({ username: 'admin', password: 'admin-password-123' });
+      .send({ username: 'admin', password: ADMIN_PASSWORD });
     const resumeUrl = new URL(submit.headers.location, IDP);
     const resumeRes = await agent.get(resumeUrl.pathname + resumeUrl.search);
     const callbackUrl = new URL(resumeRes.headers.location, DEMO);
@@ -412,7 +415,7 @@ describe('inventory-demo ⇄ IdP (full-stack e2e)', () => {
     await agent.get(interactionUrl.pathname + interactionUrl.search);
     const submit = await agent
       .post(interactionUrl.pathname + interactionUrl.search)
-      .send({ username: 'admin', password: 'admin-password-123' });
+      .send({ username: 'admin', password: ADMIN_PASSWORD });
     const resumeUrl = new URL(submit.headers.location, IDP);
     const resumeRes = await agent.get(resumeUrl.pathname + resumeUrl.search);
     const callbackUrl = new URL(resumeRes.headers.location, DEMO);

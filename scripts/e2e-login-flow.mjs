@@ -20,7 +20,7 @@ const CLIENT_SECRET = 'demo-secret';
 const REDIRECT_URI = 'http://localhost:4000/callback';
 const RESOURCE = 'http://localhost:3000/rs/inventory';
 const USERNAME = 'admin';
-const PASSWORD = 'admin-password-123';
+const PASSWORD = process.env.IDP_ADMIN_PASSWORD ?? 'admin';
 
 const jar = new Map(); // cookie jar (name → value)
 

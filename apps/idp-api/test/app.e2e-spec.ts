@@ -15,6 +15,10 @@ import { BrokerDriverToken } from '#common/infrastructure/broker/broker.driver.j
 // THE REAL SDK — the workspace package client services will consume.
 import { signEnvelope as sdkSignEnvelope } from '@idp/iam-sdk';
 
+// The seeded admin credential (apps/idp-api/.env IDP_ADMIN_PASSWORD). These
+// suites run against the shared dev.db, so they must track the seed's default.
+const ADMIN_PASSWORD = process.env.IDP_ADMIN_PASSWORD ?? 'admin';
+
 describe('IdP (e2e)', () => {
   let app: INestApplication<App>;
   let prisma: PrismaProvider;
@@ -48,7 +52,7 @@ describe('IdP (e2e)', () => {
     adminId = admin!.id;
     const res = await request(app.getHttpServer())
       .post('/api/auth/dev-admin-token')
-      .send({ username: 'admin', password: 'admin-password-123' });
+      .send({ username: 'admin', password: ADMIN_PASSWORD });
     adminToken = res.body.token as string;
   });
 
@@ -387,7 +391,7 @@ describe('IdP (e2e)', () => {
     });
     const res = await request(app.getHttpServer())
       .post('/api/auth/dev-admin-token')
-      .send({ username: 'admin', password: 'admin-password-123' });
+      .send({ username: 'admin', password: ADMIN_PASSWORD });
     // Token without sid still works (dev tokens carry none); with sid minted
     // via the OIDC flow the revoke kills it. Here we revoke and assert the
     // registry row flipped — the guard path is covered by the 204 above.

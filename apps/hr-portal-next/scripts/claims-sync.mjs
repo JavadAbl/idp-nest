@@ -17,7 +17,7 @@
 const IDP = process.env.IDP_ISSUER ?? 'http://localhost:3000';
 const PORTAL = process.env.PORTAL_URL ?? 'http://localhost:4100';
 const ADMIN_USER = process.env.IDP_ADMIN_USERNAME ?? 'admin';
-const ADMIN_PASS = process.env.IDP_ADMIN_PASSWORD ?? 'admin-password-123';
+const ADMIN_PASS = process.env.IDP_ADMIN_PASSWORD ?? 'admin';
 const TEST_USER = process.env.TEST_USERNAME ?? 'jdoe';
 const TEST_PASS = process.env.TEST_PASSWORD ?? 'domain-password-123';
 const CLAIM = 'hr.employees.list';

@@ -103,7 +103,7 @@ cp apps/idp-api/.env.example apps/idp-api/.env   # IDENTITY_DEV_MODE=true → fi
 cd apps/idp-api
 node scripts/generate-jwks.mjs                   # writes jwks.json (git-ignored)
 npx prisma db push --accept-data-loss            # creates dev.db (SQLite)
-npx tsx prisma/seed.ts                           # admin/admin-password-123 + demo client + catalog
+npx tsx prisma/seed.ts                           # admin/admin + demo client + catalog
 cd ../..
 npm run build && npm run start:prod -w @idp/idp-api   # or: npm run dev -w @idp/idp-api
 node scripts/e2e-login-flow.mjs                       # full OIDC round-trip check
