@@ -25,6 +25,13 @@ model User {
   displayName String?
   status      String    @default("active") // active | disabled
   createdBy   String?
+  /// AD account state as last seen by a directory sync: false = disabled in AD
+  /// or gone from the directory. Login requires status='active' AND adEnabled —
+  /// the two are deliberately separate so an admin-disabled AD user is not
+  /// silently re-enabled by the next sync, and vice versa (docs/03).
+  adEnabled   Boolean   @default(true)
+  /// Last sync run that observed this user in the directory.
+  adSyncedAt  DateTime?
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 
@@ -33,6 +40,30 @@ model User {
   sessions        Session[]
 
   @@unique([source, externalId])
+  @@index([source, status])
+  @@index([source, adSyncedAt])
+}
+
+/// One directory import run (docs/03). The admin console reads the latest row
+/// to show "last synced at + what changed"; history gives an audit trail of
+/// how the user table grew.
+model AdSyncRun {
+  id         String    @id @default(cuid())
+  trigger    String // manual | schedule | startup
+  status     String    @default("running") // running | success | failed
+  startedAt  DateTime  @default(now())
+  finishedAt DateTime?
+  created    Int       @default(0)
+  updated    Int       @default(0)
+  disabled   Int       @default(0) // AD-disabled or vanished → adEnabled=false
+  reenabled  Int       @default(0) // back in the directory with the flag cleared
+  /// Rows re-keyed to a new objectSid because the AD account was deleted and
+  /// recreated (typical after rebuilding a dev DC — the domain SID changes).
+  rebound    Int       @default(0)
+  skipped    Int       @default(0) // username collisions etc. — never abort the run
+  error      String?
+
+  @@index([startedAt])
 }
 
 /// Credentials for source='local' users only. argon2id, never plaintext.
