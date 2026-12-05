@@ -1,6 +1,7 @@
 import { Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { REQUIRE_CLAIM_META } from '../require-claim.decorator.js';
+import { isValidBareClaim } from '../claims.js';
 import { IamBrokerService } from './broker.service.js';
 
 /** A route the scanner extracted — path + the claim its handler requires. */
@@ -15,6 +16,11 @@ export interface ScannedRoute {
  * every route this service exposes and publishes the derived catalog to
  * the IdP at bootstrap, then every CATALOG_HEARTBEAT_MS as a drift check.
  * Code and catalog can never drift — the decorator IS the catalog entry.
+ *
+ * The published form is BARE (`controller/action`): this service does not
+ * know or send its namespace. The IdP composes the qualified key from the
+ * verified client row, so a typo here can misname a controller but can never
+ * reach another service's namespace.
  *
  * Route discovery walks the Express router stack (Express 4: server._router,
  * Express 5: app.router), reading our metadata off each layer's handler —
@@ -64,11 +70,21 @@ export class CatalogScannerService implements OnApplicationBootstrap {
       | undefined;
   }
 
-  /** Dedupe to a catalog: one entry per distinct claim key. */
-  toCatalog(routes: ScannedRoute[] = this.scanned): Array<{ key: string; title?: string }> {
-    const seen = new Map<string, { key: string; title?: string }>();
+  /**
+   * Dedupe to a catalog: one entry per distinct BARE claim. A malformed
+   * decorator throws at bootstrap — publishing a claim the IdP will reject is
+   * worse than failing to start.
+   */
+  toCatalog(routes: ScannedRoute[] = this.scanned): Array<{ claim: string; title?: string }> {
+    const seen = new Map<string, { claim: string; title?: string }>();
     for (const r of routes) {
-      if (!seen.has(r.claim)) seen.set(r.claim, { key: r.claim, title: r.title ?? r.path });
+      if (!isValidBareClaim(r.claim)) {
+        throw new Error(
+          `@RequireClaim('${r.claim}') on route '${r.path}' is not 'controller/action' — ` +
+            `do not prefix the service name; the IdP supplies it`,
+        );
+      }
+      if (!seen.has(r.claim)) seen.set(r.claim, { claim: r.claim, title: r.title ?? r.path });
     }
     return [...seen.values()];
   }

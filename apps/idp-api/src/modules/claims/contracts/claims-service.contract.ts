@@ -21,48 +21,42 @@ export abstract class ClaimsServiceContract {
     reason?: string,
   ): Promise<{ granted: number; skipped: Array<{ userId: string; reason: string }> }>;
 
-  /** Full catalog tree for the admin UI. */
+  /** Full catalog tree for the admin UI (approved entries, with provenance). */
   abstract claimCatalogGetTree(): Promise<
-    Array<{ service: string; controllers: Array<{ controller: string; actions: string[] }> }>
+    Array<{
+      service: string;
+      controllers: Array<{
+        controller: string;
+        actions: Array<{ action: string; source: string }>;
+      }>;
+    }>
   >;
 
-  /** Catalog upsert (Phase 2: broker consumer calls this; seed uses it too). */
-  abstract claimCatalogUpsert(entries: Array<{ key: string; title?: string }>): Promise<void>;
+  /** Catalog upsert (admin console / seed). Registration makes a claim grantable. */
+  abstract claimCatalogUpsert(
+    entries: Array<{ key: string; title?: string }>,
+    registeredBy?: string,
+  ): Promise<void>;
 
   /**
-   * Broker catalog sync (docs/04 Event A): entries from a service's
-   * iam.claims.catalog.sync. New keys land status='pending' (admin approval
-   * workflow — broker rule 3); existing keys refresh title/syncedAt only.
+   * Reconcile a client's declared catalog (docs/04 Event A). `entries` carry
+   * keys already qualified by the consumer from the VERIFIED publisher
+   * identity. New keys become grantable immediately (no approval step);
+   * claims this client previously declared and no longer does are retired.
    */
   abstract claimsCatalogSync(
     service: string,
     entries: Array<{ key: string; title?: string }>,
-  ): Promise<{ created: number; refreshed: number }>;
+  ): Promise<{ created: number; refreshed: number; reopened: number; retired: number }>;
 
   /**
-   * Broker runtime binding (docs/04 Event B): a service grants claims inside
-   * its OWN namespace to a user (business-driven, e.g. "promoted to manager").
-   * grantedBy is recorded as 'svc:<service>' for provenance.
+   * Retire / un-retire a catalog entry. Retiring is the only status change
+   * an admin makes: entries are grantable on arrival, so there is nothing to
+   * approve.
    */
-  abstract claimsBrokerGrant(
-    service: string,
-    sub: string,
-    claimKeys: string[],
-    grantedBy: string,
-    reason?: string,
-  ): Promise<void>;
-
-  /**
-   * Admin approval workflow (docs/04 broker rule 3): pending entries from
-   * broker catalog sync land here until an admin approves them. Only
-   * approved entries appear in the tree / are grantable.
-   */
-  abstract claimCatalogListPending(): Promise<
-    Array<{ key: string; service: string; controller: string; action: string; title: string | null; syncedAt: Date }>
-  >;
   abstract claimCatalogSetStatus(
     key: string,
     status: 'approved' | 'retired',
-    approvedBy: string,
+    actor: string,
   ): Promise<void>;
 }

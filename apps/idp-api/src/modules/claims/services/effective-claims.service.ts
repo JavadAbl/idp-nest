@@ -5,7 +5,9 @@ import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.
  * Effective-permissions view (docs/04, admin UI Phase 2):
  * every grant of a user, joined with its catalog status (approved/retired/
  * pending/absent) and grouped by provenance — admin-granted, group-rule
- * (AD-driven), or svc:<service> (broker runtime binding).
+ * (AD-driven), or svc:<service> (LEGACY: services may no longer grant, so
+ * these rows only exist from before the console-only policy; kept for audit
+ * and surfaced as "service (legacy)" in the console).
  *
  * This is read-only aggregation over the same tables the login path uses;
  * the "effective" part comes from the grant rows themselves (group rules

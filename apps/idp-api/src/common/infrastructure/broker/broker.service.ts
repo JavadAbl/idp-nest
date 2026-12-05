@@ -3,6 +3,8 @@ import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.
 import {
   BrokerEnvelope,
   BrokerEventName,
+  DENIED_SERVICE_EVENTS,
+  PublisherIdentity,
   SERVICE_PUBLISHED_EVENTS,
   isEnvelopeFresh,
   verifyEnvelopeSignature,
@@ -39,7 +41,7 @@ export class BrokerService {
   ): Promise<void> {
     const envelope: BrokerEnvelope = {
       event,
-      service: null,
+      client: null, // null ⇒ IdP-emitted
       emittedAt: new Date().toISOString(),
       payload: payload as BrokerEnvelope['payload'],
     };
@@ -63,17 +65,36 @@ export class BrokerService {
   }
 
   /**
-   * Ingest a service-published event: verify signature, freshness, event
-   * allow-list, then hand to the registered consumer. Every decision is
-   * recorded in BrokerEvent (audit) before it is applied.
+   * Ingest a client-published event: verify signature, freshness, event
+   * allow-list, then hand to the registered consumer along with the VERIFIED
+   * publisher identity. Every decision is recorded in BrokerEvent (audit)
+   * before it is applied.
+   *
+   * `publisher` comes from the OidcClient row whose brokerKey verified the
+   * signature — that row, not the envelope, is the authority on the service
+   * namespace. Consumers use `publisher.serviceNamespace`; they must never
+   * derive a namespace from payload strings.
    */
-  async ingest(envelope: BrokerEnvelope, brokerKeyOfPublisher: string): Promise<void> {
+  async ingest(
+    envelope: BrokerEnvelope,
+    brokerKeyOfPublisher: string,
+    publisher: PublisherIdentity,
+  ): Promise<void> {
     const reject = async (error: string) => {
       await this.record('inbound', envelope, false, error);
-      this.logger.warn(`broker event rejected: ${error} (${envelope.event} from ${envelope.service})`);
+      this.logger.warn(`broker event rejected: ${error} (${envelope.event} from ${envelope.client})`);
     };
 
-    if (!envelope.event || !envelope.service) return reject('malformed envelope');
+    if (!envelope.event || !envelope.client) return reject('malformed envelope');
+    if (DENIED_SERVICE_EVENTS.includes(envelope.event)) {
+      // Policy (not a malformed message): services describe their catalog,
+      // the console decides who holds a claim. Loud on purpose — a client
+      // pushing this is either stale SDK or trying to self-grant.
+      this.logger.error(
+        `BROKER POLICY VIOLATION: '${envelope.client}' attempted '${envelope.event}' — services may not grant claims`,
+      );
+      return reject(`'${envelope.event}' is denied — claims are granted in the admin console only`);
+    }
     if (!SERVICE_PUBLISHED_EVENTS.includes(envelope.event)) {
       return reject(`services may not publish '${envelope.event}'`);
     }
@@ -84,7 +105,7 @@ export class BrokerService {
     if (!consumer) return reject('no consumer registered');
 
     try {
-      await consumer(envelope);
+      await consumer(envelope, publisher);
       await this.record('inbound', envelope, true, undefined);
     } catch (err) {
       await this.record('inbound', envelope, false, (err as Error).message);
@@ -93,9 +114,15 @@ export class BrokerService {
   }
 
   /** Consumers registered by IAM modules at bootstrap (see broker.module.ts). */
-  private readonly consumers = new Map<BrokerEventName, (env: BrokerEnvelope) => Promise<void>>();
+  private readonly consumers = new Map<
+    BrokerEventName,
+    (env: BrokerEnvelope, publisher: PublisherIdentity) => Promise<void>
+  >();
 
-  registerConsumer(event: BrokerEventName, consumer: (env: BrokerEnvelope) => Promise<void>): void {
+  registerConsumer(
+    event: BrokerEventName,
+    consumer: (env: BrokerEnvelope, publisher: PublisherIdentity) => Promise<void>,
+  ): void {
     this.consumers.set(event, consumer);
   }
 
@@ -115,15 +142,22 @@ export class BrokerService {
   }
 
   private async ingestWithKeyLookup(envelope: BrokerEnvelope): Promise<void> {
-    const client = envelope.service
-      ? await this.prisma.oidcClient.findUnique({ where: { serviceNamespace: envelope.service } })
+    // Resolve the publisher by its registered clientId. This row is the ONLY
+    // authority on the service namespace — the envelope carries no namespace
+    // for a client to spoof.
+    const client = envelope.client
+      ? await this.prisma.oidcClient.findUnique({ where: { clientId: envelope.client } })
       : null;
     if (!client?.brokerKey) {
-      await this.record('inbound', envelope, false, `unknown service or no broker key: ${envelope.service}`);
-      this.logger.warn(`broker event from unknown service '${envelope.service}' dropped`);
+      await this.record('inbound', envelope, false, `unknown client or no broker key: ${envelope.client}`);
+      this.logger.warn(`broker event from unknown client '${envelope.client}' dropped`);
       return;
     }
-    await this.ingest(envelope, client.brokerKey);
+    await this.ingest(envelope, client.brokerKey, {
+      clientId: client.clientId,
+      clientName: client.clientName,
+      serviceNamespace: client.serviceNamespace,
+    });
   }
 
   private async record(
@@ -137,7 +171,9 @@ export class BrokerService {
         data: {
           direction,
           event: envelope.event,
-          service: envelope.service,
+          // Audit column is named `service`; it records the publisher's
+          // clientId (the identity whose brokerKey signed the message).
+          service: envelope.client,
           consumed,
           error,
           payload: JSON.stringify({ emittedAt: envelope.emittedAt, payload: envelope.payload }),

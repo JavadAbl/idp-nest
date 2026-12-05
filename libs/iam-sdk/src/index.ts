@@ -1,10 +1,9 @@
-export { hasClaim, isValidClaimKey } from './claims.js';
+export { hasClaim, isValidClaimKey, isValidBareClaim, qualifyClaim } from './claims.js';
 export type {
   BrokerEventName,
   BrokerEnvelope,
   BrokerEventPayload,
   CatalogSyncPayload,
-  UserClaimsGrantedPayload,
   SessionRevokedPayload,
   UserClaimsUpdatedPayload,
 } from './envelope.js';
@@ -31,7 +30,7 @@ export { AmqpBrokerDriver } from './broker/amqp.driver.js';
 export { MemoryBrokerDriver } from './broker/memory.driver.js';
 export { CatalogScannerService } from './broker/catalog-scanner.service.js';
 export type { ScannedRoute } from './broker/catalog-scanner.service.js';
-export { IamSdkModule } from './iam-sdk.module.js';
+export { IamSdkModule, namespaceFromResource } from './iam-sdk.module.js';
 export type { IamSdkOptions } from './iam-sdk.module.js';
 export { startIamCatalogSync } from './iam-sdk.module.js';
 export { SHARED_DENY_LIST, SharedDenyListClient } from './shared-deny-list.client.js';

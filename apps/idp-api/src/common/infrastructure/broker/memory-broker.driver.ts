@@ -15,9 +15,9 @@ export class MemoryBrokerDriver implements BrokerDriver {
 
   async publish(envelope: BrokerEnvelope): Promise<void> {
     this.seen.push(envelope);
-    if (this.deliver && envelope.service !== null) {
-      // Only service-published events flow inbound; IdP-emitted events
-      // (service === null) are outbound by definition.
+    if (this.deliver && envelope.client !== null) {
+      // Only client-published events flow inbound; IdP-emitted events
+      // (client === null) are outbound by definition.
       await this.deliver(envelope).catch((err) => this.logger.warn(`delivery failed: ${err}`));
     }
   }

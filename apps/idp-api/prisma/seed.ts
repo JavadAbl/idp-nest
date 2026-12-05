@@ -126,7 +126,10 @@ async function seedCatalog() {
     const [service, controller, action] = entry.key.split('.');
     await prisma.claimCatalogEntry.upsert({
       where: { key: entry.key },
-      update: { title: entry.title, syncedAt: new Date() },
+      // The seed OWNS these keys: mark them 'seed' on refresh too, otherwise a
+      // row first created by a client's sync (source 'broker') would stay
+      // client-owned and reconciliation could retire a seeded claim.
+      update: { title: entry.title, syncedAt: new Date(), status: 'approved', source: 'seed' },
       create: {
         key: entry.key,
         service,
@@ -134,8 +137,11 @@ async function seedCatalog() {
         action,
         title: entry.title,
         status: 'approved',
-        approvedBy: 'seed',
-        approvedAt: new Date(),
+        // Seeded rows are not client-declared: a client's reconciliation may
+        // never retire them (it only owns source='broker' rows).
+        source: 'seed',
+        registeredBy: 'seed',
+        registeredAt: new Date(),
       },
     });
   }

@@ -3,40 +3,51 @@
  *
  * Every message on the broker is a signed envelope:
  *
- *   { event, service, emittedAt, payload, signature }
+ *   { event, client, emittedAt, payload, signature }
  *
  * - `signature` = HMAC-SHA256 over the canonical JSON of
- *   `{ event, service, emittedAt, payload }` with the publisher's broker key
- *   (OidcClient.brokerKey; services prove provenance before events apply).
- * - `service` is the PUBLISHER's namespace. Broker security rule 1
- *   (namespace ownership): a service may only register or grant claims
- *   inside its own `service.*` namespace — verified on every inbound event.
+ *   `{ event, client, emittedAt, payload }` with the publisher's broker key
+ *   (OidcClient.brokerKey; provenance is proven before events apply).
+ * - `client` is the publisher's registered `clientId` — NOT a namespace.
+ *   Clients never know or send a namespace: they declare what they expose
+ *   (`controller/action`) and the IdP composes the qualified key from the
+ *   service name on the verified OidcClient row. A client therefore cannot
+ *   reach another service's namespace even if it tries.
+ * - Services may NOT grant claims to users: `iam.user.claims.granted` is
+ *   denied (DENIED_SERVICE_EVENTS). Grants are made in the admin console.
  * - Events older than MAX_AGE are rejected (freshness), and duplicate
- *   (event, service, emittedAt) deliveries are tolerated — consumers are
+ *   (event, client, emittedAt) deliveries are tolerated — consumers are
  *   idempotent upserts.
  */
 
 export type BrokerEventName =
-  | 'iam.claims.catalog.sync' // service → IdP: "here is my claim catalog"
-  | 'iam.user.claims.granted' // service → IdP: business-driven binding
+  | 'iam.claims.catalog.sync' // client → IdP: "here is my claim catalog"
+  | 'iam.user.claims.granted' // RETIRED (see DENIED_SERVICE_EVENTS)
   | 'iam.session.revoked' // IdP → services: kill this sid's deny-cache entry
   | 'iam.user.claims.updated'; // IdP → services: flush cached profiles
 
 /** Inbound events a service may publish (verified against the broker key). */
 export const SERVICE_PUBLISHED_EVENTS: readonly BrokerEventName[] = [
   'iam.claims.catalog.sync',
-  'iam.user.claims.granted',
 ];
 
-export interface CatalogSyncPayload {
-  claims: Array<{ key: string; title?: string }>;
-}
+/**
+ * Events that used to be accepted but are now denied by policy. Grants are
+ * made in the admin console ONLY — a service may describe what claims EXIST
+ * (catalog sync), never who holds them. These names stay in the union and
+ * on the queue bindings on purpose: a legacy or compromised client that
+ * still publishes one gets a rejected BrokerEvent audit row instead of
+ * disappearing into an unroutable message.
+ */
+export const DENIED_SERVICE_EVENTS: readonly BrokerEventName[] = ['iam.user.claims.granted'];
 
-export interface UserClaimsGrantedPayload {
-  user: { sub: string };
-  claims: string[];
-  grantedBy: string;
-  reason?: string;
+/**
+ * A catalog sync payload carries BARE claims — `controller/action`, with no
+ * service prefix. The IdP prefixes each one with the publishing client's
+ * service name; see `qualifyClaim`.
+ */
+export interface CatalogSyncPayload {
+  claims: Array<{ claim: string; title?: string }>;
 }
 
 export interface SessionRevokedPayload {
@@ -50,17 +61,27 @@ export interface UserClaimsUpdatedPayload {
 
 export type BrokerEventPayload =
   | CatalogSyncPayload
-  | UserClaimsGrantedPayload
   | SessionRevokedPayload
   | UserClaimsUpdatedPayload;
 
 export interface BrokerEnvelope<T = BrokerEventPayload> {
   event: BrokerEventName;
-  /** Publisher's service namespace; null for IdP-emitted events. */
-  service: string | null;
+  /** Publisher's registered clientId; null for IdP-emitted events. */
+  client: string | null;
   emittedAt: string; // ISO-8601
   payload: T;
   signature?: string; // hex; required on the wire, omitted on IdP-internal calls
+}
+
+/**
+ * The verified publisher, resolved from the OidcClient row that owned the
+ * broker key used to check the signature. Consumers receive this alongside
+ * the envelope so they can trust the namespace instead of the payload.
+ */
+export interface PublisherIdentity {
+  clientId: string;
+  clientName: string;
+  serviceNamespace: string;
 }
 
 /** Events must be younger than this to be accepted (replay/freshness window). */
@@ -85,7 +106,7 @@ export function signEnvelope(
 ): string {
   const material = canonicalJson({
     event: envelope.event,
-    service: envelope.service,
+    client: envelope.client,
     emittedAt: envelope.emittedAt,
     payload: envelope.payload,
   });
@@ -100,7 +121,7 @@ export function verifyEnvelopeSignature(
   const expected = signEnvelope(
     {
       event: envelope.event,
-      service: envelope.service,
+      client: envelope.client,
       emittedAt: envelope.emittedAt,
       payload: envelope.payload,
     },
@@ -117,9 +138,4 @@ export function isEnvelopeFresh(envelope: BrokerEnvelope, now = Date.now()): boo
   const emitted = Date.parse(envelope.emittedAt);
   if (Number.isNaN(emitted)) return false;
   return now - emitted <= BROKER_MAX_AGE_MS;
-}
-
-/** Namespace ownership: every claim key in the payload must be `service.*`. */
-export function claimsBelongToNamespace(claims: string[], namespace: string): boolean {
-  return claims.every((key) => key === namespace || key.startsWith(`${namespace}.`));
 }

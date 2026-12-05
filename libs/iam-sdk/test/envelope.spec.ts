@@ -18,34 +18,35 @@ describe('sdk envelope (wire-compatible with the IdP broker)', () => {
   it('signs and verifies round-trip; wrong key fails', () => {
     const envelope: BrokerEnvelope = {
       event: 'iam.claims.catalog.sync',
-      service: 'inventory',
+      client: 'demo-service',
       emittedAt: new Date().toISOString(),
-      payload: { claims: [{ key: 'inventory.products.delete', title: 'Delete product' }] },
+      payload: { claims: [{ claim: 'products/delete', title: 'Delete product' }] },
     };
     envelope.signature = signEnvelope(envelope, 'service-key');
     expect(verifyEnvelopeSignature(envelope, 'service-key')).toBe(true);
     expect(verifyEnvelopeSignature(envelope, 'idp-key')).toBe(false);
   });
 
-  it('signature covers service + payload (escalation attempts fail)', () => {
+  it('signature covers client + payload (identity spoofing fails)', () => {
     const envelope: BrokerEnvelope = {
-      event: 'iam.user.claims.granted',
-      service: 'inventory',
+      event: 'iam.claims.catalog.sync',
+      client: 'demo-service',
       emittedAt: new Date().toISOString(),
-      payload: { user: { sub: 'u1' }, claims: ['inventory.products.create'], grantedBy: 'jdoe' },
+      payload: { claims: [{ claim: 'products/create' }] },
     };
     envelope.signature = signEnvelope(envelope, 'k');
-    expect(verifyEnvelopeSignature({ ...envelope, service: 'billing' }, 'k')).toBe(false);
+    // Claiming to be another registered client must invalidate the signature.
+    expect(verifyEnvelopeSignature({ ...envelope, client: 'hr-portal' }, 'k')).toBe(false);
     expect(
       verifyEnvelopeSignature(
-        { ...envelope, payload: { ...envelope.payload, claims: ['billing.*'] } },
+        { ...envelope, payload: { claims: [{ claim: 'invoices/pay' }] } },
         'k',
       ),
     ).toBe(false);
   });
 
   it('freshness window', () => {
-    const base = { event: 'iam.session.revoked' as const, service: null, payload: {} as never };
+    const base = { event: 'iam.session.revoked' as const, client: null, payload: {} as never };
     expect(isEnvelopeFresh({ ...base, emittedAt: new Date().toISOString() })).toBe(true);
     expect(
       isEnvelopeFresh({
@@ -62,9 +63,9 @@ describe('sdk envelope (wire-compatible with the IdP broker)', () => {
     // (fixed emittedAt, fixed key) must produce this exact hex signature.
     const envelope: BrokerEnvelope = {
       event: 'iam.claims.catalog.sync',
-      service: 'inventory',
+      client: 'demo-service',
       emittedAt: '2026-11-28T09:00:00.000Z',
-      payload: { claims: [{ key: 'inventory.products.list', title: 'View products' }] },
+      payload: { claims: [{ claim: 'products/list', title: 'View products' }] },
     };
     const signature = signEnvelope(envelope, 'cross-check-key');
     // Deterministic: same input ⇒ same output every run (no nonce/time drift).

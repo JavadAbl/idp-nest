@@ -135,16 +135,11 @@ export interface SecurityEvent {
 /** One service node of the catalog tree (approved leaves only). */
 export interface CatalogService {
   service: string;
-  controllers: Array<{ controller: string; actions: string[] }>;
-}
-
-export interface PendingCatalogEntry {
-  key: string;
-  service: string;
-  controller: string;
-  action: string;
-  title: string | null;
-  syncedAt: string;
+  controllers: Array<{
+    controller: string;
+    /** `source`: 'broker' = declared by the client's sync, 'admin'/'seed' = registered by hand. */
+    actions: Array<{ action: string; source: string }>;
+  }>;
 }
 
 /** One directory import run (POST /api/ad/sync, GET /api/ad/sync/status). */
@@ -192,6 +187,12 @@ export interface EffectiveGrant {
   grantedBy: string;
   reason: string | null;
   createdAt: string;
+  /**
+   * 'broker' is LEGACY: services used to grant claims via
+   * iam.user.claims.granted. That event is now denied — grants are made in
+   * this console (or by AD group rules at login). Rows with this provenance
+   * predate the policy and are kept for audit; review them, don't reproduce.
+   */
   provenance: 'admin' | 'group-rule' | 'broker';
   catalogStatus: 'approved' | 'pending' | 'retired' | 'absent';
 }
@@ -269,12 +270,10 @@ export const api = {
 
   // claim catalog (idp.admin.claims) — tree: service → controllers → actions
   catalog: () => request<CatalogService[]>('GET', '/claims/catalog'),
-  pendingCatalog: () => request<PendingCatalogEntry[]>('GET', '/claims/catalog/pending'),
   /** Only FULL keys (service.controller.action) become catalog leaves;
-   *  shorter keys are silently skipped by the IdP — validate client-side. */
+   *  shorter keys are rejected by the IdP — validate client-side. */
   registerCatalogEntries: (entries: Array<{ key: string; title?: string }>) =>
     request<void>('POST', '/claims/catalog', { entries }),
-  approveCatalogEntry: (key: string) => request<void>('POST', `/claims/catalog/${encodeURIComponent(key)}/approve`),
   retireCatalogEntry: (key: string) => request<void>('POST', `/claims/catalog/${encodeURIComponent(key)}/retire`),
 
   // security (idp.admin or per-route admin claims)

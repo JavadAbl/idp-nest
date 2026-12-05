@@ -20,27 +20,28 @@ import { SHARED_DENY_LIST, SharedDenyListClient } from './shared-deny-list.clien
  * config only — no bespoke auth code."
  *
  *   IamSdkModule.forRoot({
- *     service: 'inventory',
  *     issuer: 'https://sso.corp.local',
- *     resource: 'https://sso.corp.local/rs/inventory',
+ *     resource: 'https://sso.corp.local/rs/inventory',  // ← namespace comes from here
  *     clientId: 'inventory', clientSecret: '…',
  *     redirectUri: 'https://inventory.corp.local/oidc/callback',
- *     brokerKey: '…',           // issued by the IdP (OidcClient.brokerKey)
+ *     serviceKey: '…',          // issued by the IdP (OidcClient.brokerKey)
  *     idpBrokerKey: '…',        // the IdP's public broker key
  *     brokerUrl: 'amqp://…',    // omit in dev → memory driver
  *   })
  *
- * Then decorate routes with @RequireClaim('inventory.products.delete') and
- * put @UseGuards(IamGuard) on controllers (or as APP_GUARD).
+ * Then decorate routes with @RequireClaim('products/delete') — BARE
+ * `controller/action`, no service prefix. The SDK qualifies it with the
+ * namespace derived from `resource` for enforcement, and publishes the bare
+ * form to the IdP, which supplies the prefix from the verified client row.
  *
  * After app.listen(), call iamSdk.catalogScanStart(app.getHttpServer()) —
  * the scanner walks the Express router, derives the catalog from the
  * decorators, and publishes it to the IdP (heartbeat re-syncs hourly).
  */
 export interface IamSdkOptions extends IamOidcClientOptions {
-  /** Broker settings: service namespace, our broker key, the IdP's key. */
-  service: string;
+  /** Broker key issued by the IdP (OidcClient.brokerKey) — signs outbound. */
   serviceKey: string;
+  /** The IdP's public broker key. */
   idpBrokerKey: string;
   /** RabbitMQ URL; omit for the in-memory dev driver. */
   brokerUrl?: string;
@@ -50,9 +51,26 @@ export interface IamSdkOptions extends IamOidcClientOptions {
   sharedDenyListRedisUrl?: string;
 }
 
+/**
+ * The claims namespace, derived from the resource indicator exactly as the
+ * IdP derives it (`resource.split('/rs/')[1]`). Kept in one place so the SDK
+ * and the IdP cannot disagree about which namespace a token belongs to.
+ */
+export function namespaceFromResource(resource: string): string {
+  const namespace = resource.split('/rs/')[1];
+  if (!namespace) {
+    throw new Error(
+      `resource '${resource}' has no '/rs/<namespace>' segment — ` +
+        `the SDK needs it to qualify @RequireClaim values`,
+    );
+  }
+  return namespace;
+}
+
 @Module({})
 export class IamSdkModule {
   static forRoot(options: IamSdkOptions): DynamicModule {
+    const namespace = namespaceFromResource(options.resource);
     const providers: Provider[] = [
       Reflector,
       DenyCacheService,
@@ -62,6 +80,7 @@ export class IamSdkModule {
           issuer: options.issuer,
           audience: options.resource,
           jwksUrl: new URL('/oidc/jwks', options.issuer).toString(),
+          namespace,
         } satisfies IamGuardOptions,
       },
       // Opt-in shared deny-list client. ALWAYS provided (token): host
@@ -83,7 +102,7 @@ export class IamSdkModule {
         provide: BrokerDriverToken,
         useFactory: () =>
           options.brokerUrl
-            ? (new AmqpBrokerDriver(options.brokerUrl, options.service) satisfies BrokerDriver)
+            ? (new AmqpBrokerDriver(options.brokerUrl, namespace) satisfies BrokerDriver)
             : new MemoryBrokerDriver(),
       },
       {
@@ -91,7 +110,7 @@ export class IamSdkModule {
         inject: [BrokerDriverToken, DenyCacheService],
         useFactory: (driver: BrokerDriver, denyCache: DenyCacheService) =>
           new IamBrokerService(driver, denyCache, {
-            service: options.service,
+            clientId: options.clientId,
             serviceKey: options.serviceKey,
             idpKey: options.idpBrokerKey,
           }),

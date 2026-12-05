@@ -12,6 +12,7 @@ import { useToast } from '../components/Toasts.js';
 const PROV_TONE: Record<string, string> = {
   admin: 'badge-info',
   'group-rule': 'badge-success',
+  // legacy only: services could grant before the console-only policy
   broker: 'badge-warning',
 };
 const CATALOG_TONE: Record<string, string> = {
@@ -565,8 +566,19 @@ export function UsersPage() {
                           )}
                         </td>
                         <td>
-                          <span className={`badge badge-sm ${PROV_TONE[g.provenance] ?? 'badge-ghost'}`}>
-                            {g.provenance === 'group-rule' ? 'AD group' : g.provenance === 'broker' ? g.grantedBy : 'admin'}
+                          <span
+                            className={`badge badge-sm ${PROV_TONE[g.provenance] ?? 'badge-ghost'}`}
+                            title={
+                              g.provenance === 'broker'
+                                ? `${g.grantedBy} — recorded before the console-only grant policy; services can no longer grant claims`
+                                : undefined
+                            }
+                          >
+                            {g.provenance === 'group-rule'
+                              ? 'AD group'
+                              : g.provenance === 'broker'
+                                ? 'service (legacy)'
+                                : 'admin'}
                           </span>
                         </td>
                         <td>

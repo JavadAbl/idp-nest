@@ -20,7 +20,6 @@ import { TeamController } from './controllers/team.controller.js';
       clientId: loadConfig().clientId,
       clientSecret: loadConfig().clientSecret,
       redirectUri: loadConfig().redirectUri,
-      service: loadConfig().service,
       serviceKey: loadConfig().serviceKey,
       idpBrokerKey: loadConfig().idpBrokerKey,
       brokerUrl: loadConfig().brokerUrl,

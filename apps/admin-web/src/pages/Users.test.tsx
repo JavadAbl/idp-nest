@@ -86,6 +86,32 @@ describe('UsersPage', () => {
     expect(screen.getByText('AD group')).toBeInTheDocument();
   });
 
+  it("flags legacy svc: grants as 'service (legacy)' — services can no longer grant", async () => {
+    setup();
+    // A grant written before the console-only policy: grantedBy is svc:<ns>.
+    apiMock.effectiveClaims.mockResolvedValue({
+      user: EFFECTIVE.user,
+      grants: [
+        {
+          claimKey: 'inventory.reports.view',
+          provenance: 'broker',
+          grantedBy: 'svc:inventory',
+          reason: 'promoted to warehouse manager',
+          createdAt: '2026-11-01T00:00:00Z',
+          catalogStatus: 'approved',
+        },
+      ],
+    } satisfies EffectiveClaimsView);
+    renderPage();
+    await userEvent.click(await screen.findByText('jdoe'));
+
+    const badge = await screen.findByText('service (legacy)');
+    expect(badge).toBeInTheDocument();
+    // the raw svc: marker moves to the tooltip instead of being the label
+    expect(badge).toHaveAttribute('title', expect.stringContaining('svc:inventory'));
+    expect(screen.queryByText('svc:inventory')).not.toBeInTheDocument();
+  });
+
   it('grants a claim: calls the API, shows the notice, refreshes effective view', async () => {
     setup();
     apiMock.grantClaim.mockResolvedValue(undefined);

@@ -14,6 +14,9 @@ import { REQUIRE_CLAIM_META } from '../src/require-claim.decorator.js';
  * The scanner reads metadata the way @RequireClaim writes it — simulate the
  * decorator with SetMetadata on plain handlers, register them on a real
  * Express app, boot a real HTTP server, and extract.
+ *
+ * Claims are BARE here (`controller/action`): the client does not know its
+ * namespace. The IdP prefixes them from the verified client row.
  */
 const requireClaim = (claim: string, title?: string) =>
   SetMetadata(REQUIRE_CLAIM_META, { claim, title });
@@ -23,8 +26,8 @@ function bootApp(): Promise<{ server: Server; close: () => Promise<void> }> {
   const list = (req: unknown, res: { json: (v: unknown) => void }) => res.json([]);
   const del = (req: unknown, res: { sendStatus: (n: number) => void }) => res.sendStatus(204);
   const publicRoute = (req: unknown, res: { json: (v: unknown) => void }) => res.json({ ok: true });
-  requireClaim('inventory.products.list', 'View products')(list);
-  requireClaim('inventory.products.delete', 'Delete product')(del);
+  requireClaim('products/list', 'View products')(list);
+  requireClaim('products/delete', 'Delete product')(del);
   // publicRoute: NO decorator — must not appear in the catalog.
   app.get('/api/products', list);
   app.delete('/api/products/:id', del);
@@ -40,7 +43,7 @@ function bootApp(): Promise<{ server: Server; close: () => Promise<void> }> {
 function makeScanner() {
   const driver = new MemoryBrokerDriver();
   const broker = new IamBrokerService(driver, new DenyCacheService(), {
-    service: 'inventory',
+    clientId: 'demo-service',
     serviceKey: 'k',
     idpKey: 'i',
   });
@@ -48,21 +51,17 @@ function makeScanner() {
 }
 
 describe('CatalogScannerService (real Express router stack)', () => {
-  it('extracts decorated routes only, deduped to a catalog', async () => {
+  it('extracts decorated routes only, deduped to a BARE catalog', async () => {
     const { server, close } = await bootApp();
     try {
       const scanner = makeScanner();
       const routes = scanner.extractRoutes(server);
-      expect(routes.map((r) => r.claim).sort()).toEqual([
-        'inventory.products.delete',
-        'inventory.products.list',
-      ]);
-      // titles default to the route path when not given
+      expect(routes.map((r) => r.claim).sort()).toEqual(['products/delete', 'products/list']);
       const catalog = scanner.toCatalog();
-      expect(catalog).toContainEqual({ key: 'inventory.products.list', title: 'View products' });
-      expect(catalog).toContainEqual({ key: 'inventory.products.delete', title: 'Delete product' });
+      expect(catalog).toContainEqual({ claim: 'products/list', title: 'View products' });
+      expect(catalog).toContainEqual({ claim: 'products/delete', title: 'Delete product' });
       // undecorated routes never leak in
-      expect(catalog.some((c) => c.key === 'health' || c.key.includes('health'))).toBe(false);
+      expect(catalog.some((c) => c.claim.includes('health'))).toBe(false);
     } finally {
       await close();
     }
@@ -73,12 +72,29 @@ describe('CatalogScannerService (real Express router stack)', () => {
     try {
       const scanner = makeScanner();
       scanner.extractRoutes(server);
-      // publish() must not throw with the memory driver; entries derived
-      // from scan() === toCatalog()
       await expect(scanner.publish()).resolves.toBeUndefined();
       expect(scanner.toCatalog().length).toBe(2);
     } finally {
       await close();
+    }
+  });
+
+  it('refuses to publish a namespace-prefixed claim (clients do not own the prefix)', async () => {
+    const app = express();
+    const handler = (req: unknown, res: { json: (v: unknown) => void }) => res.json([]);
+    // Someone forgot the new rule and hardcoded the old full key.
+    requireClaim('inventory.products.list', 'View products')(handler);
+    app.get('/api/products', handler);
+    const server = await new Promise<Server>((resolve) => {
+      const s = app.listen(0, '127.0.0.1', () => resolve(s));
+    });
+    try {
+      const scanner = makeScanner();
+      scanner.extractRoutes(server);
+      // Fail at bootstrap rather than publish something the IdP will reject.
+      expect(() => scanner.toCatalog()).toThrow(/controller\/action/);
+    } finally {
+      await new Promise((r) => server.close(() => r(undefined)));
     }
   });
 

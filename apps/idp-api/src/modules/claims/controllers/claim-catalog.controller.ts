@@ -10,8 +10,13 @@ import { Req, BadRequestException } from '@nestjs/common';
 import { mapClaimErrors } from './claim-errors.js';
 
 /**
- * Admin claims surface (docs/04): catalog tree + the approval workflow for
- * broker-synced entries (pending → approve / retire).
+ * Admin claims surface (docs/04): the catalog tree plus manual registration
+ * and retirement.
+ *
+ * There is NO approval workflow: a claim being in the catalog only makes it
+ * GRANTABLE — the access decision is the admin's grant in the console. New
+ * claims arrive automatically when a client pushes its catalog on the broker
+ * (the IdP composes the service prefix), or by hand via POST /claims/catalog.
  */
 @ApiTags('Claims')
 @UseGuards(AdminGuard)
@@ -26,16 +31,13 @@ export class ClaimCatalogController {
     return this.claimsService.claimCatalogGetTree();
   }
 
-  @Get('catalog/pending')
-  @ApiOperation({ summary: 'Pending broker-synced entries awaiting approval' })
-  claimCatalogListPending() {
-    return this.claimsService.claimCatalogListPending();
-  }
-
   @Post('catalog')
   @HttpCode(HttpStatus.NO_CONTENT)
-  @ApiOperation({ summary: 'Upsert catalog entries (broker consumer / seed)' })
-  async claimCatalogUpsert(@Body() body: { entries: Array<{ key: string; title?: string }> }): Promise<void> {
+  @ApiOperation({ summary: 'Register catalog entries by hand (admin)' })
+  async claimCatalogUpsert(
+    @Body() body: { entries: Array<{ key: string; title?: string }> },
+    @Req() req: Request & { admin?: { sub: string } },
+  ): Promise<void> {
     if (!Array.isArray(body?.entries)) {
       throw new BadRequestException('body must be { entries: [{ key, title? }] }');
     }
@@ -46,20 +48,17 @@ export class ClaimCatalogController {
         );
       }
     }
-    await mapClaimErrors(() => this.claimsService.claimCatalogUpsert(body.entries));
-  }
-
-  @Post('catalog/:key/approve')
-  @HttpCode(HttpStatus.NO_CONTENT)
-  @ApiOperation({ summary: 'Approve a pending catalog entry' })
-  async claimCatalogApprove(@Param('key') key: string, @Req() req: Request & { admin?: { sub: string } }) {
-    await mapClaimErrors(() => this.claimsService.claimCatalogSetStatus(key, 'approved', req.admin?.sub ?? 'admin'));
+    await mapClaimErrors(() =>
+      this.claimsService.claimCatalogUpsert(body.entries, req.admin?.sub ?? 'admin'),
+    );
   }
 
   @Post('catalog/:key/retire')
   @HttpCode(HttpStatus.NO_CONTENT)
-  @ApiOperation({ summary: 'Retire a catalog entry (reject pending / hide approved)' })
+  @ApiOperation({ summary: 'Retire a catalog entry (hide it / stop grants)' })
   async claimCatalogRetire(@Param('key') key: string, @Req() req: Request & { admin?: { sub: string } }) {
-    await mapClaimErrors(() => this.claimsService.claimCatalogSetStatus(key, 'retired', req.admin?.sub ?? 'admin'));
+    await mapClaimErrors(() =>
+      this.claimsService.claimCatalogSetStatus(key, 'retired', req.admin?.sub ?? 'admin'),
+    );
   }
 }

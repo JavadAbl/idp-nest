@@ -14,14 +14,14 @@ Status as of 2026-11-29 (final). Branch `dev`. **Phase 4 COMPLETE incl. exit cri
 | Single login page (plain HTML, dark-mode aware) incl. forced must-change-password step | `src/modules/identity/controllers/login-interaction.controller.ts` | ✅ |
 | Claims: catalog tree, grants (3 levels), JWT `claims[]` filtered to resource namespace, `hasClaim` dot-boundary matcher | `src/modules/claims/`, `src/common/utils/claims.ts` | ✅ |
 | **Broker: HMAC-signed envelopes, memory driver (dev) + amqplib driver (prod), audit trail** | `src/common/infrastructure/broker/` | ✅ Phase 2 |
-| **Broker consumers: catalog sync → `pending` entries; runtime binding → `svc:<service>` grants (namespace + freshness + signature enforced)** | `src/modules/claims/services/broker-consumers.service.ts` | ✅ Phase 2 |
+| **Broker consumer: catalog sync — bare claims prefixed by the IdP from the verified client row, with reconciliation (retires what a client stops declaring). No grants consumer, so services cannot grant** | `src/modules/claims/services/broker-consumers.service.ts` | ✅ Phase 2 |
 | **Broker publishers: `iam.session.revoked` (revoke flow), `iam.user.claims.updated` (grant changes)** | session-registry / claims services | ✅ Phase 2 |
 | **`session.saved` hook → Session registry rows (who's online now has database truth)** | `oidc-provider.factory.ts` `registerSessionRegistryHook` | ✅ Phase 2 |
 | **AdminGuard: jose JWT verify (IdP's own ES256 keys) + `hasClaim('idp.admin.*')` + sid deny-cache via Session table** | `src/common/guards/admin.guard.ts` | ✅ Phase 2 |
 | **Dev admin token endpoint (bootstrap before first OIDC login; dev-mode gated)** | `dev-admin-token.controller.ts` | ✅ Phase 2 |
-| **Catalog approval workflow: pending list / approve / retire endpoints** | `claim-catalog.controller.ts` | ✅ Phase 2.5 |
+| **Catalog admin surface: tree (with per-entry source), manual register, retire. No approval queue — entries are grantable on arrival** | `claim-catalog.controller.ts` | ✅ Phase 2.5 |
 | **Shared SDK: `@RequireClaim()` + `IamGuard` (JWKS verify + claims + sid deny-cache) + `DenyCacheService`** | `libs/iam-sdk/src/` | ✅ Phase 3 |
-| **SDK broker client: signs catalog sync + runtime binding; consumes revoked/updated (HMAC + freshness)** | `libs/iam-sdk/src/broker/` | ✅ Phase 3 |
+| **SDK broker client: signs catalog sync only; consumes revoked/updated (HMAC + freshness). No grant API** | `libs/iam-sdk/src/broker/` | ✅ Phase 3 |
 | **SDK catalog scanner: Express router stack → decorator metadata → catalog publish + hourly heartbeat** | `libs/iam-sdk/src/broker/catalog-scanner.service.ts` | ✅ Phase 3 |
 | **SDK OIDC client: PKCE + resource indicator + auto `prompt=consent`, code exchange, strict-rotation refresh** | `libs/iam-sdk/src/oidc-client.service.ts` | ✅ Phase 3 |
 | **SDK wiring: `IamSdkModule.forRoot()` + `startIamCatalogSync()` — config-only service integration** | `libs/iam-sdk/src/iam-sdk.module.ts` | ✅ Phase 3 |
@@ -84,14 +84,15 @@ Also confirmed along the way: `params.scope` in the interaction is a plain strin
 E2E-verified in `test/app.e2e-spec.ts` (15 passing) and `test/broker.contracts.spec.ts` (5 passing):
 
 - **AdminGuard**: anonymous → 401; garbage token → 401; wrong credentials → 401; valid admin JWT → 200 on users/catalog/sessions; revoked sid → deny-cache kills the token (Session table check)
-- **Catalog sync (Event A)**: valid signed envelope → entries land `pending` (approval workflow, NOT auto-approved) + audit row `consumed=true`; bad signature → rejected + audit row; cross-namespace key (`billing.*` via inventory publisher) → rejected; stale envelope (> 5 min) → rejected
-- **Runtime binding (Event B)**: signed grant → `svc:inventory` grants + `iam.user.claims.updated` published; cross-namespace grant → rejected
+- **Catalog sync**: a signed envelope of BARE claims (`products/list`) → the IdP composes `inventory.products.list` from the verified client row, lands it `approved` with `source='broker'` + audit row `consumed=true`; a namespace-prefixed claim (`inventory.evil.claim`) → rejected (clients do not own the prefix); an unknown `client` → rejected; bad signature → rejected; stale envelope (> 5 min) → rejected. Each rejection leaves a `consumed=false` audit row.
+- **Reconciliation**: a claim the client stops declaring → `retired`; an admin-registered row in the SAME namespace → untouched (only `source='broker'` is retireable); a retired claim declared again → grantable again.
+- **Runtime binding (Event B)**: retired. A signed `iam.user.claims.granted` is rejected at the boundary with `consumed=false` + the "admin console only" reason; no grant row is written (covers both the own-namespace and cross-namespace cases)
 - **Revocation flow**: `POST /api/sessions/:sid/revoke` → registry row `revoked` + provider session destroyed + `iam.session.revoked { sid, sub }` published on the broker
 - **Unit**: canonical JSON key-order independence; HMAC tamper detection (service + payload escalation); freshness window; namespace ownership incl. dot boundaries (`inventory2` ≠ `inventory`)
 
 ### Broker security model (as implemented)
 
-Every envelope: `{ event, service, emittedAt, payload, signature }` — HMAC-SHA256 over canonical JSON (sorted keys), constant-time compare, 5-minute freshness window, per-service keys in `OidcClient.brokerKey`, namespace ownership enforced TWICE (consumer re-checks even though the service checks too). Services may only publish `iam.claims.catalog.sync` and `iam.user.claims.granted`; IdP-emitted events (`iam.session.revoked`, `iam.user.claims.updated`) are signed with `BROKER_IDP_KEY`. Every accepted AND rejected event lands in the `BrokerEvent` audit table.
+Every envelope: `{ event, service, emittedAt, payload, signature }` — HMAC-SHA256 over canonical JSON (sorted keys), constant-time compare, 5-minute freshness window, per-service keys in `OidcClient.brokerKey`, namespace ownership enforced TWICE (consumer re-checks even though the service checks too). Services may only publish `iam.claims.catalog.sync`; `iam.user.claims.granted` is denied by policy (`DENIED_SERVICE_EVENTS`) and audited as rejected. IdP-emitted events (`iam.session.revoked`, `iam.user.claims.updated`) are signed with `BROKER_IDP_KEY`. Every accepted AND rejected event lands in the `BrokerEvent` audit table.
 
 ### Admin claim tree
 
@@ -173,10 +174,11 @@ Every row of [08](./08-security-considerations.md) against the code as built:
 | Redis deny-list hard guarantee (shared, opt-in) | ✅ IdP writes `iam:denylist:sid:<sid>` on revoke; SDK guard opts in via `sharedDenyListRedisUrl` (one extra GET, fail-open on Redis errors); key layout contract-tested from BOTH sides | `shared-deny-list.service.ts`, SDK `shared-deny-list.client.ts` |
 | Secure/HttpOnly cookies, idle+absolute session timeouts | ✅ provider config (secure flag asserted in the TLS staging pass, not in dev http) | oidc config |
 | JWKS `kid` rotation, keys never leave IdP, rehearsed runbook | ✅ docs/11 + script | `apps/idp-api/scripts/rotate-jwks.mjs` |
-| Namespace ownership enforced server-side | ✅ | broker event validation |
+| IdP owns the namespace prefix (verified client row) | ✅ | broker consumer |
 | Per-service HMAC on broker messages | ✅ | envelope verify (IdP + SDK) |
-| Catalog pending → admin approval | ✅ | catalog service |
-| Retired entries after missed heartbeat | ✅ Phase 3 (heartbeat sweep) | catalog scanner |
+| No approval queue — catalog is a menu, the grant is the gate | ✅ | catalog service |
+| Reconciliation: retire claims a client stops declaring | ✅ sync-time (only `source='broker'` rows) | catalog service |
+| Retired entries after a missed heartbeat | ❌ **not implemented** — there is no timer; a service that never syncs keeps its entries until an admin retires them. (Earlier revisions of this table wrongly claimed a "heartbeat sweep".) | — |
 | `hasClaim` dot boundaries, one implementation | ✅ SDK | sdk utils |
 | Wildcard "covers future actions" hint / effective-permissions view | ⏳ API surface done; the admin UI (web) is not built — hints live in the API responses for now | claims controller |
 | `auth_source` audit-only | ✅ guards read `claims` only | SDK guard |
@@ -201,7 +203,7 @@ SDK unit + integration suite (`cd libs/iam-sdk && npm test` — 23 passing):
 - Catalog scanner on a real Express app: decorated routes only, deduped, titles default to route path; empty router handled
 
 Cross-implementation interop (`node scripts/sdk-idp-interop.mjs` — all ✅):
-SDK-signed catalog sync / runtime binding / revocation envelopes are accepted by the IdP's verifier; canonical JSON implementations agree; tampered envelopes rejected. Plus: the **compiled** SDK package (`@idp/iam-sdk`, workspace-linked) signs envelopes the **compiled** IdP accepts — and the IdP's own e2e suite now includes 2 tests where the real SDK package drives the running IdP end-to-end (catalog sync → pending; runtime binding → `svc:inventory` grant after the admin approves the entry).
+SDK-signed catalog sync / revocation envelopes are accepted by the IdP's verifier; canonical JSON implementations agree; tampered envelopes rejected. Plus: the **compiled** SDK package (`@idp/iam-sdk`, workspace-linked) signs envelopes the **compiled** IdP accepts — and the IdP's own e2e suite now includes a test where the real SDK package drives the running IdP end-to-end (bare catalog sync → `approved` under the publisher's namespace).
 
 ## Phase 3 exit demo: `apps/inventory-demo` (full-stack e2e, 9/9)
 
@@ -212,9 +214,11 @@ compiled demo in one process, wired by a bridge driver (demo's BrokerDriver
 implementation: IdP outbound → demo deny-cache; demo outbound → IdP
 consumer). Verified scenarios:
 
-1. Catalog scan: the demo's `@RequireClaim` routes land **pending** in the IdP
-2. Admin approves → structured tree (products create/delete/list, reports
-   export/view, team promote), nothing left pending
+1. Catalog scan: the demo's BARE `@RequireClaim` claims (`products/list`) are
+   published; the IdP prefixes them from the verified client row, so
+   `inventory.products.list` etc. land **grantable immediately** (`source='broker'`)
+2. The structured tree shows the prefixed surface (products create/delete/list,
+   reports export/view, team roster); the approval queue does not exist
 3. Login round-trip THROUGH the demo: `/api/auth/login` → IdP `/oidc/auth`
    (PKCE S256 + resource + auto `prompt=consent`) → interaction → callback →
    code exchange → access + refresh tokens
@@ -224,8 +228,9 @@ consumer). Verified scenarios:
    (claims embedded at issue time) → refresh → 403 → restore
 7. **Session revoke → deny-cache**: IdP `iam.session.revoked` crosses the
    bridge, the still-valid JWT dies on its next request (401)
-8. Event B: the demo's `/api/team/promote` publishes the signed binding, the
-   IdP records it as `svc:inventory`
+8. **Services cannot grant**: `/api/team/promote` no longer exists (404), and a
+   correctly-signed `iam.user.claims.granted` injected on the bridge is
+   rejected by the IdP — no grant row appears
 9. IdP discovery sanity on the live app
 
 ## Sandbox verification summary
@@ -235,7 +240,7 @@ consumer). Verified scenarios:
 - `cd apps/inventory-demo && npx tsc -p tsconfig.json` → 0 errors; `npm test` → 9/9
 - `npm run lint` → 0 errors (2 pre-existing warnings in template files)
 - `npm run test` → 20/20 unit tests (broker contracts + SDK suite via root vitest)
-- `npm run test:e2e` → 19/19 (guard, broker consumers, revocation flow, approval workflow, real-SDK interop)
+- `npm run test:e2e` → 47/47 IdP (guard, broker consumer, catalog sync + reconciliation, revocation flow, real-SDK interop)
 - **Cross-suite idempotency**: root e2e → demo e2e → root e2e → demo e2e, alternating — 19/19, 9/9, 19/19, 9/9
 - `scripts/e2e-login-flow.mjs` → all 17 assertions passed (refresh lifecycle: rotation, replay rejection, family revocation)
 - `scripts/sdk-idp-interop.mjs` → all 4 checks ✅
@@ -254,8 +259,10 @@ UI kit.
   dev also uses the Vite `/api` proxy — same-origin, CORS as fallback.
 - **Pages**: Users (grant/revoke direct claims, revoke-all sessions),
   Online sessions (per-user groups, revoke → deny-list + broker event),
-  Claim catalog (register/retire, tree view), Pending approvals
-  (approve/reject broker-promoted), Security (event stream + group rules).
+  Claim catalog (register/retire, tree view showing each entry's source —
+  `service` = declared by the client's sync, `admin`/`seed` = registered by
+  hand), Security (event stream + group rules). There is no Pending-approvals
+  page: the catalog is a menu, and the admin grant is the access decision.
 - **Verified against the live API** (curl smoke + vite preview proxy):
   login 201, all endpoints mapped to real shapes — paged user envelope,
   sessions grouped by user, `claimKey` grant body, catalog `entries[]`
@@ -301,10 +308,10 @@ test matrix (unit 54/54, SDK 28/28, e2e 27/27, demo 10/10, tsc 0 errors,
 **Batch 2 — admin API validation errors (found during the admin-web
 smoke):** claims-service validation failures now map to 400/404 with
 actionable messages instead of bare 500s — invalid claim key (with the
-expected grammar), not-in-approved-catalog (pointing at the catalog
+expected grammar), not-in-catalog (pointing at the catalog
 endpoint), unknown user 404, inactive user 400, catalog upsert 400 on
 short/invalid keys with the skipped list (previously silent skip), and
-approve/retire on missing keys 404. Domain errors are typed
+retire on missing keys 404. Domain errors are typed
 (`claim-errors.ts`) and translated at the controllers
 (`mapClaimErrors`) so the broker consumer path keeps its own audit
 catch — HTTP semantics live in the HTTP layer only.
@@ -318,10 +325,11 @@ live OIDC login (`scripts/smoke-admin-oidc.sh`).
 
 **Effective permissions** — `GET /api/users/:id/claims/effective`
 (`EffectiveClaimsService`): every grant joined with provenance (admin /
-AD group-rule / `svc:` broker binding) and catalog status (approved /
-pending / retired / absent for full keys; namespace grants marked
-n/a). The Users drawer renders it with provenance badges and a wildcard
-hint for <3-segment grants; grant/revoke actions refresh it in place.
+AD group-rule / `svc:` broker binding — the last is LEGACY, since clients
+can no longer grant) and catalog status (approved / retired / absent for
+full keys; namespace grants marked n/a). The Users drawer renders it with
+provenance badges and a wildcard hint for <3-segment grants; grant/revoke
+actions refresh it in place.
 
 **OIDC login for the console** — the console is a confidential client
 (`admin-console`, namespace `idp`, seeded; secret server-side only). The
@@ -358,8 +366,8 @@ disease elsewhere and one message gap:
   claim-key grammar in the message, and 404 for unknown ids.
 - **Retired vs never-registered**: `claimGrant` on a retired key now
   says so explicitly ("retired — grants for it stopped at retirement")
-  instead of the generic not-in-approved-catalog message; the two cases
-  need different admin actions (re-approve vs investigate a typo).
+  instead of the generic not-in-catalog message; the two cases need
+  different admin actions (investigate why it was retired vs fix a typo).
 - **Regression specs**: phase4 gains the group-rule 400/404 cases;
   app.e2e's `[400, 500]`-tolerant assertions are tightened to 400 +
   message-content checks.

@@ -69,12 +69,6 @@ export const generatedApi = {
   ClaimCatalogController_claimCatalogUpsert: async () => {    
     return request(`POST`, `/claims/catalog`);
   },
-  ClaimCatalogController_claimCatalogListPending: async () => {    
-    return request(`GET`, `/claims/catalog/pending`);
-  },
-  ClaimCatalogController_claimCatalogApprove: async (params: { key: string }) => {    
-    return request(`POST`, `/claims/catalog/${encodeURIComponent(params.key)}/approve`);
-  },
   ClaimCatalogController_claimCatalogRetire: async (params: { key: string }) => {    
     return request(`POST`, `/claims/catalog/${encodeURIComponent(params.key)}/retire`);
   },
@@ -90,8 +84,11 @@ export const generatedApi = {
   GrantController_claimRevoke: async (params: { userId: string; claimKey: string }) => {    
     return request(`DELETE`, `/users/${encodeURIComponent(params.userId)}/claims/${encodeURIComponent(params.claimKey)}`);
   },
-  UserController_userGetMany: async (query?: { search?: string; pageSize?: number; page?: number }) => {    
-    const qs = buildQuery(query, ["search", "pageSize", "page"]);
+  BulkGrantController_bulkGrant: async () => {    
+    return request(`POST`, `/users/bulk-claims`);
+  },
+  UserController_userGetMany: async (query?: { source?: string; status?: string; search?: string; pageSize?: number; page?: number }) => {    
+    const qs = buildQuery(query, ["source", "status", "search", "pageSize", "page"]);
     return request(`GET`, `/Users${qs}`);
   },
   UserController_userCreate: async (body?: unknown) => {    
@@ -103,11 +100,32 @@ export const generatedApi = {
   UserController_userUpdate: async (params: { userId: string }, body?: unknown) => {    
     return request(`PATCH`, `/Users/${encodeURIComponent(params.userId)}`, body);
   },
+  ClientController_clientGetMany: async () => {    
+    return request(`GET`, `/Clients`);
+  },
+  ClientController_clientCreate: async (body?: unknown) => {    
+    return request(`POST`, `/Clients`, body);
+  },
+  ClientController_clientRotateSecret: async (params: { id: string }) => {    
+    return request(`POST`, `/Clients/${encodeURIComponent(params.id)}/rotate-secret`);
+  },
+  ClientController_clientUpdate: async (params: { id: string }, body?: unknown) => {    
+    return request(`PATCH`, `/Clients/${encodeURIComponent(params.id)}`, body);
+  },
   DevAdminTokenController_devAdminToken: async () => {    
     return request(`POST`, `/auth/dev-admin-token`);
   },
   OidcExchangeController_exchange: async () => {    
     return request(`POST`, `/auth/exchange`);
+  },
+  AdSyncController_sync: async () => {    
+    return request(`POST`, `/ad/sync`);
+  },
+  AdSyncController_status: async () => {    
+    return request(`GET`, `/ad/sync/status`);
+  },
+  AdSyncController_directory: async () => {    
+    return request(`GET`, `/ad/directory`);
   },
   SessionController_sessionGetActive: async () => {    
     return request(`GET`, `/sessions`);

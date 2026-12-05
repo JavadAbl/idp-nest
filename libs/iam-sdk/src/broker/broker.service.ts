@@ -2,7 +2,6 @@ import { Inject, Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import type {
   BrokerEnvelope,
   SessionRevokedPayload,
-  UserClaimsGrantedPayload,
   UserClaimsUpdatedPayload,
   CatalogSyncPayload,
   BrokerEventName,
@@ -17,8 +16,8 @@ import type { BrokerDriver } from './driver.js';
 import { BrokerDriverToken } from './driver.js';
 
 export interface IamBrokerServiceOptions {
-  /** This service's namespace, e.g. 'inventory'. */
-  service: string;
+  /** This service's registered client_id, e.g. 'demo-service'. NOT a namespace. */
+  clientId: string;
   /** Broker key issued by the IdP (OidcClient.brokerKey) — signs outbound. */
   serviceKey: string;
   /** The IdP's public broker key — verifies iam.session.revoked etc. */
@@ -30,11 +29,13 @@ export interface IamBrokerServiceOptions {
  *
  * Outbound (signed with OUR key):
  *   - iam.claims.catalog.sync   ← catalog scanner at bootstrap + heartbeat
- *   - iam.user.claims.granted   ← business-driven bindings
  *
  * Inbound (verified against the IdP's key, freshness-checked):
  *   - iam.session.revoked  → DenyCacheService (revoked sid set)
  *   - iam.user.claims.updated → DenyCacheService (claims version tick)
+ *
+ * There is no grant path: services declare which claims EXIST, the admin
+ * console decides who holds them. The IdP rejects a grant attempt outright.
  */
 @Injectable()
 export class IamBrokerService implements OnModuleInit {
@@ -53,10 +54,15 @@ export class IamBrokerService implements OnModuleInit {
         this.logger.warn(`stale broker event dropped: ${envelope.event}`);
         return;
       }
-      // IdP-emitted events carry service === null; anything else on this
+      // IdP-emitted events carry client === null; anything else on this
       // channel is unexpected (we only bind iam.session.revoked / *.updated).
-      if (envelope.service !== null) {
-        this.logger.warn(`unexpected service-published event dropped: ${envelope.event}`);
+      // Loose on purpose: an envelope from a pre-rename IdP has no `client`
+      // field at all (undefined) — it is still IdP-emitted, and revocations
+      // must keep working across a rolling deploy. A client-published event
+      // carries a clientId string and is dropped; if one ever slipped through
+      // as undefined it would still fail the IdP-key signature check below.
+      if (envelope.client != null) {
+        this.logger.warn(`unexpected client-published event dropped: ${envelope.event}`);
         return;
       }
       if (!verifyEnvelopeSignature(envelope, this.options.idpKey)) {
@@ -85,19 +91,14 @@ export class IamBrokerService implements OnModuleInit {
   }
 
   /** Publish this service's catalog (Event A) — scanner calls this. */
-  async publishCatalogSync(claims: Array<{ key: string; title?: string }>): Promise<void> {
+  async publishCatalogSync(claims: Array<{ claim: string; title?: string }>): Promise<void> {
     await this.publish('iam.claims.catalog.sync', { claims } satisfies CatalogSyncPayload);
-  }
-
-  /** Publish a business-driven binding (Event B). */
-  async publishClaimsGranted(payload: UserClaimsGrantedPayload): Promise<void> {
-    await this.publish('iam.user.claims.granted', payload);
   }
 
   private async publish(event: BrokerEventName, payload: unknown): Promise<void> {
     const envelope: BrokerEnvelope = {
       event,
-      service: this.options.service,
+      client: this.options.clientId, // registered client_id, not a namespace
       emittedAt: new Date().toISOString(),
       payload: payload as BrokerEnvelope['payload'],
     };

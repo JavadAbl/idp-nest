@@ -21,7 +21,8 @@ let jwksServer!: { url: string; close: () => Promise<void> };
 @UseGuards(IamGuard)
 class ProductsController {
   @Get('list')
-  @RequireClaim('inventory.products.list', 'View products')
+  // BARE claim: the guard qualifies it with the guard's namespace option.
+  @RequireClaim('products/list', 'View products')
   list() {
     return [{ sku: 'SKU-1' }];
   }
@@ -68,6 +69,7 @@ describe('IamGuard (integration: real JWTs, real Nest routing)', () => {
       issuer: ISSUER,
       audience: AUDIENCE,
       jwksUrl: jwksServer.url,
+      namespace: 'inventory',
     });
 
     const fixture = await Test.createTestingModule({ imports: [AppModule] })
@@ -155,6 +157,7 @@ describe('IamGuard (integration: real JWTs, real Nest routing)', () => {
       issuer: ISSUER,
       audience: AUDIENCE,
       jwksUrl: jwksServer.url,
+      namespace: 'inventory',
     });
     const fixture = await Test.createTestingModule({ imports: [AppModule] })
       .overrideGuard(IamGuard)

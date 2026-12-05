@@ -11,7 +11,7 @@ auth code.
 | `@RequireClaim('svc.area.action')` | Route decorator. Enforced by `IamGuard`; **is** the catalog entry (scanner derives the service's catalog from these). |
 | `IamGuard` | Bearer JWT verification against the IdP's JWKS (`iss` + `aud`), `hasClaim` dot-boundary matching, sid deny-cache check. |
 | `DenyCacheService` | In-memory revoked-`sid` set + per-user claims version, primed by broker events. |
-| `IamBrokerService` | Signs + publishes `iam.claims.catalog.sync` / `iam.user.claims.granted`; consumes `iam.session.revoked` / `iam.user.claims.updated` (HMAC-verified, freshness-checked). |
+| `IamBrokerService` | Signs + publishes `iam.claims.catalog.sync`; consumes `iam.session.revoked` / `iam.user.claims.updated` (HMAC-verified, freshness-checked). No grant API — the IdP console is the only writer of who holds a claim. |
 | `CatalogScannerService` | Walks the Express router stack at bootstrap, derives the catalog from `@RequireClaim` metadata, publishes + hourly heartbeat. |
 | `IamOidcClientService` | Authorization URL builder (PKCE + resource indicator + auto `prompt=consent` for offline_access), code exchange, strict-rotation refresh. |
 

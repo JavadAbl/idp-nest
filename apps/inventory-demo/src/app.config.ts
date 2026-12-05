@@ -5,6 +5,8 @@
  * Every value maps to a row the IdP admin created:
  *   - clientId/clientSecret → OidcClient 'demo-service'
  *   - resource              → resource indicator `<issuer>/rs/inventory`
+ *                             (the SDK derives the claims namespace from it;
+ *                              this service never names its own namespace)
  *   - serviceKey            → OidcClient.brokerKey (admin-issued)
  *   - idpBrokerKey          → the IdP's public broker key (broker config)
  */
@@ -15,7 +17,6 @@ export interface DemoConfig {
   clientId: string;
   clientSecret: string;
   redirectUri: string;
-  service: string;
   serviceKey: string;
   idpBrokerKey: string;
   brokerUrl?: string;
@@ -31,7 +32,6 @@ export function loadConfig(overrides: Partial<DemoConfig> = {}): DemoConfig {
     clientId: process.env.OIDC_CLIENT_ID ?? 'demo-service',
     clientSecret: process.env.OIDC_CLIENT_SECRET ?? 'demo-secret',
     redirectUri: process.env.OIDC_REDIRECT_URI ?? 'http://localhost:4000/callback',
-    service: 'inventory',
     serviceKey: process.env.BROKER_KEY ?? 'inventory-broker-key-123',
     idpBrokerKey: process.env.IDP_BROKER_KEY ?? 'dev-idp-broker-key-0123456789abcdef',
     brokerUrl: process.env.BROKER_URL, // absent → memory driver (dev)

@@ -79,42 +79,8 @@ export interface paths {
         /** Catalog tree: service → controller → actions (approved only) */
         get: operations["ClaimCatalogController_claimCatalogGetTree"];
         put?: never;
-        /** Upsert catalog entries (broker consumer / seed) */
+        /** Register catalog entries by hand (admin) */
         post: operations["ClaimCatalogController_claimCatalogUpsert"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/claims/catalog/pending": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Pending broker-synced entries awaiting approval */
-        get: operations["ClaimCatalogController_claimCatalogListPending"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/claims/catalog/{key}/approve": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Approve a pending catalog entry */
-        post: operations["ClaimCatalogController_claimCatalogApprove"];
         delete?: never;
         options?: never;
         head?: never;
@@ -130,7 +96,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Retire a catalog entry (reject pending / hide approved) */
+        /** Retire a catalog entry (hide it / stop grants) */
         post: operations["ClaimCatalogController_claimCatalogRetire"];
         delete?: never;
         options?: never;
@@ -190,6 +156,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/users/bulk-claims": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Grant one claim to many users at once (admin) */
+        post: operations["BulkGrantController_bulkGrant"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/Users": {
         parameters: {
             query?: never;
@@ -224,6 +207,58 @@ export interface paths {
         head?: never;
         /** Update a user: status / password reset (admin) */
         patch: operations["UserController_userUpdate"];
+        trace?: never;
+    };
+    "/api/Clients": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List registered OIDC clients (admin) */
+        get: operations["ClientController_clientGetMany"];
+        put?: never;
+        /** Register an OIDC client (admin) — secret returned once */
+        post: operations["ClientController_clientCreate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/Clients/{id}/rotate-secret": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Rotate a client secret (admin) — new secret returned once */
+        post: operations["ClientController_clientRotateSecret"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/Clients/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update a client: name / redirect URIs (admin) */
+        patch: operations["ClientController_clientUpdate"];
         trace?: never;
     };
     "/interaction/{uid}": {
@@ -286,6 +321,57 @@ export interface paths {
         put?: never;
         /** Admin console OIDC callback: code + PKCE verifier → access token */
         post: operations["OidcExchangeController_exchange"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ad/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Import every account from the directory (admin) */
+        post: operations["AdSyncController_sync"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ad/sync/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Last directory sync runs (admin) */
+        get: operations["AdSyncController_status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ad/directory": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Preview the directory listing without importing (admin) */
+        get: operations["AdSyncController_directory"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -367,10 +453,14 @@ export interface components {
         UserDto: {
             id: string;
             source: string;
+            externalId?: string;
             username: string;
             email?: string;
             displayName?: string;
             status: string;
+            adEnabled: boolean;
+            /** Format: date-time */
+            adSyncedAt?: string;
             /** Format: date-time */
             createdAt: string;
         };
@@ -385,6 +475,34 @@ export interface components {
             /** @enum {string} */
             status?: "active" | "disabled";
             password?: string;
+        };
+        ClientDto: {
+            id: string;
+            clientId: string;
+            clientName: string;
+            redirectUris: string[];
+            postLogoutRedirectUris: string[];
+            serviceNamespace: string;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        ClientCreateDto: {
+            clientId: string;
+            clientName: string;
+            serviceNamespace: string;
+            redirectUris: string[];
+            postLogoutRedirectUris?: string[];
+        };
+        ClientSecretDto: {
+            id: string;
+            clientId: string;
+            clientSecret: string;
+        };
+        ClientUpdateDto: {
+            clientName?: string;
+            redirectUris?: string[];
+            postLogoutRedirectUris?: string[];
+            notes?: string;
         };
     };
     responses: never;
@@ -520,42 +638,6 @@ export interface operations {
             };
         };
     };
-    ClaimCatalogController_claimCatalogListPending: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    ClaimCatalogController_claimCatalogApprove: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                key: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
     ClaimCatalogController_claimCatalogRetire: {
         parameters: {
             query?: never;
@@ -654,9 +736,30 @@ export interface operations {
             };
         };
     };
+    BulkGrantController_bulkGrant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     UserController_userGetMany: {
         parameters: {
             query?: {
+                /** @description Filter by identity source */
+                source?: "ad" | "local";
+                /** @description Filter by IdP status */
+                status?: "active" | "disabled";
                 /** @description Substring match on username / email / displayName */
                 search?: string;
                 /** @description Items per page (capped at 100) */
@@ -736,6 +839,95 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["UserUpdateDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ClientController_clientGetMany: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Clients (secrets never included) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClientDto"][];
+                };
+            };
+        };
+    };
+    ClientController_clientCreate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClientCreateDto"];
+            };
+        };
+        responses: {
+            /** @description Client created; clientSecret shown exactly once */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClientSecretDto"];
+                };
+            };
+        };
+    };
+    ClientController_clientRotateSecret: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description New secret shown exactly once */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClientSecretDto"];
+                };
+            };
+        };
+    };
+    ClientController_clientUpdate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClientUpdateDto"];
             };
         };
         responses: {
@@ -835,6 +1027,61 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    AdSyncController_sync: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
+    AdSyncController_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AdSyncController_directory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>[];
+                };
             };
         };
     };

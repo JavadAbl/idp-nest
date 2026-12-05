@@ -80,8 +80,11 @@ Run through this in order — each step proves one docs/09 exit criterion:
    their next demo-client token carries it; revoke → gone.
 6. **Revocation latency**: revoke a live session in the console → the
    demo client rejects the SID within seconds (back-channel logout).
-7. **Broker**: the demo service's catalog sync lands as pending entries;
-   approve one; runtime binding events create `svc:` grants.
+7. **Broker**: the demo client publishes its BARE catalog (`products/list`) at
+   startup; the IdP prefixes it with the service name from the verified client
+   row, so `inventory.products.list` appears in the catalog already grantable.
+   Granting it to a user is a console action. If the client later stops
+   declaring a claim, the next sync retires it.
 
 ## 5. Operations
 

@@ -113,8 +113,10 @@ export class ClaimsService extends ClaimsServiceContract {
 
   /**
    * Catalog gate shared by every admin grant path (docs/08: typos may not
-   * become security holes). Full keys must reference an APPROVED entry;
-   * service/controller-level grants must reference a known node.
+   * become security holes). Full keys must reference a catalog entry that is
+   * not RETIRED — there is no approval workflow, so being in the catalog is
+   * what makes a claim grantable; service/controller-level grants must
+   * reference a known node.
    */
   private async assertGrantable(claimKey: string): Promise<void> {
     const parsed = parseClaimKey(claimKey);
@@ -127,15 +129,15 @@ export class ClaimsService extends ClaimsServiceContract {
     if (parsed.action) {
       const entry = await this.prisma.claimCatalogEntry.findUnique({ where: { key: claimKey } });
       if (entry?.status === 'retired') {
-        // Distinguish the two admin-visible cases: retired (deliberate
-        // decommission) vs never-registered (typo / pending sync).
+        // Distinguish the two admin-visible cases: retired (decommissioned,
+        // or no longer declared by the client) vs never-registered (typo).
         throw new ClaimValidationError(
           `claim '${claimKey}' is retired — grants for it stopped at retirement (existing rows are kept for audit)`,
         );
       }
-      if (!entry || entry.status !== 'approved') {
+      if (!entry) {
         throw new ClaimValidationError(
-          `claim '${claimKey}' is not in the approved catalog — register or approve it first (see /claims/catalog)`,
+          `claim '${claimKey}' is not in the catalog — no service has declared it (see /claims/catalog)`,
         );
       }
     } else if (parsed.controller) {
@@ -155,14 +157,20 @@ export class ClaimsService extends ClaimsServiceContract {
   }
 
   async claimCatalogGetTree(): Promise<
-    Array<{ service: string; controllers: Array<{ controller: string; actions: string[] }> }>
+    Array<{
+      service: string;
+      controllers: Array<{
+        controller: string;
+        actions: Array<{ action: string; source: string }>;
+      }>;
+    }>
   > {
     const entries = await this.prisma.claimCatalogEntry.findMany({
       where: { status: 'approved' },
       orderBy: [{ service: 'asc' }, { controller: 'asc' }, { action: 'asc' }],
     });
 
-    const services = new Map<string, Map<string, string[]>>();
+    const services = new Map<string, Map<string, Array<{ action: string; source: string }>>>();
     for (const e of entries) {
       let controllers = services.get(e.service);
       if (!controllers) {
@@ -174,7 +182,10 @@ export class ClaimsService extends ClaimsServiceContract {
         actions = [];
         controllers.set(e.controller, actions);
       }
-      actions.push(e.action);
+      // `source` lets an admin see whether a claim came from a client's sync
+      // ('broker') or was registered by hand ('admin'/'seed') — which is also
+      // who is allowed to retire it via reconciliation.
+      actions.push({ action: e.action, source: e.source });
     }
 
     return [...services.entries()].map(([service, controllers]) => ({
@@ -183,7 +194,10 @@ export class ClaimsService extends ClaimsServiceContract {
     }));
   }
 
-  async claimCatalogUpsert(entries: Array<{ key: string; title?: string }>): Promise<void> {
+  async claimCatalogUpsert(
+    entries: Array<{ key: string; title?: string }>,
+    registeredBy?: string,
+  ): Promise<void> {
     if (entries.length === 0) throw new ClaimValidationError('entries must not be empty');
     const skipped: string[] = [];
     for (const { key, title } of entries) {
@@ -204,7 +218,10 @@ export class ClaimsService extends ClaimsServiceContract {
           controller: parsed.controller!,
           action: parsed.action,
           title,
-          status: 'approved', // seeded entries are trusted; broker entries land 'pending' (claimsCatalogSync)
+          status: 'approved', // registration only makes it grantable — no approval step exists
+          source: 'admin',
+          registeredBy: registeredBy ?? 'admin',
+          registeredAt: new Date(),
         },
       });
     }
@@ -215,29 +232,41 @@ export class ClaimsService extends ClaimsServiceContract {
     }
   }
 
+  /**
+   * Reconcile a client's declared catalog (docs/04 Event A).
+   *
+   * `entries` arrive with keys already qualified by the caller from the
+   * VERIFIED publisher identity — this method trusts them and never parses a
+   * namespace out of a payload.
+   *
+   * Behaviours:
+   * - new key            → approved, source 'broker' (being in the catalog
+   *                        only makes it grantable; the admin grant is the
+   *                        access decision, so no approval step exists)
+   * - existing approved  → refresh title + syncedAt
+   * - existing retired   → reopen to approved (the claim is exposed again)
+   * - missing            → RETIRE rows this client previously declared and no
+   *                        longer does. Only `source = 'broker'` rows are
+   *                        eligible: admin- and seed-registered entries in the
+   *                        same namespace are never touched by a client sync.
+   */
   async claimsCatalogSync(
     service: string,
     entries: Array<{ key: string; title?: string }>,
-  ): Promise<{ created: number; refreshed: number }> {
+  ): Promise<{ created: number; refreshed: number; reopened: number; retired: number }> {
     let created = 0;
     let refreshed = 0;
+    let reopened = 0;
+
     for (const { key, title } of entries) {
+      // Defence in depth: the key must parse AND belong to this namespace.
       const parsed = parseClaimKey(key);
-      if (!parsed?.action) continue; // catalog leaves are full keys
-      if (parsed.service !== service) continue; // namespace ownership (rule 1, re-checked here)
+      if (!parsed?.action || parsed.service !== service) {
+        throw new ClaimValidationError(`catalog key '${key}' is not a '${service}' claim`);
+      }
 
       const existing = await this.prisma.claimCatalogEntry.findUnique({ where: { key } });
-      if (existing) {
-        // Known key: refresh title/sync timestamp, keep status as-is (an
-        // approved entry stays approved; a retired one stays retired —
-        // services cannot self-approve, only admins flip status).
-        await this.prisma.claimCatalogEntry.update({
-          where: { key },
-          data: { title, syncedAt: new Date() },
-        });
-        refreshed++;
-      } else {
-        // New key: PENDING until an admin approves (broker rule 3).
+      if (!existing) {
         await this.prisma.claimCatalogEntry.create({
           data: {
             key,
@@ -245,87 +274,72 @@ export class ClaimsService extends ClaimsServiceContract {
             controller: parsed.controller!,
             action: parsed.action,
             title,
-            status: 'pending',
+            status: 'approved',
+            source: 'broker',
           },
         });
         created++;
+        continue;
       }
-    }
-    return { created, refreshed };
-  }
 
-  async claimsBrokerGrant(
-    service: string,
-    sub: string,
-    claimKeys: string[],
-    grantedBy: string,
-    reason?: string,
-  ): Promise<void> {
-    const user = await this.prisma.user.findUnique({ where: { id: sub } });
-    if (!user) throw new ClaimNotFoundError(`unknown user '${sub}'`);
-    if (user.status !== 'active') throw new ClaimValidationError(`user '${sub}' is not active`);
+      if (existing.status === 'retired') {
+        // Declared again → exposed again. source stays whatever it was: a
+        // re-declared admin entry is still an admin entry.
+        await this.prisma.claimCatalogEntry.update({
+          where: { key },
+          data: { title, status: 'approved', syncedAt: new Date() },
+        });
+        reopened++;
+        continue;
+      }
 
-    // Namespace ownership + catalog validity: every key must be inside the
-    // publisher's namespace. Full keys must reference an approved catalog
-    // entry (docs/08: typos may not become security holes); service- and
-    // controller-level keys are namespace grants — valid without a catalog
-    // row, same as admin-granted ones (docs/04 grants are raw at any depth).
-    for (const claimKey of claimKeys) {
-      const parsed = parseClaimKey(claimKey);
-      const isNamespaceGrant = /^[a-z0-9][a-z0-9_-]*$/.test(claimKey); // 1 segment = service level
-      if (!parsed && !isNamespaceGrant) throw new ClaimValidationError(`invalid claim key '${claimKey}'`);
-      const service2 = parsed?.service ?? claimKey;
-      if (service2 !== service) {
-        throw new ClaimValidationError(`'${service}' may not grant '${claimKey}' (outside its namespace)`);
-      }
-      if (parsed?.action) {
-        const entry = await this.prisma.claimCatalogEntry.findUnique({ where: { key: claimKey } });
-        if (!entry || entry.status !== 'approved') {
-          throw new ClaimValidationError(`claim '${claimKey}' is not in the approved catalog`);
-        }
-      }
+      await this.prisma.claimCatalogEntry.update({
+        where: { key },
+        data: { title, syncedAt: new Date() },
+      });
+      refreshed++;
     }
 
-    for (const claimKey of claimKeys) {
-      await this.prisma.grant.upsert({
-        where: { userId_claimKey: { userId: sub, claimKey } },
-        update: { grantedBy: `svc:${service}`, reason },
-        create: { userId: sub, claimKey, grantedBy: `svc:${service}`, reason },
+    // Reconcile: anything this client declared before but no longer does.
+    const declared = entries.map((e) => e.key);
+    const stale = await this.prisma.claimCatalogEntry.findMany({
+      where: {
+        service,
+        source: 'broker', // never retire an admin/seed entry
+        status: { not: 'retired' },
+        key: { notIn: declared },
+      },
+      select: { key: true },
+    });
+    if (stale.length > 0) {
+      await this.prisma.claimCatalogEntry.updateMany({
+        where: { key: { in: stale.map((s) => s.key) } },
+        data: { status: 'retired' },
       });
     }
 
-    // Services granted claims → their profile caches must flush (docs/04).
-    await this.notifyClaimsUpdated(sub);
+    return { created, refreshed, reopened, retired: stale.length };
   }
 
-  async claimCatalogListPending() {
-    return this.prisma.claimCatalogEntry.findMany({
-      where: { status: 'pending' },
-      orderBy: [{ service: 'asc' }, { controller: 'asc' }, { action: 'asc' }],
-      select: {
-        key: true,
-        service: true,
-        controller: true,
-        action: true,
-        title: true,
-        syncedAt: true,
-      },
-    });
-  }
-
-  async claimCatalogSetStatus(key: string, status: 'approved' | 'retired', approvedBy: string): Promise<void> {
+  /**
+   * Retire (or un-retire) a catalog entry. Retiring is how a decommissioned
+   * claim stops being grantable — reconciliation does this automatically for
+   * claims a client no longer declares, and an admin can do it by hand here.
+   * There is no "approve" counterpart: entries are grantable on arrival.
+   */
+  async claimCatalogSetStatus(key: string, status: 'approved' | 'retired', actor: string): Promise<void> {
     const entry = await this.prisma.claimCatalogEntry.findUnique({ where: { key } });
     if (!entry) throw new ClaimNotFoundError(`catalog entry '${key}' not found`);
 
-    // An admin can approve pending entries, retire approved ones (services
-    // stop being grantable / disappear from the tree), or un-retire. Retiring
-    // a pending entry is the "reject" path — same row, terminal state.
     await this.prisma.claimCatalogEntry.update({
       where: { key },
       data: {
         status,
-        approvedBy: status === 'approved' ? approvedBy : entry.approvedBy,
-        approvedAt: status === 'approved' ? new Date() : entry.approvedAt,
+        // Record who flipped it back to grantable; retiring preserves the
+        // original registration provenance for audit.
+        ...(status === 'approved'
+          ? { registeredBy: entry.registeredBy ?? actor, registeredAt: entry.registeredAt ?? new Date() }
+          : {}),
       },
     });
 

@@ -14,8 +14,9 @@ import { BrokerModule } from '#common/infrastructure/broker/broker.module.js';
   providers: [
     { provide: ClaimsServiceContract, useClass: ClaimsService },
     EffectiveClaimsService,
-    // onModuleInit registers the iam.claims.catalog.sync / iam.user.claims.granted
-    // consumers with the BrokerService (docs/04 Events A + B).
+    // onModuleInit registers the iam.claims.catalog.sync consumer with the
+    // BrokerService (docs/04 Event A). Services never grant claims — the
+    // console does — so there is no grants consumer.
     BrokerConsumersService,
   ],
   exports: [ClaimsServiceContract],

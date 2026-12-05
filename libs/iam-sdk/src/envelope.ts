@@ -8,22 +8,20 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
  * (OidcClient.brokerKey) and verifies IdP-emitted events (iam.session.revoked,
  * iam.user.claims.updated) with the IdP's public broker key. Canonical JSON
  * (sorted keys, no whitespace) is the exact byte sequence both sides hash.
+ *
+ * `client` carries this service's registered client_id — never a namespace.
+ * Clients do not know their service namespace: they declare bare
+ * `controller/action` claims and the IdP prefixes them with the service name
+ * from the verified client row.
  */
 export type BrokerEventName =
-  | 'iam.claims.catalog.sync' // service → IdP: "here is my claim catalog"
-  | 'iam.user.claims.granted' // service → IdP: business-driven binding
+  | 'iam.claims.catalog.sync' // client → IdP: "here is my claim catalog"
   | 'iam.session.revoked' // IdP → services: kill this sid's deny-cache entry
   | 'iam.user.claims.updated'; // IdP → services: flush cached profiles
 
+/** Bare claims: `controller/action`, no service prefix (the IdP adds it). */
 export interface CatalogSyncPayload {
-  claims: Array<{ key: string; title?: string }>;
-}
-
-export interface UserClaimsGrantedPayload {
-  user: { sub: string };
-  claims: string[];
-  grantedBy: string;
-  reason?: string;
+  claims: Array<{ claim: string; title?: string }>;
 }
 
 export interface SessionRevokedPayload {
@@ -37,14 +35,13 @@ export interface UserClaimsUpdatedPayload {
 
 export type BrokerEventPayload =
   | CatalogSyncPayload
-  | UserClaimsGrantedPayload
   | SessionRevokedPayload
   | UserClaimsUpdatedPayload;
 
 export interface BrokerEnvelope<T = BrokerEventPayload> {
   event: BrokerEventName;
-  /** Publisher's service namespace; null for IdP-emitted events. */
-  service: string | null;
+  /** Publisher's registered client_id; null for IdP-emitted events. */
+  client: string | null;
   emittedAt: string; // ISO-8601
   payload: T;
   signature?: string; // hex HMAC-SHA256
@@ -64,7 +61,7 @@ export function canonicalJson(value: unknown): string {
 export function signEnvelope(envelope: Omit<BrokerEnvelope, 'signature'>, key: string): string {
   const material = canonicalJson({
     event: envelope.event,
-    service: envelope.service,
+    client: envelope.client,
     emittedAt: envelope.emittedAt,
     payload: envelope.payload,
   });
@@ -76,7 +73,7 @@ export function verifyEnvelopeSignature(envelope: BrokerEnvelope, key: string): 
   const expected = signEnvelope(
     {
       event: envelope.event,
-      service: envelope.service,
+      client: envelope.client,
       emittedAt: envelope.emittedAt,
       payload: envelope.payload,
     },

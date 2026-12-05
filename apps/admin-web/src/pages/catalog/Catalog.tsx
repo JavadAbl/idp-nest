@@ -2,10 +2,17 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, isValidClaimKey, type CatalogService } from '../../api/client.js';
 
 /**
- * The claim catalog (docs/04): the authoritative tree of claim keys.
- * Admins register entries by hand (full keys only — the IdP silently skips
- * shorter ones); services promote their discovered keys via the broker,
- * which land as pending for approval instead.
+ * The claim catalog (docs/04): the authoritative list of grantable claims.
+ *
+ * Two ways an entry gets here, distinguished by its `source` badge:
+ * - **service** (source 'broker'): the client pushed its catalog on the broker
+ *   at startup. The client sends BARE `controller/action` claims and the IdP
+ *   prefixes them with the service name from the verified client row. When a
+ *   client stops declaring a claim, reconciliation retires it.
+ * - **admin** / **seed**: registered by hand here, or by the seeder.
+ *
+ * There is no approval step. Being in this catalog only makes a claim
+ * GRANTABLE — you grant it to a user in the Users drawer.
  */
 export function CatalogPage() {
   const [tree, setTree] = useState<CatalogService[]>([]);
@@ -37,7 +44,7 @@ export function CatalogPage() {
     setBusy(true);
     try {
       await api.registerCatalogEntries([{ key: k, title: title.trim() }]);
-      setNotice(`registered ${k} (approved)`);
+      setNotice(`registered ${k}`);
       setKey('');
       setTitle('');
       await load();
@@ -52,22 +59,12 @@ export function CatalogPage() {
     setBusy(true);
     try {
       await api.retireCatalogEntry(fullKey);
-      setNotice(`retired ${fullKey}`);
+      setNotice(`retired ${fullKey} — it is no longer grantable (existing grants kept for audit)`);
       await load();
     } catch (err) {
       setError((err as Error).message);
     } finally {
       setBusy(false);
-    }
-  }
-
-  // flat rows from the service → controller → action tree
-  const rows: { fullKey: string; action: string; depth: number; controller: string; service: string }[] = [];
-  for (const svc of tree) {
-    for (const ctrl of svc.controllers) {
-      for (const action of ctrl.actions) {
-        rows.push({ service: svc.service, controller: ctrl.controller, action, fullKey: `${svc.service}.${ctrl.controller}.${action}`, depth: 0 });
-      }
     }
   }
 
@@ -92,7 +89,7 @@ export function CatalogPage() {
           </thead>
           <tbody>
             {tree.map((svc) => (
-              <tr key={svc.service} className="hover">
+              <tr key={svc.service} className="hover align-top">
                 <td>
                   <code className="kbd kbd-sm">{svc.service}</code>
                 </td>
@@ -105,8 +102,19 @@ export function CatalogPage() {
                   {svc.controllers.map((c) => (
                     <div key={c.controller} className="flex flex-wrap gap-1 mb-1">
                       {c.actions.map((a) => (
-                        <span key={a} className="badge badge-success badge-sm">
-                          {a}
+                        <span
+                          key={a.action}
+                          className={`badge badge-sm ${a.source === 'broker' ? 'badge-info' : 'badge-success'}`}
+                          title={
+                            a.source === 'broker'
+                              ? `declared by the ${svc.service} client's catalog sync`
+                              : `registered by ${a.source}`
+                          }
+                        >
+                          {a.action}
+                          <span className="opacity-60 ml-1">
+                            {a.source === 'broker' ? 'service' : a.source}
+                          </span>
                         </span>
                       ))}
                     </div>
@@ -116,12 +124,12 @@ export function CatalogPage() {
                   {svc.controllers.flatMap((c) =>
                     c.actions.map((a) => (
                       <button
-                        key={`${c.controller}.${a}`}
+                        key={`${c.controller}.${a.action}`}
                         className="btn btn-error btn-outline btn-xs block mb-1"
                         disabled={busy}
-                        onClick={() => void retire(`${svc.service}.${c.controller}.${a}`)}
+                        onClick={() => void retire(`${svc.service}.${c.controller}.${a.action}`)}
                       >
-                        retire {a}
+                        retire {a.action}
                       </button>
                     )),
                   )}
@@ -131,7 +139,7 @@ export function CatalogPage() {
             {tree.length === 0 && (
               <tr>
                 <td colSpan={4} className="meta">
-                  empty catalog
+                  empty catalog — services declare claims by pushing their catalog on the broker at startup
                 </td>
               </tr>
             )}
@@ -146,7 +154,10 @@ export function CatalogPage() {
           Register
         </button>
       </div>
-      <p className="hint">registered entries land approved immediately; broker-promoted ones go to Pending first</p>
+      <p className="hint">
+        entries are grantable as soon as they appear — no approval step. Registering here is for claims no
+        client declares; client-declared ones arrive automatically.
+      </p>
     </section>
   );
 }

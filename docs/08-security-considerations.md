@@ -27,10 +27,10 @@ Mandatory mitigations, not nice-to-haves. Each maps to a threat we accept exists
 
 | Threat | Mitigation |
 | --- | --- |
-| Rogue service granting itself privileges | **Namespace ownership**: a service can only register/grant claims inside its own `service.*` namespace — enforced server-side on every event |
-| Forged events | **Per-service HMAC keys** (or mTLS) on every broker message; provenance verified before applying anything |
-| Typos/new claims becoming instant grants | Catalog sync lands as `pending`; an **admin approves** before grants are possible (auto-approve is a per-service opt-in for trusted services only) |
-| Stale catalog confusing admins | Retired services' catalog entries flip to `retired` after a missed-heartbeat window; grants on retired claims surface in the admin UI for cleanup |
+| Rogue client claiming another service's namespace | **The IdP owns the prefix**: clients publish bare `controller/action` and the IdP composes the key from the *verified* `OidcClient` row. A client never supplies a namespace, so it cannot reach another one |
+| Forged events | **Per-service HMAC keys** (or mTLS) on every broker message; provenance verified before applying anything — the verified row is also what supplies the namespace |
+| A compromised client adding claims to make them grantable | Claims it adds land in its OWN namespace and grant nobody anything until an admin grants them. No approval step guards the catalog because the catalog is only a menu; the grant click is the gate |
+| Stale catalog confusing admins | Reconciliation retires entries a client stops declaring (scoped to `source='broker'`, so admin/seed entries survive). Note: this is **sync-time**, not a timer — a service that never syncs again keeps its entries until an admin retires them |
 
 ## Authorization semantics
 

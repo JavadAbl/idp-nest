@@ -1,9 +1,9 @@
 /**
  * Bridge driver: implements the SDK's BrokerDriver interface for the demo.
  *
- *   demo publishes (catalog sync / promote)  → publish() → onDemoPublish
+ *   demo publishes (catalog sync)  → publish() → onDemoPublish
  *     (the harness injects it into the IdP's inbound consumer)
- *   IdP publishes (session revoked)          → harness calls publish()
+ *   IdP publishes (session revoked) → harness calls publish()
  *     directly → the demo's bound deliver() (deny-cache priming)
  *
  * One process, two apps, the same security path — HMAC signatures are
@@ -19,15 +19,15 @@ export class BridgeDriver implements BrokerDriver {
 
   /**
    * publish() is called by the demo's IamBrokerService for outbound events
-   * AND by the harness for IdP-emitted events. Distinguish by service:
-   * null = IdP-emitted (already heading to deliver()); 'inventory' = ours.
+   * AND by the harness for IdP-emitted events. Distinguish by `client`:
+   * null = IdP-emitted (already heading to deliver()); a clientId = ours.
    */
   async publish(envelope: BrokerEnvelope): Promise<void> {
-    if (envelope.service === 'inventory' && this.onDemoPublish) {
+    if (envelope.client !== null && this.onDemoPublish) {
       await this.onDemoPublish(envelope);
       return;
     }
-    // IdP-emitted (service === null) → demo's inbound consumer.
+    // IdP-emitted (client === null) → demo's inbound consumer.
     await this.deliver?.(envelope);
   }
 

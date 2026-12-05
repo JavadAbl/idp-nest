@@ -85,7 +85,7 @@ describe('inventory-demo ⇄ IdP (full-stack e2e)', () => {
 
     // ── Demo (compiled app) with the bridge driver injected ─────
     // The bridge is the demo's broker driver. Two directions:
-    //   demo outbound (catalog sync, promote) → wrapper injects into the
+    //   demo outbound (catalog sync) → wrapper injects into the IdP inbound
     //     IdP's memory driver (the IdP's consumer ingests it);
     //   IdP outbound (session revoked) → subscribeOutbound here feeds it
     //     back through the bridge into the demo's deny-cache.
@@ -105,9 +105,9 @@ describe('inventory-demo ⇄ IdP (full-stack e2e)', () => {
     await demo.init();
     await demo.listen(DEMO_PORT, '127.0.0.1');
 
-    // Demo outbound → IdP inbound (service-signed events only).
+    // Demo outbound → IdP inbound (client-signed events only).
     bridge.onDemoPublish = async (envelope) => {
-      if (envelope.service === 'inventory') await idpDriver.inject(envelope);
+      if (envelope.client === 'demo-service') await idpDriver.inject(envelope);
     };
     // IdP outbound → demo inbound (deny-cache), signed by the IdP key.
     unsubscribe = brokerSubscribeOutbound(idp, (envelope) => bridge.publish(envelope));
@@ -151,69 +151,57 @@ describe('inventory-demo ⇄ IdP (full-stack e2e)', () => {
 
   // ── 1) Catalog scanner: demo → IdP (Event A) ───────────────────
 
-  it("the demo's @RequireClaim routes appear in the IdP catalog (pending)", async () => {
-    // Reset the demo's keys to pending: catalog sync refreshes EXISTING
-    // entries in place (status kept — by design), so a previous run (or the
-    // IdP's own suite) may have left them approved. This test asserts the
-    // fresh-sync behavior: new/unknown keys land pending.
+  it("the demo's BARE @RequireClaim claims land in the IdP catalog, prefixed by the IdP", async () => {
+    // The demo publishes `products/list` etc; the IdP composes
+    // `inventory.products.list` from the verified client row. Clear the rows
+    // first so this asserts the create path, not a refresh.
     const demoKeys = [
       'inventory.products.list',
       'inventory.products.create',
       'inventory.products.delete',
       'inventory.reports.view',
       'inventory.reports.export',
-      'inventory.team.promote',
+      'inventory.team.roster',
     ];
-    await prisma.claimCatalogEntry.updateMany({
-      where: { key: { in: demoKeys } },
-      data: { status: 'pending' },
-    });
+    await prisma.claimCatalogEntry.deleteMany({ where: { key: { in: demoKeys } } });
 
-    const res = await request(idp.getHttpServer())
-      .get('/api/claims/catalog/pending')
-      .set('authorization', `Bearer ${adminToken}`);
-    expect(res.status).toBe(200);
-    const keys = (res.body as Array<{ key: string }>).map((e) => e.key);
+    // Re-run the scan the way main.ts does after listen().
+    await startIamCatalogSync(demo.get(CatalogScannerService), demo.getHttpServer());
+
+    // Every claim exists, is grantable immediately (no approval step), and is
+    // attributable to the client's sync.
     for (const key of demoKeys) {
-      expect(keys).toContain(key);
+      const entry = await prisma.claimCatalogEntry.findUnique({ where: { key } });
+      expect(entry, `expected ${key} in the catalog`).toBeTruthy();
+      expect(entry!.status).toBe('approved');
+      expect(entry!.source).toBe('broker');
+      expect(entry!.service).toBe('inventory');
     }
   });
 
-  it('admin approves the pending entries → they appear in the tree', async () => {
-    const pending = await request(idp.getHttpServer())
-      .get('/api/claims/catalog/pending')
-      .set('authorization', `Bearer ${adminToken}`);
-    const keys = (pending.body as Array<{ key: string }>)
-      .map((e) => e.key)
-      .filter((k) => k.startsWith('inventory.'));
-    expect(keys.length).toBeGreaterThan(0);
-    for (const key of keys) {
-      const approve = await request(idp.getHttpServer())
-        .post(`/api/claims/catalog/${encodeURIComponent(key)}/approve`)
-        .set('authorization', `Bearer ${adminToken}`);
-      expect(approve.status).toBe(204);
-    }
-    // Tree shape: service → controllers → actions. Assert the demo's full
-    // surface made it in (structured, not substring).
+  it('the catalog tree shows the demo surface with no pending queue at all', async () => {
     const tree = await request(idp.getHttpServer())
       .get('/api/claims/catalog')
       .set('authorization', `Bearer ${adminToken}`);
-    type Tree = Array<{ service: string; controllers: Array<{ controller: string; actions: string[] }> }>;
+    expect(tree.status).toBe(200);
+
+    type Tree = Array<{
+      service: string;
+      controllers: Array<{ controller: string; actions: Array<{ action: string; source: string }> }>;
+    }>;
     const inventory = (tree.body as Tree).find((n) => n.service === 'inventory');
     expect(inventory).toBeTruthy();
     const actionsOf = (controller: string) =>
-      inventory!.controllers.find((c) => c.controller === controller)?.actions ?? [];
+      (inventory!.controllers.find((c) => c.controller === controller)?.actions ?? []).map((a) => a.action);
     expect(actionsOf('products').sort()).toEqual(['create', 'delete', 'list']);
     expect(actionsOf('reports').sort()).toEqual(['export', 'view']);
-    expect(actionsOf('team')).toContain('promote');
-    // And nothing is left pending.
-    const pendingAfter = await request(idp.getHttpServer())
+    expect(actionsOf('team')).toContain('roster');
+
+    // The approval queue is gone: the endpoint no longer exists.
+    await request(idp.getHttpServer())
       .get('/api/claims/catalog/pending')
-      .set('authorization', `Bearer ${adminToken}`);
-    expect(
-      (pendingAfter.body as Array<{ key: string }>).filter((e) => e.key.startsWith('inventory.'))
-        .length,
-    ).toBe(0);
+      .set('authorization', `Bearer ${adminToken}`)
+      .expect(404);
   });
 
   // ── 2) Login round-trip through the demo's SDK surface ─────────
@@ -362,9 +350,9 @@ describe('inventory-demo ⇄ IdP (full-stack e2e)', () => {
     expect(dead.status).toBe(401);
   });
 
-  // ── 6) Event B: business-driven binding through the demo ───────
+  // ── 6) Services cannot grant claims (Event B retired) ──────────
 
-  it('demo promote (Event B) → IdP applies svc:inventory grant → next token carries it', async () => {
+  it('the demo has no claim-grant route, and a forged grant event is refused by the IdP', async () => {
     // Re-login (previous session was revoked above).
     const loginRes = await request(demo.getHttpServer()).get('/api/auth/login');
     const authUrl = new URL(loginRes.headers.location);
@@ -386,22 +374,35 @@ describe('inventory-demo ⇄ IdP (full-stack e2e)', () => {
     accessToken = cb.body.access_token;
     state = newState;
 
-    // The promote route itself is claim-guarded (inventory.team.promote —
-    // covered by the admin's service-level 'inventory' grant).
-    const promote = await request(demo.getHttpServer())
+    // The client surface is gone: the old Event B route no longer exists.
+    const stolen = await request(demo.getHttpServer())
       .post('/api/team/promote')
       .set('authorization', `Bearer ${accessToken}`)
       .send({ sub: adminId, reason: 'e2e: promoted by demo' });
-    expect(promote.status).toBe(201);
+    expect(stolen.status).toBe(404);
 
-    // The IdP recorded the binding as svc:inventory (broker consumer).
+    // Even a correctly-signed grant event from the service is refused: the
+    // IdP grants claims, services only declare the catalog.
+    const forged = {
+      event: 'iam.user.claims.granted',
+      service: 'inventory',
+      emittedAt: new Date().toISOString(),
+      payload: {
+        user: { sub: adminId },
+        claims: ['inventory.reports.view'],
+        grantedBy: 'demo',
+        reason: 'e2e: forged binding',
+      },
+      signature: '',
+    } as unknown as IdpBrokerEnvelope;
+    forged.signature = distSdk.signEnvelope(forged, 'inventory-broker-key-123');
+    await bridgeRef.publish(forged);
+
+    // The IdP rejected it at the boundary — nothing was written.
     const grant = await prisma.grant.findFirst({
       where: { userId: adminId, claimKey: 'inventory.reports.view' },
     });
-    expect(grant?.grantedBy).toBe('svc:inventory');
-
-    // Cleanup: remove the runtime grant so re-runs stay idempotent.
-    await prisma.grant.deleteMany({ where: { userId: adminId, claimKey: 'inventory.reports.view' } });
+    expect(grant).toBeNull();
   });
 
   it('back-channel logout: IdP push (no broker) kills the demo token via its deny-cache', async () => {

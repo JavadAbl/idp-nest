@@ -15,7 +15,7 @@ function sdkCanonicalJson(value) {
 function sdkSignEnvelope(envelope, key) {
   const material = sdkCanonicalJson({
     event: envelope.event,
-    service: envelope.service,
+    client: envelope.client,
     emittedAt: envelope.emittedAt,
     payload: envelope.payload,
   });
@@ -33,7 +33,7 @@ function idpVerifyEnvelopeSignature(envelope, key) {
   if (!envelope.signature) return false;
   const material = idpCanonicalJson({
     event: envelope.event,
-    service: envelope.service,
+    client: envelope.client,
     emittedAt: envelope.emittedAt,
     payload: envelope.payload,
   });
@@ -46,34 +46,25 @@ function idpVerifyEnvelopeSignature(envelope, key) {
 // ── Fixtures: real-world shaped events ─────────────────────────
 const cases = [
   {
-    name: 'catalog sync',
+    name: 'catalog sync (bare claims; the IdP supplies the namespace)',
     envelope: {
       event: 'iam.claims.catalog.sync',
-      service: 'inventory',
+      client: 'demo-service',
       emittedAt: new Date().toISOString(),
       payload: {
         claims: [
-          { key: 'inventory.products.list', title: 'View products' },
-          { key: 'inventory.products.delete' },
-          { key: 'inventory.reports.export', title: 'Export reports' },
+          { claim: 'products/list', title: 'View products' },
+          { claim: 'products/delete' },
+          { claim: 'reports/export', title: 'Export reports' },
         ],
       },
-    },
-  },
-  {
-    name: 'runtime binding (key order shuffled on the wire)',
-    envelope: {
-      payload: { reason: 'promoted', claims: ['inventory', 'inventory.reports.view'], user: { sub: '9f3c2a71-0000-4000-8000-000000000000' }, grantedBy: 'jdoe' },
-      emittedAt: new Date().toISOString(),
-      event: 'iam.user.claims.granted',
-      service: 'inventory',
     },
   },
   {
     name: 'IdP-emitted revocation',
     envelope: {
       event: 'iam.session.revoked',
-      service: null,
+      client: null,
       emittedAt: new Date().toISOString(),
       payload: { sid: 'sess_abc123', sub: '9f3c2a71-0000-4000-8000-000000000000' },
     },
@@ -96,7 +87,7 @@ for (const { name, envelope } of cases) {
     .update(
       idpCanonicalJson({
         event: envelope.event,
-        service: envelope.service,
+        client: envelope.client,
         emittedAt: envelope.emittedAt,
         payload: envelope.payload,
       }),
@@ -105,7 +96,7 @@ for (const { name, envelope } of cases) {
   const sdkAcceptsIdp =
     Buffer.compare(Buffer.from(signature, 'hex'), Buffer.from(idpSignature, 'hex')) === 0;
 
-  const tampered = { ...envelope, service: envelope.service === null ? 'billing' : 'billing' };
+  const tampered = { ...envelope, client: envelope.client === null ? 'billing' : 'billing' };
   const idpRejectsTamper = !idpVerifyEnvelopeSignature({ ...tampered, signature }, 'interop-secret-key');
 
   const ok = idpAccepts && sdkAcceptsIdp && idpRejectsTamper;

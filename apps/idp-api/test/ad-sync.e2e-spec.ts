@@ -398,7 +398,7 @@ describe('Directory import + bulk grant (e2e)', () => {
       .set('authorization', `Bearer ${adminToken}`)
       .send({ userIds: [alice.id], claimKey: 'ghost.claim.key' })
       .expect(400);
-    expect(String(res.body.message)).toContain('not in the approved catalog');
+    expect(String(res.body.message)).toContain('not in the catalog');
   });
 
   it('previews the directory without writing anything', async () => {

@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { createHash, randomBytes } from 'node:crypto';
-import type { CatalogSyncPayload, UserClaimsGrantedPayload } from './envelope.js';
+import type { CatalogSyncPayload } from './envelope.js';
 
 export interface IamOidcClientOptions {
   /** The IdP issuer, e.g. https://sso.corp.local. */
@@ -132,4 +132,4 @@ export class IamOidcClientService {
 }
 
 // Re-export payload types callers need when publishing broker events.
-export type { CatalogSyncPayload, UserClaimsGrantedPayload };
+export type { CatalogSyncPayload };

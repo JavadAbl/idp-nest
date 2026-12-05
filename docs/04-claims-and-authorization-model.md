@@ -66,51 +66,84 @@ Why raw: expanding `inventory` into all actions would bloat tokens as catalogs g
 
 ## The claims broker
 
-### Event A — catalog sync (service → IdP, at startup)
+The broker exists for ONE purpose: **syncing the claim catalog**. Clients
+declare what they expose; the IdP records it. Grants are never made over the
+broker (see "Services never grant" below).
 
-Each service publishes the claim catalog it exposes. Catalog entries are **auto-derived from code** via the `@RequireClaim()` decorator — a shared `ClaimsModule.register({ service, broker })` scans decorated routes at bootstrap and publishes, so code and catalog can never drift:
+### Catalog sync (client → IdP, at startup + hourly heartbeat)
+
+A client publishes the BARE claims it exposes. It does **not** know or send
+its service namespace — the IdP owns that:
 
 ```jsonc
 {
   "event": "iam.claims.catalog.sync",
-  "service": "inventory",
+  "client": "demo-service",          // the registered client_id, NOT a namespace
   "emittedAt": "2026-11-28T09:00:00Z",
   "claims": [
-    { "key": "inventory.products.list",   "title": "View products" },
-    { "key": "inventory.products.create", "title": "Create product" },
-    { "key": "inventory.products.delete", "title": "Delete product" }
+    { "claim": "products/list",   "title": "View products" },
+    { "claim": "products/create", "title": "Create product" },
+    { "claim": "products/delete", "title": "Delete product" }
   ]
 }
 ```
 
+The IdP looks up the `OidcClient` row for `demo-service`, verifies the HMAC
+with **that row's** `brokerKey`, reads its `serviceNamespace` (`inventory`),
+and composes the qualified key itself:
+
+```
+inventory + products/delete  →  inventory.products.delete
+```
+
+So a client can misname a controller, but it can never reach another
+service's namespace — it never supplies one. A claim containing a dot or a
+second slash is rejected outright with an audit row.
+
 ```typescript
-// in the client service
-@RequireClaim('inventory.products.delete')   // ← this IS the catalog entry
+// in the client service — bare, no service prefix
+@RequireClaim('products/delete')   // ← this IS the catalog entry
 @Delete('products/:id')
 productsDelete(@Param('id') id: string) { ... }
 ```
 
-### Event B — runtime binding (service → IdP, business-driven)
+The SDK derives the namespace from the client's `resource` indicator
+(`<issuer>/rs/<namespace>`) for **enforcement** (tokens carry qualified
+claims), and publishes the bare form for the catalog.
 
-Services know business context ("this user was promoted to warehouse manager") and can push binding changes:
+### Reconciliation — missing / trailing claims
 
-```jsonc
-{
-  "event": "iam.user.claims.granted",
-  "service": "inventory",                  // may only touch "inventory.*"
-  "user": { "sub": "9f3c2a71-..." },       // canonical sub from their JWT
-  "claims": ["inventory.products.create"],
-  "grantedBy": "jdoe",
-  "reason": "promoted to warehouse manager"
-}
-```
+A catalog sync declares a client's whole catalog, so the IdP can tell what is
+missing. On every sync:
+
+| Situation | Result |
+| --- | --- |
+| Claim not seen before | created, **grantable immediately** |
+| Claim already present | title + `syncedAt` refreshed |
+| Claim was retired, now declared again | back to grantable |
+| Claim this client declared before but no longer does | **retired** |
+
+Retirement is scoped by `source`: only rows the broker itself created
+(`source='broker'`) are eligible. Admin- and seed-registered entries in the
+same namespace are never touched by a client's sync.
+
+There is **no time-based sweep**: reconciliation happens when a client
+actually syncs. A service that is decommissioned and never syncs again keeps
+its entries until an admin retires them.
+
+### No approval workflow
+
+Being in the catalog only makes a claim **grantable** — it grants nobody
+anything. The access decision is the admin granting it to a user (or an AD
+group rule matching at login). An approval step on the catalog would be a
+second click on a menu, so there isn't one.
 
 ### Broker security rules (mandatory)
 
-1. **Namespace ownership** — a service may only register or grant claims inside its own `service.*` namespace. `inventory` can never grant `billing.*`.
-2. **Signed events** — per-service HMAC keys (or mTLS) on every broker message; provenance is verified before applying.
-3. **Approval workflow** — new claims arriving via catalog sync land as `pending` in the admin UI; an admin approves before any user can be granted them. (Per-service setting may auto-approve trusted services.)
-4. **Grants bind to canonical `sub`** — source-agnostic; AD and local users are handled identically.
+1. **The IdP owns the namespace** — clients send `controller/action`; the IdP prefixes it from the verified client row. A client cannot name, guess or spoof another service's namespace.
+2. **Signed events** — per-service HMAC keys (or mTLS) on every broker message; provenance is verified — and the verified row is what supplies the namespace — before applying.
+3. **Grants bind to canonical `sub`** — source-agnostic; AD and local users are handled identically.
+4. **Services never grant** — the console is the sole writer of `Grant` rows (plus AD group rules at login). `iam.user.claims.granted` is rejected at the broker boundary, not merely undocumented.
 
 ### Revocation events (IdP → services)
 

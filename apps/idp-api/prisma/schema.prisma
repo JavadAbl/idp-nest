@@ -82,18 +82,32 @@ model LocalCredential {
 // Claims catalog & grants (docs/04)
 // ─────────────────────────────────────────────────────────────
 
-/// The action catalog published by services (Phase 2: via broker; seeded for now).
+/// The claim catalog: every claim a service exposes, plus admin-registered
+/// entries. Populated by clients pushing bare `controller/action` claims on
+/// the broker (the IdP supplies the service prefix) or by an admin in the
+/// console. There is NO approval step — being in the catalog only makes a
+/// claim GRANTABLE; the admin grant is the access decision.
 model ClaimCatalogEntry {
   id         String    @id @default(uuid())
-  key        String    @unique // 'inventory.products.delete'
+  key        String    @unique // 'inventory.products.delete' (namespace always composed by the IdP)
   service    String
   controller String
   action     String
   title      String?
-  status     String    @default("approved") // pending | approved | retired
+  /// approved (grantable) | retired (decommissioned / no longer declared)
+  status     String    @default("approved")
+  /// Who put this row here: 'broker' (client sync), 'admin' (console), 'seed'.
+  /// Reconciliation may only retire rows it owns ('broker') — an admin- or
+  /// seed-registered entry in the same namespace must never be touched by a
+  /// client's sync.
+  source     String    @default("admin")
   syncedAt   DateTime  @default(now())
-  approvedBy String?
-  approvedAt DateTime?
+  /// Who registered a non-broker entry ('seed' or admin sub). Null for
+  /// broker-declared entries — no human was involved.
+  registeredBy String?
+  registeredAt DateTime?
+
+  @@index([service, source, status])
 }
 
 /// Admin-granted claims. Raw grant strings ('service' | 'service.controller' | full key).

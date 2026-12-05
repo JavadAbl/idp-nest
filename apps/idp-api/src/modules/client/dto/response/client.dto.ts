@@ -1,12 +1,17 @@
 import { Expose, Exclude } from 'class-transformer';
+import { ApiHideProperty } from '@nestjs/swagger';
 
 /**
  * Client view for GET /api/Clients. The secret is NEVER included —
  * it exists only in the 201 of create / 200 of rotate-secret responses.
  */
 export class ClientDto {
+  // Compile-time marker: secrets must not leak into DTOs. Hidden from the
+  // OpenAPI schema — `void` is not a schema-able type, and Swagger treats it
+  // as a circular reference (which broke GET /api-json).
+  @ApiHideProperty()
   @Exclude()
-  clientSecret: void; // compile-time marker: secrets must not leak into DTOs
+  clientSecret: void;
 
   @Expose()
   id: string;

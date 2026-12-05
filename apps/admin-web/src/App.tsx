@@ -6,7 +6,6 @@ import { UsersPage } from './pages/Users.js';
 import { ClientsPage } from './pages/Clients.js';
 import { SessionsPage } from './pages/Sessions.js';
 import { CatalogPage } from './pages/catalog/Catalog.js';
-import { PendingPage } from './pages/catalog/Pending.js';
 import { SecurityPage } from './pages/Security.js';
 
 /**
@@ -61,7 +60,6 @@ export function App() {
             <Route path="/clients" element={<ClientsPage />} />
             <Route path="/sessions" element={<SessionsPage />} />
             <Route path="/catalog" element={<CatalogPage />} />
-            <Route path="/catalog/pending" element={<PendingPage />} />
             <Route path="/security" element={<SecurityPage />} />
             <Route path="*" element={<UsersPage />} />
           </Routes>
@@ -77,7 +75,6 @@ export function App() {
             {has('idp.admin.clients') && nav('/clients', 'Clients')}
             {has('idp.admin.sessions') && nav('/sessions', 'Sessions')}
             {has('idp.admin.claims') && nav('/catalog', 'Claim catalog')}
-            {has('idp.admin.claims') && nav('/catalog/pending', 'Pending approvals')}
             {nav('/security', 'Security')}
           </nav>
           <button className="btn btn-sm btn-outline opacity-90" onClick={logout}>

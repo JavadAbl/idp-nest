@@ -11,13 +11,13 @@ import { RequireClaim, IamGuard, type IamRequest } from '@idp/iam-sdk';
 @UseGuards(IamGuard)
 export class ReportsController {
   @Get('view')
-  @RequireClaim('inventory.reports.view', 'View reports')
+  @RequireClaim('reports/view', 'View reports')
   view(@Req() req: IamRequest) {
     return { report: 'quarterly-summary', generatedFor: req.iam?.sub };
   }
 
   @Get('export')
-  @RequireClaim('inventory.reports.export', 'Export reports')
+  @RequireClaim('reports/export', 'Export reports')
   export() {
     return { report: 'quarterly-summary', format: 'csv', rows: 123 };
   }

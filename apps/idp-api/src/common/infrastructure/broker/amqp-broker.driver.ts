@@ -8,6 +8,11 @@ import { BrokerDriver } from './broker.driver.js';
  *   outbound routing key: iam.<event-suffix>   e.g. iam.session.revoked
  *   inbound  queue: idp.iam, bound to iam.claims.* and iam.user.claims.granted
  *
+ * The grants routing key stays BOUND although the event is denied
+ * (broker.contracts.ts DENIED_SERVICE_EVENTS): keeping it routed means a
+ * stale client's grant attempt reaches BrokerService and lands as a rejected
+ * BrokerEvent audit row, instead of silently vanishing unroutable.
+ *
  * Connection recovery is amqplib's reconnect-with-backoff via URL; on
  * publish failure we log and drop — consumers are idempotent and the next
  * event re-syncs state (catalog sync re-runs at every service boot).

@@ -17,6 +17,28 @@ export function isValidClaimKey(key: string): boolean {
 }
 
 /**
+ * Is `claim` the BARE form a client publishes — `controller/action`?
+ *
+ * Clients do NOT know their namespace: they declare what they expose and the
+ * IdP prefixes it with the service name taken from the verified client row.
+ * Exactly one slash, no dots (a dotted string means someone tried to smuggle
+ * a namespace in — rejected rather than silently reinterpreted).
+ */
+export function isValidBareClaim(claim: string): boolean {
+  return /^[a-z0-9][a-z0-9_-]*\/[a-z0-9][a-z0-9_-]*$/.test(claim);
+}
+
+/**
+ * Compose the qualified catalog key from a namespace + bare claim.
+ * `qualifyClaim('inventory', 'products/delete')` → 'inventory.products.delete'.
+ * The namespace is ALWAYS the server-side service name; callers must never
+ * take it from the published payload.
+ */
+export function qualifyClaim(namespace: string, bare: string): string {
+  return `${namespace}.${bare.replace('/', '.')}`;
+}
+
+/**
  * Is `claimKey` GRANTABLE? docs/04 allows three grant depths — `service`,
  * `service.controller`, `service.controller.action` — so this is one segment
  * wider than the catalog-key rule above.

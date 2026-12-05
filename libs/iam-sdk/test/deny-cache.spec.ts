@@ -11,7 +11,7 @@ function makeBroker() {
   const driver = new MemoryBrokerDriver();
   const denyCache = new DenyCacheService();
   const broker = new IamBrokerService(driver, denyCache, {
-    service: 'inventory',
+    clientId: 'demo-service',
     serviceKey: SERVICE_KEY,
     idpKey: IDP_KEY,
   });
@@ -24,7 +24,7 @@ describe('deny-cache + broker subscription', () => {
     const { driver, denyCache } = makeBroker();
     const envelope: BrokerEnvelope = {
       event: 'iam.session.revoked',
-      service: null,
+      client: null, // IdP-emitted
       emittedAt: new Date().toISOString(),
       payload: { sid: 'sess-abc', sub: 'user-1' },
     };
@@ -40,7 +40,7 @@ describe('deny-cache + broker subscription', () => {
     const { driver, denyCache } = makeBroker();
     await driver.inject({
       event: 'iam.session.revoked',
-      service: null,
+      client: null,
       emittedAt: new Date().toISOString(),
       payload: { sid: 'sess-bad', sub: 'user-1' },
       signature: 'deadbeef'.repeat(8),
@@ -52,7 +52,7 @@ describe('deny-cache + broker subscription', () => {
     const { driver, denyCache } = makeBroker();
     const envelope: BrokerEnvelope = {
       event: 'iam.session.revoked',
-      service: null,
+      client: null,
       emittedAt: new Date(Date.now() - 10 * 60 * 1000).toISOString(),
       payload: { sid: 'sess-old', sub: 'user-1' },
     };
@@ -61,13 +61,13 @@ describe('deny-cache + broker subscription', () => {
     expect(denyCache.isRevoked('sess-old')).toBe(false);
   });
 
-  it('service-published events on the inbound channel are dropped (unexpected)', async () => {
+  it('client-published events on the inbound channel are dropped (unexpected)', async () => {
     const { driver, denyCache } = makeBroker();
     const envelope: BrokerEnvelope = {
-      event: 'iam.user.claims.granted',
-      service: 'billing', // even properly signed by another service
+      event: 'iam.claims.catalog.sync',
+      client: 'billing-service', // properly signed by another client
       emittedAt: new Date().toISOString(),
-      payload: { user: { sub: 'u' }, claims: ['billing.invoices.pay'], grantedBy: 'x' },
+      payload: { claims: [{ claim: 'invoices/pay' }] },
     };
     envelope.signature = signEnvelope(envelope, SERVICE_KEY);
     await driver.inject(envelope);
@@ -79,7 +79,7 @@ describe('deny-cache + broker subscription', () => {
     const v0 = denyCache.claimsVersion('user-1');
     const envelope: BrokerEnvelope = {
       event: 'iam.user.claims.updated',
-      service: null,
+      client: null,
       emittedAt: new Date().toISOString(),
       payload: { sub: 'user-1' },
     };

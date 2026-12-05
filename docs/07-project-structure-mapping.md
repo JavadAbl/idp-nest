@@ -36,8 +36,8 @@ src/modules/
     services/
       claims.service.ts
     consumers/
-      catalog-sync.consumer.ts     # broker: iam.claims.catalog.sync
-      user-claims.consumer.ts      # broker: iam.user.claims.granted/revoked
+      catalog-sync.consumer.ts     # broker: iam.claims.catalog.sync (IdP owns the namespace prefix)
+      # no grants consumer — services cannot grant (iam.user.claims.granted is denied)
     claims.module.ts
 
   session/                         # registry + revocation

@@ -3,8 +3,9 @@ import { RequireClaim, IamGuard, type IamRequest } from '@idp/iam-sdk';
 
 /**
  * Business routes — the ONLY authorization code on this service is the
- * @RequireClaim key on each handler. The catalog scanner publishes these
- * to the IdP at bootstrap; new keys land pending until an admin approves.
+ * @RequireClaim key on each handler. Claims are BARE (`controller/action`):
+ * this service never names its own namespace. The IdP prefixes them with the
+ * service name from the verified client row when it ingests the catalog.
  */
 @Controller('products')
 @UseGuards(IamGuard)
@@ -15,20 +16,20 @@ export class ProductsController {
   ]);
 
   @Get()
-  @RequireClaim('inventory.products.list', 'View products')
+  @RequireClaim('products/list', 'View products')
   list() {
     return [...this.products.values()];
   }
 
   @Post()
-  @RequireClaim('inventory.products.create', 'Create product')
+  @RequireClaim('products/create', 'Create product')
   create(@Body() body: { sku: string; name: string; stock?: number }) {
     this.products.set(body.sku, { sku: body.sku, name: body.name, stock: body.stock ?? 0 });
     return { sku: body.sku, created: true };
   }
 
   @Delete(':sku')
-  @RequireClaim('inventory.products.delete', 'Delete product')
+  @RequireClaim('products/delete', 'Delete product')
   remove(@Param('sku') sku: string, @Req() req: IamRequest) {
     // IamGuard attached the token context — provenance for audit logs.
     void req.iam?.sub;

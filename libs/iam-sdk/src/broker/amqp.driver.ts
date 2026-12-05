@@ -6,8 +6,12 @@ import type { BrokerDriver } from './driver.js';
 /**
  * Production driver: RabbitMQ topic exchange `iam` — mirror of the IdP's
  * AmqpBrokerDriver. Outbound: routing key = event name. Inbound: this
- * service's queue `<service>.iam`, bound to iam.session.revoked and
+ * service's queue `<namespace>.iam`, bound to iam.session.revoked and
  * iam.user.claims.updated (the IdP-emitted events services care about).
+ *
+ * The queue name uses this service's claims NAMESPACE (derived from its
+ * resource indicator), not its client_id — the namespace is what the IdP
+ * routes claims by, and it is stable across client_id renames.
  */
 @Injectable()
 export class AmqpBrokerDriver implements BrokerDriver, OnModuleDestroy {
@@ -19,7 +23,7 @@ export class AmqpBrokerDriver implements BrokerDriver, OnModuleDestroy {
 
   constructor(
     private readonly url: string,
-    private readonly service: string,
+    private readonly namespace: string,
   ) {}
 
   private async ensure(): Promise<Channel> {
@@ -34,7 +38,7 @@ export class AmqpBrokerDriver implements BrokerDriver, OnModuleDestroy {
     this.connection = await amqplib.connect(this.url);
     this.channel = await this.connection.createChannel();
     await this.channel.assertExchange('iam', 'topic', { durable: true });
-    const queue = `${this.service}.iam`;
+    const queue = `${this.namespace}.iam`;
     await this.channel.assertQueue(queue, { durable: true });
     await this.channel.bindQueue(queue, 'iam', 'iam.session.revoked');
     await this.channel.bindQueue(queue, 'iam', 'iam.user.claims.updated');

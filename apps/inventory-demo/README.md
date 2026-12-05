@@ -18,19 +18,23 @@ claim matching, the session deny-cache, catalog publishing — is the SDK's.
 
 ## Routes
 
-| Route | Claim | Notes |
+| Route | `@RequireClaim` (bare) | Notes |
 | --- | --- | --- |
 | `GET /api/auth/login` | — (`@Public`) | 302 → IdP `/oidc/auth` (PKCE + resource + auto consent) |
 | `GET /api/auth/callback` | — (`@Public`) | code → tokens (PKCE verified server-side) |
 | `POST /api/auth/refresh` | — (`@Public`) | strict-rotation refresh |
 | `GET /api/auth/me` | any valid token | identity + claims[] + sid |
-| `GET /api/products` | `inventory.products.list` | |
-| `POST /api/products` | `inventory.products.create` | |
-| `DELETE /api/products/:sku` | `inventory.products.delete` | |
-| `GET /api/reports/view` | `inventory.reports.view` | |
-| `GET /api/reports/export` | `inventory.reports.export` | claims-lifecycle demo target |
-| `POST /api/team/promote` | `inventory.team.promote` | Event B: publishes `iam.user.claims.granted` |
-| `GET /api/team/roster` | `inventory.team.promote` | |
+| `GET /api/products` | `products/list` | |
+| `POST /api/products` | `products/create` | |
+| `DELETE /api/products/:sku` | `products/delete` | |
+| `GET /api/reports/view` | `reports/view` | |
+| `GET /api/reports/export` | `reports/export` | claims-lifecycle demo target |
+| `GET /api/team/roster` | `team/roster` | |
+
+Claims are written **bare** (`controller/action`) — this service never names
+its own namespace. The IdP prefixes each one with the service name from the
+verified client row (`inventory.products.list`), which is also what the
+token's `claims[]` contains and what the guard matches against.
 
 Token storage is an in-memory Map keyed by `state` — demo grade; a real
 service persists PKCE verifier + tokens against its own session.
@@ -60,9 +64,9 @@ Boots the **compiled** IdP (via `test/idp-app.factory.ts`, resolved through the
 prefix excludes) and the compiled demo in one process, wired by
 `test/bridge.driver.ts` (the demo's broker driver — IdP outbound events reach
 the demo's deny-cache, demo outbound events reach the IdP's consumer). Ten
-scenarios: catalog scan → pending → approve, the full login round-trip, claims
-enforcement, the revoke/refresh lifecycle, session-revocation kill via
-deny-cache, the Event B runtime binding, and back-channel logout.
+scenarios: bare catalog scan → IdP-prefixed, grantable entries (no approval
+queue), the full login round-trip, claims enforcement, the revoke/refresh
+lifecycle, session-revocation kill via deny-cache, and back-channel logout.
 
 The suite needs fresh `@idp/idp-api/dist`, `@idp/iam-sdk/dist` and `../dist`.
 Prefer `npm run test:e2e` from the repo root — turbo builds those first via

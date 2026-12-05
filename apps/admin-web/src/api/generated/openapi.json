@@ -126,46 +126,7 @@
             "description": ""
           }
         },
-        "summary": "Upsert catalog entries (broker consumer / seed)",
-        "tags": [
-          "Claims"
-        ]
-      }
-    },
-    "/api/claims/catalog/pending": {
-      "get": {
-        "operationId": "ClaimCatalogController_claimCatalogListPending",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "summary": "Pending broker-synced entries awaiting approval",
-        "tags": [
-          "Claims"
-        ]
-      }
-    },
-    "/api/claims/catalog/{key}/approve": {
-      "post": {
-        "operationId": "ClaimCatalogController_claimCatalogApprove",
-        "parameters": [
-          {
-            "name": "key",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": ""
-          }
-        },
-        "summary": "Approve a pending catalog entry",
+        "summary": "Register catalog entries by hand (admin)",
         "tags": [
           "Claims"
         ]
@@ -189,7 +150,7 @@
             "description": ""
           }
         },
-        "summary": "Retire a catalog entry (reject pending / hide approved)",
+        "summary": "Retire a catalog entry (hide it / stop grants)",
         "tags": [
           "Claims"
         ]
@@ -307,10 +268,51 @@
         ]
       }
     },
+    "/api/users/bulk-claims": {
+      "post": {
+        "operationId": "BulkGrantController_bulkGrant",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Grant one claim to many users at once (admin)",
+        "tags": [
+          "Claims"
+        ]
+      }
+    },
     "/api/Users": {
       "get": {
         "operationId": "UserController_userGetMany",
         "parameters": [
+          {
+            "name": "source",
+            "required": false,
+            "in": "query",
+            "description": "Filter by identity source",
+            "schema": {
+              "enum": [
+                "ad",
+                "local"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "required": false,
+            "in": "query",
+            "description": "Filter by IdP status",
+            "schema": {
+              "enum": [
+                "active",
+                "disabled"
+              ],
+              "type": "string"
+            }
+          },
           {
             "name": "search",
             "required": false,
@@ -448,6 +450,126 @@
         ]
       }
     },
+    "/api/Clients": {
+      "get": {
+        "operationId": "ClientController_clientGetMany",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Clients (secrets never included)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ClientDto"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "List registered OIDC clients (admin)",
+        "tags": [
+          "Clients"
+        ]
+      },
+      "post": {
+        "operationId": "ClientController_clientCreate",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClientCreateDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Client created; clientSecret shown exactly once",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientSecretDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Register an OIDC client (admin) — secret returned once",
+        "tags": [
+          "Clients"
+        ]
+      }
+    },
+    "/api/Clients/{id}/rotate-secret": {
+      "post": {
+        "operationId": "ClientController_clientRotateSecret",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "New secret shown exactly once",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientSecretDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Rotate a client secret (admin) — new secret returned once",
+        "tags": [
+          "Clients"
+        ]
+      }
+    },
+    "/api/Clients/{id}": {
+      "patch": {
+        "operationId": "ClientController_clientUpdate",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClientUpdateDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Update a client: name / redirect URIs (admin)",
+        "tags": [
+          "Clients"
+        ]
+      }
+    },
     "/interaction/{uid}": {
       "get": {
         "operationId": "LoginInteractionController_loginForm",
@@ -542,6 +664,68 @@
         "summary": "Admin console OIDC callback: code + PKCE verifier → access token",
         "tags": [
           "Auth"
+        ]
+      }
+    },
+    "/api/ad/sync": {
+      "post": {
+        "operationId": "AdSyncController_sync",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Import every account from the directory (admin)",
+        "tags": [
+          "AD Sync"
+        ]
+      }
+    },
+    "/api/ad/sync/status": {
+      "get": {
+        "operationId": "AdSyncController_status",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Last directory sync runs (admin)",
+        "tags": [
+          "AD Sync"
+        ]
+      }
+    },
+    "/api/ad/directory": {
+      "get": {
+        "operationId": "AdSyncController_directory",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "Preview the directory listing without importing (admin)",
+        "tags": [
+          "AD Sync"
         ]
       }
     },
@@ -656,6 +840,9 @@
           "source": {
             "type": "string"
           },
+          "externalId": {
+            "type": "string"
+          },
           "username": {
             "type": "string"
           },
@@ -668,6 +855,13 @@
           "status": {
             "type": "string"
           },
+          "adEnabled": {
+            "type": "boolean"
+          },
+          "adSyncedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
           "createdAt": {
             "format": "date-time",
             "type": "string"
@@ -678,6 +872,7 @@
           "source",
           "username",
           "status",
+          "adEnabled",
           "createdAt"
         ]
       },
@@ -723,6 +918,136 @@
             "type": "string",
             "minLength": 10,
             "maxLength": 128
+          }
+        }
+      },
+      "ClientDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "clientId": {
+            "type": "string"
+          },
+          "clientName": {
+            "type": "string"
+          },
+          "redirectUris": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "postLogoutRedirectUris": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "serviceNamespace": {
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "clientId",
+          "clientName",
+          "redirectUris",
+          "postLogoutRedirectUris",
+          "serviceNamespace",
+          "createdAt"
+        ]
+      },
+      "ClientCreateDto": {
+        "type": "object",
+        "properties": {
+          "clientId": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 100
+          },
+          "clientName": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 200
+          },
+          "serviceNamespace": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 50
+          },
+          "redirectUris": {
+            "minItems": 1,
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "postLogoutRedirectUris": {
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "clientId",
+          "clientName",
+          "serviceNamespace",
+          "redirectUris"
+        ]
+      },
+      "ClientSecretDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "clientId": {
+            "type": "string"
+          },
+          "clientSecret": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "clientId",
+          "clientSecret"
+        ]
+      },
+      "ClientUpdateDto": {
+        "type": "object",
+        "properties": {
+          "clientName": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 200
+          },
+          "redirectUris": {
+            "minItems": 1,
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "postLogoutRedirectUris": {
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "notes": {
+            "type": "string"
           }
         }
       }

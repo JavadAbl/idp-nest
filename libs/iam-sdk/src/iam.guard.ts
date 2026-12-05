@@ -10,7 +10,7 @@ import {
 import { Reflector } from '@nestjs/core';
 import type { Request } from 'express';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
-import { hasClaim } from './claims.js';
+import { hasClaim, qualifyClaim } from './claims.js';
 import { REQUIRE_CLAIM_META } from './require-claim.decorator.js';
 import { PUBLIC_ROUTE_META } from './public.decorator.js';
 import { DenyCacheService } from './deny-cache.service.js';
@@ -62,10 +62,12 @@ export class IamGuard implements CanActivate {
     this.jwks = createRemoteJWKSet(new URL(options.jwksUrl));
     this.issuer = options.issuer;
     this.audience = options.audience;
+    this.options = options;
     this.sharedDenyList = sharedDenyList;
   }
 
   private readonly sharedDenyList: SharedDenyListClient | null;
+  private readonly options: IamGuardOptions;
 
   private readonly issuer: string;
   private readonly audience: string;
@@ -112,8 +114,15 @@ export class IamGuard implements CanActivate {
       REQUIRE_CLAIM_META,
       context.getHandler(),
     );
-    if (required && !hasClaim(payload.claims ?? [], required.claim)) {
-      throw new ForbiddenException(`missing claim '${required.claim}'`);
+    if (required) {
+      // @RequireClaim holds the BARE `controller/action` form (the same thing
+      // this service publishes). Tokens carry QUALIFIED claims
+      // ('inventory.products.delete'), so the required claim is qualified
+      // here with this service's own namespace before matching.
+      const requiredKey = qualifyClaim(this.options.namespace, required.claim);
+      if (!hasClaim(payload.claims ?? [], requiredKey)) {
+        throw new ForbiddenException(`missing claim '${requiredKey}'`);
+      }
     }
 
     request.iam = { sub: payload.sub, sid: payload.sid, claims: payload.claims ?? [] };
@@ -128,4 +137,10 @@ export interface IamGuardOptions {
   audience: string;
   /** The IdP's JWKS endpoint, e.g. https://sso.corp.local/oidc/jwks. */
   jwksUrl: string;
+  /**
+   * This service's claims namespace, derived from `audience` (`/rs/<ns>`).
+   * Used to qualify bare @RequireClaim values before matching. Never taken
+   * from user input — the module derives it from the configured resource.
+   */
+  namespace: string;
 }
