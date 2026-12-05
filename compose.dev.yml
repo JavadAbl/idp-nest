@@ -64,10 +64,16 @@ services:
       - /bin/bash
       - -c
       - >-
-        samba-domain-provision && bash /usr/local/bin/idp-seed-users && exec samba -F
+        samba-domain-provision &&
+        sed 's/\r$//' /usr/local/bin/idp-seed-users > /tmp/idp-seed-users.sh &&
+        bash /tmp/idp-seed-users.sh &&
+        exec samba -F
     volumes:
       # Bind mounts arrive with the host's exec bits (often none on Windows),
-      # so the command above invokes it through `bash` explicitly.
+      # so the command above invokes it through `bash` explicitly. The mounted
+      # copy is also re-written without CR into /tmp: a core.autocrlf checkout
+      # hands bash `do\r` and aborts the whole container with
+      # "$'\r': command not found" (see .gitattributes).
       - ./deploy/samba-seed-users.sh:/usr/local/bin/idp-seed-users:ro
     environment:
       DOMAIN: CORP # NetBIOS name (keep)

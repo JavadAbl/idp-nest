@@ -1,0 +1,9 @@
+# Keep LF in files that are consumed by Linux tooling, even when the checkout
+# runs on Windows with core.autocrlf=true. A CRLF shell script that is bind-
+# mounted into a container fails with:
+#   $'\r': command not found / syntax error near unexpected token `$'do\r''
+# which reads like a code bug but is purely a line-ending bug.
+*.sh        text eol=lf
+Dockerfile* text eol=lf
+*.conf      text eol=lf
+*.cnf       text eol=lf

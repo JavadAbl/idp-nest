@@ -217,6 +217,17 @@ docker compose -f compose.dev.yml exec \
 > like a code bug. The seeder passes the password as a properly-quoted argv
 > element, so it is immune.
 
+> **CRLF trap (Windows checkouts).** The seeder is bind-mounted into the Linux
+> container. With `core.autocrlf=true`, git can hand the checkout CRLF endings
+> and the container dies in a restart loop with
+> `$'\r': command not found` / `syntax error near unexpected token 'do\r'`.
+> `.gitattributes` pins `*.sh`, `Dockerfile*` and `*.conf` to LF, and the
+> compose command strips CR into `/tmp` before running, so boot no longer
+> crash-loops. A CRLF copy may still look *clean* to `git status` (the clean
+> filter normalizes on the way into the index) — to rewrite it on disk, delete
+> and restore just that file:
+> `del deploy\samba-seed-users.sh & git checkout -- deploy/samba-seed-users.sh`
+
 Point `apps/idp-api/.env` at the DC (no quotes, no trailing spaces):
 
 ```env
