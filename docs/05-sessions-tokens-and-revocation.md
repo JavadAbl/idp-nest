@@ -33,11 +33,19 @@ model Session {
 
 Admin UI "Sessions" view: active sessions per user (IP, device, services, last activity) with a **Logout** button — per session or "logout everywhere". This is the manual-revoke control the requirements demand.
 
+**Expiry reconciliation.** The protocol session lives in Redis and lapses on its own TTL, which writes nothing back to Postgres. Two things keep the registry honest:
+
+- `sessionGetActive()` filters `expiresAt > now()`, so a lapsed row is never listed as online — even between sweeps.
+- `sessionSweepExpired()` runs every 5 min per replica and flips lapsed `active` rows to `expired` (an idempotent `UPDATE`, so overlapping replicas are harmless — no distributed lock needed, unlike the directory sync).
+
+Only `active` rows are revocable; `revoked` and `expired` are terminal.
+
 ## Refresh rotation & reuse detection
 
 - Every refresh-token use issues a **new** refresh token and invalidates the old one; tokens carry a **family id** shared by the whole chain.
 - If an already-rotated token is replayed (classic stolen-token signature) → **the entire family is revoked**, the session is killed, and a security audit event is raised. This is the main defense against leaked refresh tokens; it is enabled by default and never turned off.
-- Rotation keeps a small grace window (configurable, e.g. 30 s) for network-retry races, without weakening family revocation.
+- Rotation is **strict and unconditional** (`rotateRefreshToken: () => true`): the old token is consumed on every use and is dead on every replica immediately. There is **no server-side grace window** — `oidc-provider` has none, and masking the consumed flag would let a replayed stolen token work for the length of the window.
+- The network-retry race is therefore solved **client-side**: `IamOidcClientService.refresh()` is single-flight per refresh token, so two tabs, a retried request or any other double-fire share one rotation instead of racing. The IdP still sees a reused token as theft, always.
 
 ## Revocation flow (admin forces logout)
 

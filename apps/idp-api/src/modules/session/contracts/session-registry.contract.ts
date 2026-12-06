@@ -26,4 +26,7 @@ export abstract class SessionRegistryContract {
   /** Revoke one session or all sessions of a user; returns revoked session ids. */
   abstract sessionRevoke(sessionId: string, revokedBy: string): Promise<string[]>;
   abstract sessionRevokeAllForUser(userId: string, revokedBy: string): Promise<string[]>;
+
+  /** Mark lapsed (`expiresAt <= now`) active rows `expired`; returns the count. */
+  abstract sessionSweepExpired(): Promise<number>;
 }

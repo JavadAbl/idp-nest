@@ -17,7 +17,7 @@ Mandatory mitigations, not nice-to-haves. Each maps to a threat we accept exists
 
 | Threat | Mitigation |
 | --- | --- |
-| Leaked refresh token | **Rotation with reuse detection**: replaying a rotated token revokes the whole token family and raises a security audit event. Grace window ≤ 30 s for network races |
+| Leaked refresh token | **Rotation with reuse detection**: every use consumes the token and issues a replacement; replaying a consumed token revokes the whole token family and raises a security audit event. Strict — no server grace window; the retry race is absorbed client-side by single-flight refresh in the SDK |
 | Long-lived stolen access token | **Short TTL (5–10 min)**; tokens carry `sid` + `jti` for deny-list checks |
 | Privilege persistence after "logout" | Revocation kills the refresh family, publishes `iam.session.revoked`, services deny-cache the `sid` in seconds; high-security services opt into the Redis deny-list check for a hard guarantee |
 | Session hijacking | Secure/HttpOnly/SameSite cookies; `sid` bound to session record (IP/UA recorded, reviewed in the admin UI); idle + absolute session timeouts |

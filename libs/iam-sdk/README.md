@@ -80,6 +80,12 @@ const tokens = await oidc.codeExchange(cb!.code, pkce.verifier);
 // later: tokens = await oidc.refresh(tokens.refresh_token!)  (strict rotation)
 ```
 
+Refresh is **single-flight per token**: rotation is strict on the IdP side (a
+reused refresh token is treated as theft and revokes the whole family), so
+concurrent callers holding the same token share one in-flight request instead
+of racing. Two tabs or a retried request therefore rotate once. This dedupe is
+process-local — hand a given refresh token to one process at a time.
+
 ## Revocation semantics
 
 The IdP publishes `iam.session.revoked { sid, sub }` on every logout/force-

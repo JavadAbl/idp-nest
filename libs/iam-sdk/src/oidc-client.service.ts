@@ -46,6 +46,22 @@ const b64url = (buf: Buffer) => buf.toString('base64url');
 export class IamOidcClientService {
   private readonly logger = new Logger(IamOidcClientService.name);
 
+  /**
+   * Single-flight rotations, keyed by the token being rotated.
+   *
+   * Strict rotation means a refresh token is single-use: rotating it twice is
+   * indistinguishable from theft, and the IdP answers a replay by revoking the
+   * whole family (the user is signed out everywhere). Two tabs, a retried
+   * request or any other double-fire would therefore log the user out — so
+   * concurrent callers for the SAME token share one in-flight request instead
+   * of racing.
+   *
+   * Scope is this process. Two replicas of a service holding the same token
+   * can still race; each service's own session store must hand a given refresh
+   * token to one process at a time.
+   */
+  private readonly inflightRefreshes = new Map<string, Promise<TokenSet>>();
+
   constructor(private readonly options: IamOidcClientOptions) {}
 
   /** PKCE pair + state for one authorization attempt. */
@@ -90,13 +106,35 @@ export class IamOidcClientService {
     });
   }
 
-  /** Rotate a refresh token — returns the replacement set (strict rotation). */
+  /**
+   * Rotate a refresh token — returns the replacement set (strict rotation).
+   *
+   * Coalesced: callers passing the same (one-shot) token while a rotation is
+   * in flight all receive that rotation's result. The first caller's in-flight
+   * promise is shared, so the token is sent to the IdP exactly once.
+   */
   async refresh(refreshToken: string): Promise<TokenSet> {
-    return this.tokenRequest({
+    const existing = this.inflightRefreshes.get(refreshToken);
+    if (existing) return existing;
+
+    const pending = this.tokenRequest({
       grant_type: 'refresh_token',
       refresh_token: refreshToken,
       resource: this.options.resource,
     });
+
+    this.inflightRefreshes.set(refreshToken, pending);
+    // Clear on settle only if still ours (a newer rotation of the same value
+    // cannot normally happen — the token is one-shot — but never evict blindly).
+    void pending
+      .finally(() => {
+        if (this.inflightRefreshes.get(refreshToken) === pending) {
+          this.inflightRefreshes.delete(refreshToken);
+        }
+      })
+      .catch(() => undefined);
+
+    return pending;
   }
 
   private async tokenRequest(body: Record<string, string>): Promise<TokenSet> {

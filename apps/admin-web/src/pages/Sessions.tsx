@@ -95,6 +95,7 @@ export function SessionsPage() {
                     <th>IP</th>
                     <th>Device</th>
                     <th>Started</th>
+                    <th>Last refresh</th>
                     <th>Expires</th>
                     <th></th>
                   </tr>
@@ -108,6 +109,7 @@ export function SessionsPage() {
                       <td>{s.ip ?? '—'}</td>
                       <td>{s.device ? `${s.device.browser} · ${s.device.os}` : (s.userAgent ?? '—')}</td>
                       <td>{new Date(s.createdAt).toLocaleString()}</td>
+                      <td>{s.lastRefreshAt ? new Date(s.lastRefreshAt).toLocaleString() : '—'}</td>
                       <td>{s.expiresAt ? new Date(s.expiresAt).toLocaleDateString() : '—'}</td>
                       <td>
                         <button className="btn btn-error btn-outline btn-xs" disabled={busy} onClick={() => void revoke(s.id)}>

@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Inject } from '@nestjs/common';
+import type { OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import type { Provider } from 'oidc-provider';
 import { OIDC_PROVIDER } from '#common/libs/oidc/oidc.module.js';
 import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.js';
@@ -21,8 +22,13 @@ import { SecurityEventService } from '#modules/security/services/security-event.
  * `{ sid, sub }` on the broker so services' deny-caches update in seconds.
  */
 @Injectable()
-export class SessionRegistryService extends SessionRegistryContract {
+export class SessionRegistryService extends SessionRegistryContract implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(SessionRegistryService.name);
+
+  /** How often the registry reconciles rows whose Redis session has lapsed. */
+  private static readonly SWEEP_INTERVAL_MS = 5 * 60_000;
+
+  private sweepTimer?: NodeJS.Timeout;
 
   constructor(
     private readonly prisma: PrismaProvider,
@@ -34,6 +40,23 @@ export class SessionRegistryService extends SessionRegistryContract {
     private readonly sharedDenyList: SharedDenyListService,
   ) {
     super();
+  }
+
+  /**
+   * Reconcile the registry on a timer. Every replica schedules it; the sweep
+   * is an idempotent UPDATE keyed on `expiresAt`, so overlapping runs are
+   * harmless (see sessionSweepExpired).
+   */
+  onModuleInit(): void {
+    this.sweepTimer = setInterval(
+      () => void this.sessionSweepExpired().catch(() => undefined),
+      SessionRegistryService.SWEEP_INTERVAL_MS,
+    );
+    this.sweepTimer.unref?.(); // never hold the process open for a sweep
+  }
+
+  onModuleDestroy(): void {
+    if (this.sweepTimer) clearInterval(this.sweepTimer);
   }
 
   async sessionUpsert(session: {
@@ -96,14 +119,42 @@ export class SessionRegistryService extends SessionRegistryContract {
 
   async sessionGetActive(userId?: string) {
     return this.prisma.session.findMany({
-      where: { status: 'active', ...(userId ? { userId } : {}) },
+      where: {
+        status: 'active',
+        // Expiry is checked here too, not only in the sweeper: "active" must
+        // mean alive at read time, otherwise a lapsed row stays on the admin
+        // page until the next sweep tick.
+        expiresAt: { gt: new Date() },
+        ...(userId ? { userId } : {}),
+      },
       orderBy: { lastRefreshAt: 'desc' },
     });
   }
 
+  /**
+   * Flip lapsed rows to `expired` (the model's third terminal state).
+   *
+   * Why this exists at all: the protocol session lives in Redis and disappears
+   * on its own TTL, but the Postgres registry is the admin console's source of
+   * truth and nothing writes to it when a session merely lapses. Without this,
+   * dead sessions stay `active` forever and the online counts drift.
+   *
+   * One idempotent UPDATE, so every replica may run it — no distributed lock
+   * (contrast AdSyncService, where overlapping runs duplicate real work).
+   */
+  async sessionSweepExpired(): Promise<number> {
+    const { count } = await this.prisma.session.updateMany({
+      where: { status: 'active', expiresAt: { lte: new Date() } },
+      data: { status: 'expired' },
+    });
+    if (count > 0) this.logger.log(`${count} expired session(s) marked`);
+    return count;
+  }
+
   async sessionRevoke(sessionId: string, revokedBy: string): Promise<string[]> {
     const session = await this.prisma.session.findUnique({ where: { id: sessionId } });
-    if (!session || session.status === 'revoked') return [];
+    // Only a live session can be revoked; `expired` is already terminal.
+    if (!session || session.status !== 'active') return [];
 
     await this.prisma.session.update({
       where: { id: sessionId },
