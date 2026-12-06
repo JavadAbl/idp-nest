@@ -55,4 +55,25 @@ describe('SessionRegistryService', () => {
     expect(where.expiresAt.gt).toBeInstanceOf(Date);
     expect(where.userId).toBe('user-1');
   });
+
+  // clientIds is a JSON-string column; the API must never leak '["a"]' as a
+  // string — the admin page renders it as badges (broke the first /sessions
+  // iteration). Malformed rows degrade to [] instead of throwing.
+  it('active listing parses the clientIds JSON string into a real array', async () => {
+    const findMany = vi.fn(
+      async () =>
+        [
+          { id: 's1', clientIds: '["demo-service","hr-portal"]' },
+          { id: 's2', clientIds: '[]' },
+          { id: 's3', clientIds: 'not-json' },
+        ] as unknown[],
+    );
+    const svc = service({ updateMany: async () => ({ count: 0 }), findMany });
+
+    const rows = await svc.sessionGetActive();
+
+    expect(rows[0]!.clientIds).toEqual(['demo-service', 'hr-portal']);
+    expect(rows[1]!.clientIds).toEqual([]);
+    expect(rows[2]!.clientIds).toEqual([]); // malformed → [], not a throw
+  });
 });

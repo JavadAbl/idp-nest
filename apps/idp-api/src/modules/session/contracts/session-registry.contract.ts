@@ -10,11 +10,12 @@ export abstract class SessionRegistryContract {
 
   abstract sessionTouch(sessionId: string, clientId: string): Promise<void>;
 
+  /** Parsed from the JSON-string column — always a real array. */
   abstract sessionGetActive(userId?: string): Promise<
     Array<{
       id: string;
       userId: string;
-      clientIds: string;
+      clientIds: string[];
       ip: string | null;
       userAgent: string | null;
       createdAt: Date;

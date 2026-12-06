@@ -45,16 +45,24 @@ function group(over: Partial<OnlineUserGroup> = {}): OnlineUserGroup {
 }
 
 describe('SessionsPage', () => {
-  it('renders online user groups with their sessions', async () => {
+  it('renders the users table; selecting a user reveals their sessions', async () => {
     apiMock.onlineSessions.mockResolvedValue([group()]);
     render(
       <ToastProvider>
         <SessionsPage />
       </ToastProvider>,
     );
+
+    // Level 1: the user row (with session count), not yet the session detail.
     expect(await screen.findByText('jdoe')).toBeInTheDocument();
     expect(screen.getByText(/1 session/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /revoke all access/i })).toBeInTheDocument();
+
+    // Level 2: click the user row → their session appears.
+    await userEvent.click(screen.getByText('jdoe'));
     expect(screen.getByText('10.0.0.5')).toBeInTheDocument();
+    expect(screen.getByText('demo-service')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Revoke' })).toBeInTheDocument();
   });
 
   it('revokes a single session and reports the deny-list consequence', async () => {
@@ -66,13 +74,14 @@ describe('SessionsPage', () => {
       </ToastProvider>,
     );
     await screen.findByText('jdoe');
+    await userEvent.click(screen.getByText('jdoe'));
 
     await userEvent.click(screen.getByRole('button', { name: 'Revoke' }));
     await waitFor(() => expect(apiMock.revokeSession).toHaveBeenCalledWith('sess-aaaa-bbbb'));
     expect(await screen.findByRole('status')).toHaveTextContent(/deny-list written/);
   });
 
-  it('logout everywhere: asks for confirmation and sweeps the family on confirm', async () => {
+  it('revoke all access: asks for confirmation and sweeps the family on confirm', async () => {
     apiMock.onlineSessions.mockResolvedValue([
       group({ userId: 'user-1', sessionCount: 3, sessions: [] }),
     ]);
@@ -86,13 +95,13 @@ describe('SessionsPage', () => {
     );
     await screen.findByText('jdoe');
 
-    await userEvent.click(screen.getByRole('button', { name: /logout everywhere/i }));
+    await userEvent.click(screen.getAllByRole('button', { name: /revoke all access/i })[0]);
     expect(confirmSpy).toHaveBeenCalledWith(expect.stringContaining('jdoe'));
     await waitFor(() => expect(apiMock.revokeAllSessions).toHaveBeenCalledWith('user-1'));
     expect(await screen.findByRole('status')).toHaveTextContent(/all 3 session\(s\) revoked/);
   });
 
-  it('logout everywhere: a cancelled confirm sends nothing', async () => {
+  it('revoke all access: a cancelled confirm sends nothing', async () => {
     apiMock.onlineSessions.mockResolvedValue([group()]);
     vi.spyOn(window, 'confirm').mockReturnValue(false);
 
@@ -103,7 +112,7 @@ describe('SessionsPage', () => {
     );
     await screen.findByText('jdoe');
 
-    await userEvent.click(screen.getByRole('button', { name: /logout everywhere/i }));
+    await userEvent.click(screen.getAllByRole('button', { name: /revoke all access/i })[0]);
     expect(apiMock.revokeAllSessions).not.toHaveBeenCalled();
   });
 
@@ -116,6 +125,7 @@ describe('SessionsPage', () => {
       </ToastProvider>,
     );
     await screen.findByText('jdoe');
+    await userEvent.click(screen.getByText('jdoe'));
 
     await userEvent.click(screen.getByRole('button', { name: 'Revoke' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('revocation refused');

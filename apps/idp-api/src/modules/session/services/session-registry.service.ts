@@ -7,6 +7,16 @@ import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.
 import { BrokerService } from '#common/infrastructure/broker/broker.service.js';
 import { BROKER_IDP_KEY } from '#common/infrastructure/broker/broker.module.js';
 import { SessionRegistryContract } from '../contracts/session-registry.contract.js';
+
+/** clientIds column is a JSON array string; tolerate malformed rows (default '[]'). */
+function parseClientIds(raw: string): string[] {
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
 import { BackchannelLogoutService } from '#modules/security/services/backchannel-logout.service.js';
 import { SharedDenyListService } from '#modules/security/services/shared-deny-list.service.js';
 import { SecurityEventService } from '#modules/security/services/security-event.service.js';
@@ -118,7 +128,7 @@ export class SessionRegistryService extends SessionRegistryContract implements O
   }
 
   async sessionGetActive(userId?: string) {
-    return this.prisma.session.findMany({
+    const sessions = await this.prisma.session.findMany({
       where: {
         status: 'active',
         // Expiry is checked here too, not only in the sweeper: "active" must
@@ -129,6 +139,9 @@ export class SessionRegistryService extends SessionRegistryContract implements O
       },
       orderBy: { lastRefreshAt: 'desc' },
     });
+    // clientIds is a JSON-string column; parse it here so every API consumer
+    // (sessions + sessions/online) gets a real array instead of '["a","b"]'.
+    return sessions.map((s) => ({ ...s, clientIds: parseClientIds(s.clientIds) }));
   }
 
   /**
