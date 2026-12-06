@@ -1,6 +1,7 @@
 // seed.ts — Phase 1 dev seed (docs/09 Phase 0 exit criteria).
-// Creates: bootstrap admin (local), a demo OIDC client, and the claim catalog
-// the demo service publishes (Phase 2 replaces this with broker catalog sync).
+// Creates: bootstrap admin (local), the OIDC test clients (hr-portal,
+// sales-portal, admin-console), and the claim catalog the demo services
+// publish (Phase 2 replaces this with broker catalog sync).
 import { PrismaBetterSqlite3 } from '@prisma/adapter-better-sqlite3';
 import { PrismaClient } from '../src/common/infrastructure/database/generated/prisma/client.js';
 import * as argon2 from 'argon2';
@@ -9,9 +10,9 @@ const adapter = new PrismaBetterSqlite3({ url: process.env.DATABASE_URL ?? 'file
 const prisma = new PrismaClient({ adapter });
 
 const DEMO_CATALOG = [
-  { key: 'inventory.products.list', title: 'View products' },
-  { key: 'inventory.products.create', title: 'Create product' },
-  { key: 'inventory.products.delete', title: 'Delete product' },
+  { key: 'sales.deals.list', title: 'View deals' },
+  { key: 'sales.deals.update', title: 'Update deals' },
+  { key: 'sales.deals.close', title: 'Close deals' },
   { key: 'reports.dashboard.view', title: 'View reports dashboard' },
   { key: 'hr.employees.list', title: 'View employee directory' },
   { key: 'hr.employees.update', title: 'Update employee records' },
@@ -40,27 +41,29 @@ async function seedAdmin() {
   return admin;
 }
 
-async function seedDemoClient() {
-  const clientId = 'demo-service';
-  const clientSecret = process.env.DEMO_CLIENT_SECRET ?? 'demo-secret';
+async function seedSalesClient() {
+  const clientId = 'sales-portal';
+  const clientSecret = process.env.SALES_CLIENT_SECRET ?? 'sales-secret';
 
-  const existing = await prisma.oidcClient.findUnique({ where: { clientId } });
-  if (existing) {
-    console.log(`✅ demo client '${clientId}' already exists`);
-    return;
-  }
+  // Upsert rather than skip-if-exists: redirect URIs drift between releases,
+  // and a stale row rejects logins with invalid_redirect_uri even though this
+  // seed already lists the new callback. The secret is left untouched on
+  // update so a rotated one isn't clobbered by re-seeding.
+  const redirectUris = JSON.stringify(['http://localhost:4200/api/auth/callback']);
 
-  await prisma.oidcClient.create({
-    data: {
+  await prisma.oidcClient.upsert({
+    where: { clientId },
+    update: { redirectUris },
+    create: {
       clientId,
-      clientName: 'Demo Service',
+      clientName: 'Sales Portal',
       clientSecret,
-      redirectUris: JSON.stringify(['http://localhost:4000/callback']),
+      redirectUris,
       postLogoutRedirectUris: JSON.stringify([]),
-      serviceNamespace: 'inventory',
+      serviceNamespace: 'sales',
     },
   });
-  console.log(`✅ demo OIDC client: '${clientId}' / '${clientSecret}' (namespace: inventory)`);
+  console.log(`✅ sales OIDC client: '${clientId}' (namespace: sales, callbacks: ${redirectUris})`);
 }
 
 /** Admin console OIDC client (docs/10 Phase 2: console login via the code
@@ -149,13 +152,13 @@ async function seedCatalog() {
 }
 
 async function seedGrants(adminId: string) {
-  // The admin gets the full inventory namespace (service-level grant).
+  // The admin gets the full sales namespace (service-level grant).
   await prisma.grant.upsert({
-    where: { userId_claimKey: { userId: adminId, claimKey: 'inventory' } },
+    where: { userId_claimKey: { userId: adminId, claimKey: 'sales' } },
     update: {},
-    create: { userId: adminId, claimKey: 'inventory', grantedBy: 'seed' },
+    create: { userId: adminId, claimKey: 'sales', grantedBy: 'seed' },
   });
-  console.log(`✅ admin granted 'inventory' (service level)`);
+  console.log(`✅ admin granted 'sales' (service level)`);
 
   // Full admin surface for the IdP's own guarded API (Phase 2 AdminGuard).
   await prisma.grant.upsert({
@@ -169,7 +172,7 @@ async function seedGrants(adminId: string) {
 async function main() {
   try {
     const admin = await seedAdmin();
-    await seedDemoClient();
+    await seedSalesClient();
     await seedHrClient();
     await seedAdminConsoleClient();
     await seedCatalog();

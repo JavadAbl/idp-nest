@@ -14,9 +14,10 @@ restructure (commit `f1cc1f7`).
 │                         live HERE, cwd-relative
 ├── apps/admin-web/       React console (vite) — .env.development, its own
 │                         Dockerfile (build context is the repo ROOT)
-├── apps/inventory-demo/  demo client service on @idp/iam-sdk
 ├── apps/hr-portal-next/  dummy Next.js client (plain fetch + jose, no SDK) —
 │                         Dockerfile, service in compose.dev.yml
+├── apps/sales-portal/    second dummy Next.js client (hr-portal clone,
+│                         sales namespace) — Dockerfile, compose.dev.yml
 └── libs/iam-sdk/         the shared SDK every client service uses
 ```
 
@@ -31,13 +32,13 @@ IdP reads `apps/idp-api/.env` — a missing file fails config validation with
 | --- | --- | --- | --- |
 | **IdP backend** (`apps/idp-api`) | 3000 | `npm run dev -w @idp/idp-api` | docker-compose `idp` service |
 | **admin-web** (`apps/admin-web`) | 5173 | `npm run dev -w admin-web` | docker-compose `admin-web` (nginx, behind edge :443) |
-| **inventory-demo** (`apps/inventory-demo`) | 4000 | `npm run dev -w @idp/inventory-demo` | not deployed (verification tool) |
 | **hr-portal-next** (`apps/hr-portal-next`) | 4100 | `npm run dev -w @idp/hr-portal-next` or docker `compose.dev.yml` `hr-portal` | not deployed (verification tool) |
+| **sales-portal** (`apps/sales-portal`) | 4200 | `npm run dev -w @idp/sales-portal` or docker `compose.dev.yml` `sales-portal` | not deployed (verification tool) |
 
 One command to start everything at once (turbo, parallel):
 
 ```bash
-npm run dev        # IdP :3000 + console :5173 + demo :4000
+npm run dev        # IdP :3000 + console :5173 + portals :4100/:4200
 ```
 
 Install once at the root (`npm install`) — workspaces cover all packages.
@@ -123,39 +124,20 @@ npm run dev -w admin-web          # vite on http://localhost:5173
   (full OIDC round-trip through the IdP's `/interaction` login page).
 - Swagger of the API the console drives: http://localhost:3000/api-json.
 
-### 3. Demo client service (optional — proves the SDK end-to-end)
-
-Its dev script is `node --watch dist/main.js` — it watches **compiled**
-output, so build first (the root build covers everything):
-
-```bash
-npm run build                          # turbo: SDK → idp-api → demo → admin-web
-npm run dev -w @idp/inventory-demo     # demo on :4000
-```
-
-First boot publishes the demo's claim catalog to the IdP as **pending**;
-approve one key to make it grantable:
-
-```bash
-curl -X POST http://localhost:3000/api/claims/catalog/inventory.products.list/approve \
-  -H "authorization: Bearer <admin-jwt-from-dev-admin-token>"
-```
-
-Then `http://localhost:4000/api/auth/login` → IdP login (`jdoe` /
-`domain-password-123`) → back to the demo with tokens. Full route/claim
-map: [`apps/inventory-demo/README.md`](../apps/inventory-demo/README.md).
-
-### 4. HR dummy client (Next.js, optional — host or docker)
+### 3. Dummy clients (Next.js, optional — host or docker)
 
 `apps/hr-portal-next` proves the framework-agnostic path (plain fetch +
-`jose`, no Nest/SDK). Two ways to run it against the dev IdP on :3000:
+`jose`, no Nest/SDK); `apps/sales-portal` is its clone against the `sales`
+namespace (:4200) — a second independent test client. Two ways to run each
+against the dev IdP on :3000:
 
 ```bash
 # a) on the host, like the other apps
 npm run dev -w @idp/hr-portal-next          # http://localhost:4100
+npm run dev -w @idp/sales-portal            # http://localhost:4200
 
 # b) containerized, in the dev docker stack (IdP stays on the host)
-docker compose -f compose.dev.yml up -d --build hr-portal
+docker compose -f compose.dev.yml up -d --build hr-portal sales-portal
 ```
 
 In docker the browser-facing URLs stay `localhost` (seeded redirect URIs,
@@ -170,10 +152,11 @@ grant → refresh → 200, revoke → refresh → 403) runs from the host agains
 either shape:
 
 ```bash
-node apps/hr-portal-next/scripts/claims-sync.mjs
+node apps/hr-portal-next/scripts/claims-sync.mjs   # hr (jdoe, hr.employees.list)
+node apps/sales-portal/scripts/claims-sync.mjs      # sales (jdoe, sales.deals.list)
 ```
 
-### 5. Tests (turbo, from the repo root)
+### 4. Tests (turbo, from the repo root)
 
 ```bash
 npm test              # all unit suites (IdP 54+, SDK 28, admin-web 40) — --concurrency=1
@@ -185,7 +168,7 @@ Turbo wires `test`/`test:e2e` to depend on `build` — the compiled-output
 staleness problem (the demo suite loads `../dist`, `../../dist`) is now
 handled automatically. No manual pre-build needed.
 
-### 6. Directory sync against the dev Samba DC (optional)
+### 5. Directory sync against the dev Samba DC (optional)
 
 `compose.dev.yml` ships a real AD DC, so the import flow can be exercised
 end-to-end on the host — LDAPS, real SIDs, real `userAccountControl`.

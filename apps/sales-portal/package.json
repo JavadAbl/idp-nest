@@ -1,0 +1,26 @@
+{
+  "name": "@idp/sales-portal",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Second dummy Next.js client app for IdP testing: a clone of hr-portal-next against the sales namespace (OIDC login, PKCE + resource indicator, action-claims sync)",
+  "scripts": {
+    "dev": "next dev -p 4200",
+    "build": "next build",
+    "start": "next start -p 4200",
+    "lint": "tsc --noEmit",
+    "test": "echo '(no unit tests — verification is the scripts/claims-sync.mjs e2e script)'",
+    "clean": "node -e \"require('node:fs').rmSync('.next',{recursive:true,force:true})\""
+  },
+  "dependencies": {
+    "jose": "^6.1.0",
+    "next": "^15.5.29",
+    "react": "^19.2.4",
+    "react-dom": "^19.2.3"
+  },
+  "devDependencies": {
+    "@types/node": "^24.13.3",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "typescript": "^6.0.3"
+  }
+}

@@ -7,7 +7,7 @@
  *   5. login rate limiting + lockout (LAST — it locks the admin login)
  *
  * Back-channel logout delivery is covered in the demo suite (needs a live
- * client service to receive the POST — apps/inventory-demo).
+ * client service to receive the POST — apps/sales-portal).
  */
 import request from 'supertest';
 import { INestApplication } from '@nestjs/common';
@@ -21,8 +21,8 @@ import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.
 // Only a base for resolving the provider's relative Location headers —
 // requests themselves go through supertest against the in-process app.
 const IDP = 'http://localhost:3000';
-const REDIRECT = 'http://localhost:4000/callback';
-const RESOURCE = 'http://localhost:3000/rs/inventory';
+const REDIRECT = 'http://localhost:4200/api/auth/callback';
+const RESOURCE = 'http://localhost:3000/rs/sales';
 
 // The seeded admin credential (apps/idp-api/.env IDP_ADMIN_PASSWORD). These
 // suites run against the shared dev.db, so they must track the seed's default.
@@ -54,7 +54,7 @@ describe('IdP Phase 4 (e2e)', () => {
     const prompt = opts.offline ? '&prompt=consent' : '';
     const agent = request.agent(app.getHttpServer());
     const auth = await agent.get(
-      `/oidc/auth?client_id=demo-service&response_type=code&scope=${encodeURIComponent(scope)}` +
+      `/oidc/auth?client_id=sales-portal&response_type=code&scope=${encodeURIComponent(scope)}` +
         `${prompt}&redirect_uri=${encodeURIComponent(REDIRECT)}&resource=${encodeURIComponent(RESOURCE)}` +
         `&code_challenge=${challenge}&code_challenge_method=S256` +
         `&state=phase4&nonce=phase4-nonce`,
@@ -81,7 +81,7 @@ describe('IdP Phase 4 (e2e)', () => {
     const code = callback.searchParams.get('code');
     if (!code) return { status: 500 };
 
-    const basic = Buffer.from('demo-service:demo-secret').toString('base64');
+    const basic = Buffer.from('sales-portal:sales-secret').toString('base64');
     // Through supertest against THIS app — never fetch(`http://localhost:3000`):
     // the code was issued by the in-process provider, so a live dev server on
     // :3000 would see an unknown grant and answer invalid_grant (docs/10 "the
@@ -156,7 +156,7 @@ describe('IdP Phase 4 (e2e)', () => {
     const create = await request(app.getHttpServer())
       .post('/api/security/group-rules')
       .set('authorization', `Bearer ${adminToken}`)
-      .send({ groupName: 'Domain Users', claimKey: 'inventory.products.list' });
+      .send({ groupName: 'Domain Users', claimKey: 'sales.deals.list' });
     expect(create.status).toBe(201);
 
     const login = await interactionLogin('jdoe', 'domain-password-123');
@@ -164,14 +164,14 @@ describe('IdP Phase 4 (e2e)', () => {
     expect(login.tokens?.access_token).toBeTruthy();
 
     const grants = await prisma.grant.findMany({ where: { userId: jdoeId } });
-    const applied = grants.find((g) => g.claimKey === 'inventory.products.list');
+    const applied = grants.find((g) => g.claimKey === 'sales.deals.list');
     expect(applied?.grantedBy).toBe('group-rule');
 
     // Second login does not duplicate.
     await interactionLogin('jdoe', 'domain-password-123');
 
     const count = await prisma.grant.count({
-      where: { userId: jdoeId, claimKey: 'inventory.products.list' },
+      where: { userId: jdoeId, claimKey: 'sales.deals.list' },
     });
     expect(count).toBe(1);
   });
@@ -189,7 +189,7 @@ describe('IdP Phase 4 (e2e)', () => {
     const badName = await request(app.getHttpServer())
       .post('/api/security/group-rules')
       .set('authorization', `Bearer ${adminToken}`)
-      .send({ groupName: '   ', claimKey: 'inventory.products.list' });
+      .send({ groupName: '   ', claimKey: 'sales.deals.list' });
     expect(badName.status).toBe(400);
     expect(String(badName.body.message)).toContain('groupName is required');
 
@@ -216,7 +216,7 @@ describe('IdP Phase 4 (e2e)', () => {
     expect(login.status).toBe(200);
 
     const count = await prisma.grant.count({
-      where: { userId: jdoeId, claimKey: 'inventory.products.list' },
+      where: { userId: jdoeId, claimKey: 'sales.deals.list' },
     });
     expect(count).toBe(0); // auto-grant gone; admin/manual grants untouched
   });
@@ -229,7 +229,7 @@ describe('IdP Phase 4 (e2e)', () => {
     expect(login.tokens?.refresh_token).toBeTruthy();
     const refreshToken = login.tokens!.refresh_token!;
 
-    const basic = Buffer.from('demo-service:demo-secret').toString('base64');
+    const basic = Buffer.from('sales-portal:sales-secret').toString('base64');
     const refresh = (rt: string) =>
       request(app.getHttpServer())
         .post('/oidc/token')
@@ -268,7 +268,7 @@ describe('IdP Phase 4 (e2e)', () => {
     expect(login.status).toBe(200);
     const original = login.tokens!.refresh_token!;
 
-    const basic = Buffer.from('demo-service:demo-secret').toString('base64');
+    const basic = Buffer.from('sales-portal:sales-secret').toString('base64');
     const refresh = (rt: string) =>
       request(app.getHttpServer())
         .post('/oidc/token')
@@ -394,7 +394,7 @@ describe('IdP Phase 4 (e2e)', () => {
     expect(token.status).toBe(200);
     const tokens = token.body as { access_token?: string };
     expect(tokens.access_token, JSON.stringify(Object.keys(tokens)).slice(0, 200)).toBeTruthy();
-    // Audience is the hr resource; admin's inventory grant must NOT leak in.
+    // Audience is the hr resource; admin's sales grant must NOT leak in.
     if (!tokens.access_token!.includes('.')) {
       throw new Error(`AT not a JWT: '${tokens.access_token!.slice(0, 40)}' keys=${Object.keys(tokens).join(',')}`);
     }

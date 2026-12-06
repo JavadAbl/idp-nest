@@ -9,7 +9,7 @@ import {
 /**
  * Absolute http(s) URL validator that ALLOWS localhost / 127.0.0.1 hosts —
  * class-validator's built-in @IsUrl rejects them, but every seeded dev
- * client (inventory-demo :4000, hr-portal :4100, admin-console) redirects
+ * client (hr-portal :4100, sales-portal :4200, admin-console) redirects
  * to localhost. Same rules otherwise: absolute URL, http/https only.
  */
 @ValidatorConstraint({ name: 'isHttpUrlAllowingLocalhost', async: false })

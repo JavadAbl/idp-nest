@@ -26,8 +26,7 @@ Status as of 2026-11-29 (final). Branch `dev`. **Phase 4 COMPLETE incl. exit cri
 | **SDK OIDC client: PKCE + resource indicator + auto `prompt=consent`, code exchange, strict-rotation refresh** | `libs/iam-sdk/src/oidc-client.service.ts` | ✅ Phase 3 |
 | **SDK wiring: `IamSdkModule.forRoot()` + `startIamCatalogSync()` — config-only service integration** | `libs/iam-sdk/src/iam-sdk.module.ts` | ✅ Phase 3 |
 | **Cross-implementation interop check (SDK signs ⇄ IdP verifies, both compiled)** | `scripts/sdk-idp-interop.mjs` | ✅ Phase 3 |
-| **Demo client service on the SDK (Phase 3 exit: login + enforced claims, config only)** | `apps/inventory-demo/` | ✅ Phase 3 |
-| **Demo full-stack e2e: compiled IdP + compiled demo, bridge driver, 10 scenarios (incl. back-channel with the bridge detached)** | `apps/inventory-demo/test/demo.e2e-spec.ts` | ✅ Phase 3+4 |
+| **Dummy clients (Next.js, plain fetch + jose — hr-portal + sales-portal)** | `apps/hr-portal-next/`, `apps/sales-portal/` | ✅ (replaced inventory-demo) |
 | **Login throttling + lockout (username@ip 5/5min → 15min lock; ip threshold 4×, NAT-friendly)** | `src/modules/security/services/login-throttle.service.ts` | ✅ Phase 4 |
 | **Security audit trail (login_failed/locked/succeeded, session_revoked, backchannel_logout, group_rules_applied) + admin reader** | `src/modules/security/`, GET `/api/security/events` | ✅ Phase 4 |
 | **AD group → claim mapping rules (applied at every AD login; stale auto-grants dropped; provenance 'group-rule')** | `src/modules/security/services/group-claim.service.ts`, `/api/security/group-rules` | ✅ Phase 4 |
@@ -129,8 +128,9 @@ Admin API: `http://localhost:3000/api` (Swagger UI in dev). Discovery: `http://l
 > refers to `apps/idp-api/scripts/` for the JWKS commands and to the repo-level
 > `scripts/` for the smoke drivers. Test commands also moved: run them from the
 > repo root (`npm test`, `npm run test:e2e`) or scoped with
-> `npm run test -w @idp/iam-sdk`. The demo package has no unit specs, so its
-> suite is `npm run test:e2e -w @idp/inventory-demo` (previously `npm test`).
+> `npm run test -w @idp/iam-sdk`. (The old inventory-demo package and its
+> e2e suite were removed; the client integration path is now exercised by
+> the hr-portal-next / sales-portal claims-sync scripts.)
 > Test counts quoted later in this document are the historical per-phase
 > results, not the current totals.
 
@@ -212,7 +212,13 @@ SDK unit + integration suite (`cd libs/iam-sdk && npm test` — 23 passing):
 Cross-implementation interop (`node scripts/sdk-idp-interop.mjs` — all ✅):
 SDK-signed catalog sync / revocation envelopes are accepted by the IdP's verifier; canonical JSON implementations agree; tampered envelopes rejected. Plus: the **compiled** SDK package (`@idp/iam-sdk`, workspace-linked) signs envelopes the **compiled** IdP accepts — and the IdP's own e2e suite now includes a test where the real SDK package drives the running IdP end-to-end (bare catalog sync → `approved` under the publisher's namespace).
 
-## Phase 3 exit demo: `apps/inventory-demo` (full-stack e2e, 9/9)
+## Phase 3 exit demo: `apps/inventory-demo` (full-stack e2e, 9/9) — REMOVED 2026-12-06
+
+> **This app was removed from the repo** (2026-12-06): its SDK-integration
+> role is covered by `libs/iam-sdk`'s own suite + `scripts/sdk-idp-interop.mjs`,
+> and the live-client proving grounds are now `apps/hr-portal-next` and its
+> clone `apps/sales-portal`. The section below is the historical record of
+> what the demo verified at Phase 3 exit.
 
 A real client service whose entire IAM surface is `src/app.config.ts` +
 `@RequireClaim` decorators — the Phase 3 exit criteria verbatim. The suite
@@ -244,7 +250,7 @@ consumer). Verified scenarios:
 
 - `npm run build` → 0 errors (root; workspaces excluded from root tsc)
 - `cd libs/iam-sdk && npx tsc -p tsconfig.json` → 0 errors; `npm test` → 23/23
-- `cd apps/inventory-demo && npx tsc -p tsconfig.json` → 0 errors; `npm test` → 9/9
+- `cd apps/inventory-demo && npx tsc -p tsconfig.json` → 0 errors; `npm test` → 9/9 (app since removed — see above)
 - `npm run lint` → 0 errors (2 pre-existing warnings in template files)
 - `npm run test` → 20/20 unit tests (broker contracts + SDK suite via root vitest)
 - `npm run test:e2e` → 47/47 IdP (guard, broker consumer, catalog sync + reconciliation, revocation flow, real-SDK interop)
@@ -304,7 +310,7 @@ test matrix (unit 54/54, SDK 28/28, e2e 27/27, demo 10/10, tsc 0 errors,
 - `oidc.module.ts`: duplicated `inject` key (first one silently lost).
 - vitest 3→4 fallout: `libs/iam-sdk` had NO tsconfig (esbuild can't
   follow `extends`, so decorators stayed unlowered → fake SyntaxError —
-  its iam-guard suite never ran); `apps/inventory-demo` had vitest 3.2.7
+  its iam-guard suite never ran); `apps/inventory-demo` (removed 2026-12-06) had vitest 3.2.7
   nested (root has 4.x) and vitest 4's dual module evaluators (vite vs
   node) gave Nest two IamGuard classes. Fixed: self-contained SDK
   tsconfig (build variant at tsconfig.build.json), vitest ^4.1.2

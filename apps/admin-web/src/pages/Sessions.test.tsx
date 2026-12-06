@@ -32,7 +32,7 @@ function group(over: Partial<OnlineUserGroup> = {}): OnlineUserGroup {
         ip: '10.0.0.5',
         device: { browser: 'Chrome', os: 'Windows' },
         userAgent: null,
-        clientIds: ['demo-service'],
+        clientIds: ['sales-portal'],
         createdAt: '2026-11-30T10:00:00Z',
         expiresAt: '2026-12-07T10:00:00Z',
         lastRefreshAt: null,
@@ -62,7 +62,7 @@ describe('SessionsPage', () => {
     await userEvent.click(screen.getByText('jdoe'));
     const dialog = screen.getByRole('dialog');
     expect(within(dialog).getByText('10.0.0.5')).toBeInTheDocument();
-    expect(within(dialog).getByText('demo-service')).toBeInTheDocument();
+    expect(within(dialog).getByText('sales-portal')).toBeInTheDocument();
     expect(within(dialog).getByRole('button', { name: 'Revoke' })).toBeInTheDocument();
   });
 

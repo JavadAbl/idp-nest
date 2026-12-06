@@ -66,8 +66,8 @@ describe('IdP (e2e)', () => {
     // correctly-signed envelope (an unknown/unkeyed client would fail earlier,
     // masking the format/policy check each of those tests targets).
     await prisma.oidcClient.update({
-      where: { clientId: 'demo-service' },
-      data: { brokerKey: 'inventory-broker-key-123' },
+      where: { clientId: 'sales-portal' },
+      data: { brokerKey: 'sales-broker-key-456' },
     });
   });
 
@@ -110,7 +110,7 @@ describe('IdP (e2e)', () => {
       .expect(200)
       .expect((res) => {
         const services = res.body as Array<{ service: string }>;
-        expect(services.some((s) => s.service === 'inventory')).toBe(true);
+        expect(services.some((s) => s.service === 'sales')).toBe(true);
       });
   });
 
@@ -120,7 +120,7 @@ describe('IdP (e2e)', () => {
   // retires anything that client previously declared and no longer does. Every
   // test that performs a SUCCESSFUL sync therefore runs under a dedicated
   // client + namespace — otherwise it would retire the other suites' entries
-  // in the shared 'inventory' namespace. Tests that only assert REJECTION can
+  // in the shared 'sales' namespace. Tests that only assert REJECTION can
   // use the demo client, because nothing is written.
 
   const SYNC_CLIENT = 'e2e-sync-client';
@@ -182,14 +182,14 @@ describe('IdP (e2e)', () => {
   it('catalog sync: a namespace-prefixed claim is rejected (clients do not own the prefix)', async () => {
     const envelope: BrokerEnvelope = {
       event: 'iam.claims.catalog.sync',
-      client: 'demo-service',
+      client: 'sales-portal',
       emittedAt: new Date().toISOString(),
-      payload: { claims: [{ claim: 'inventory.evil.claim' }] }, // old format / smuggling attempt
+      payload: { claims: [{ claim: 'sales.evil.claim' }] }, // old format / smuggling attempt
     } as BrokerEnvelope;
-    envelope.signature = signEnvelope(envelope, 'inventory-broker-key-123');
+    envelope.signature = signEnvelope(envelope, 'sales-broker-key-456');
     await memoryDriver.inject(envelope);
 
-    const entry = await prisma.claimCatalogEntry.findUnique({ where: { key: 'inventory.evil.claim' } });
+    const entry = await prisma.claimCatalogEntry.findUnique({ where: { key: 'sales.evil.claim' } });
     expect(entry).toBeNull();
     const audit = await prisma.brokerEvent.findFirst({
       where: { event: 'iam.claims.catalog.sync', consumed: false },
@@ -201,11 +201,11 @@ describe('IdP (e2e)', () => {
   it('catalog sync: cross-namespace smuggling under another service prefix is rejected', async () => {
     const envelope: BrokerEnvelope = {
       event: 'iam.claims.catalog.sync',
-      client: 'demo-service',
+      client: 'sales-portal',
       emittedAt: new Date().toISOString(),
       payload: { claims: [{ claim: 'billing/invoices/pay' }] }, // two slashes
     } as BrokerEnvelope;
-    envelope.signature = signEnvelope(envelope, 'inventory-broker-key-123');
+    envelope.signature = signEnvelope(envelope, 'sales-broker-key-456');
     await memoryDriver.inject(envelope);
     const entry = await prisma.claimCatalogEntry.findUnique({ where: { key: 'billing.invoices.pay' } });
     expect(entry).toBeNull();
@@ -230,13 +230,13 @@ describe('IdP (e2e)', () => {
   it('catalog sync: bad signature is rejected with an audit row', async () => {
     const envelope: BrokerEnvelope = {
       event: 'iam.claims.catalog.sync',
-      client: 'demo-service',
+      client: 'sales-portal',
       emittedAt: new Date().toISOString(),
       payload: { claims: [{ claim: 'products/evil' }] },
       signature: 'deadbeef'.repeat(8),
     };
     await memoryDriver.inject(envelope);
-    const entry = await prisma.claimCatalogEntry.findUnique({ where: { key: 'inventory.products.evil' } });
+    const entry = await prisma.claimCatalogEntry.findUnique({ where: { key: 'sales.deals.evil' } });
     expect(entry).toBeNull();
     const audit = await prisma.brokerEvent.findFirst({
       where: { event: 'iam.claims.catalog.sync', consumed: false, error: 'bad signature' },
@@ -247,13 +247,13 @@ describe('IdP (e2e)', () => {
   it('catalog sync: stale envelopes are rejected', async () => {
     const envelope: BrokerEnvelope = {
       event: 'iam.claims.catalog.sync',
-      client: 'demo-service',
+      client: 'sales-portal',
       emittedAt: new Date(Date.now() - 10 * 60 * 1000).toISOString(),
       payload: { claims: [{ claim: 'stale/claim' }] },
     };
-    envelope.signature = signEnvelope(envelope, 'inventory-broker-key-123');
+    envelope.signature = signEnvelope(envelope, 'sales-broker-key-456');
     await memoryDriver.inject(envelope);
-    const entry = await prisma.claimCatalogEntry.findUnique({ where: { key: 'inventory.stale.claim' } });
+    const entry = await prisma.claimCatalogEntry.findUnique({ where: { key: 'sales.stale.claim' } });
     expect(entry).toBeNull();
   });
 
@@ -382,7 +382,7 @@ describe('IdP (e2e)', () => {
       .set('authorization', `Bearer ${adminToken}`)
       .expect(404);
     await request(app.getHttpServer())
-      .post('/api/claims/catalog/inventory.batches.merge/approve')
+      .post('/api/claims/catalog/sales.batches.merge/approve')
       .set('authorization', `Bearer ${adminToken}`)
       .expect(404);
   });
@@ -395,7 +395,7 @@ describe('IdP (e2e)', () => {
 
   it('SDK-signed catalog sync passes the IdP consumer end-to-end', async () => {
     // Isolated client: a real sync replaces the whole catalog, so it must not
-    // run against the shared 'inventory' namespace.
+    // run against the shared 'sales' namespace.
     await ensureSyncClient();
     await prisma.claimCatalogEntry.deleteMany({ where: { service: SYNC_NS } });
 
@@ -440,20 +440,20 @@ describe('IdP (e2e)', () => {
     // (not ownership) is what forbids it.
     const envelope = {
       event: 'iam.user.claims.granted',
-      client: 'demo-service',
+      client: 'sales-portal',
       emittedAt: new Date().toISOString(),
       payload: {
         user: { sub: adminId },
-        claims: ['inventory.reports.view'],
+        claims: ['sales.reports.view'],
         grantedBy: 'jdoe',
         reason: 'runtime binding',
       },
     };
-    envelope.signature = signEnvelope(envelope as BrokerEnvelope, 'inventory-broker-key-123');
+    envelope.signature = signEnvelope(envelope as BrokerEnvelope, 'sales-broker-key-456');
     await memoryDriver.inject(envelope as unknown as BrokerEnvelope);
 
     const grant = await prisma.grant.findFirst({
-      where: { userId: adminId, claimKey: 'inventory.reports.view' },
+      where: { userId: adminId, claimKey: 'sales.reports.view' },
     });
     expect(grant).toBeNull(); // clients cannot grant — console only
   });
@@ -463,22 +463,22 @@ describe('IdP (e2e)', () => {
   it('runtime binding: a signed grant from a client is rejected and audited', async () => {
     const envelope: BrokerEnvelope = {
       event: 'iam.user.claims.granted',
-      client: 'demo-service',
+      client: 'sales-portal',
       emittedAt: new Date().toISOString(),
       payload: {
         user: { sub: adminId },
-        claims: ['inventory'], // even inside its own namespace
+        claims: ['sales'], // even inside its own namespace
         grantedBy: 'jdoe',
         reason: 'e2e: promoted to warehouse manager',
       } as never,
     };
-    envelope.signature = signEnvelope(envelope, 'inventory-broker-key-123');
+    envelope.signature = signEnvelope(envelope, 'sales-broker-key-456');
     await memoryDriver.inject(envelope);
 
     // Policy, not namespace ownership: the event is refused at the boundary.
-    // `inventory` may already be granted by seed/admin — what must never
+    // `sales` may already be granted by seed/admin — what must never
     // exist is a client-attributed grant.
-    expect(await prisma.grant.count({ where: { grantedBy: 'svc:inventory' } })).toBe(0);
+    expect(await prisma.grant.count({ where: { grantedBy: 'svc:sales' } })).toBe(0);
 
     const audit = await prisma.brokerEvent.findFirst({
       where: { direction: 'inbound', event: 'iam.user.claims.granted' },
@@ -491,11 +491,11 @@ describe('IdP (e2e)', () => {
   it('runtime binding: cross-namespace grant is rejected', async () => {
     const envelope: BrokerEnvelope = {
       event: 'iam.user.claims.granted',
-      client: 'demo-service',
+      client: 'sales-portal',
       emittedAt: new Date().toISOString(),
       payload: { user: { sub: adminId }, claims: ['billing.invoices.pay'], grantedBy: 'jdoe' } as never,
     };
-    envelope.signature = signEnvelope(envelope, 'inventory-broker-key-123');
+    envelope.signature = signEnvelope(envelope, 'sales-broker-key-456');
     await memoryDriver.inject(envelope);
     const grant = await prisma.grant.findFirst({ where: { userId: adminId, claimKey: 'billing.invoices.pay' } });
     expect(grant).toBeNull();
@@ -547,35 +547,35 @@ describe('IdP (e2e)', () => {
   // ── Units kept from Phase 1 ────────────────────────────────
 
   it('unit: hasClaim matches on dot boundaries only', () => {
-    expect(hasClaim(['inventory'], 'inventory.products.delete')).toBe(true);
-    expect(hasClaim(['inventory.products'], 'inventory.products.delete')).toBe(true);
-    expect(hasClaim(['inventory.products.delete'], 'inventory.products.delete')).toBe(true);
-    expect(hasClaim(['inventory2'], 'inventory.products.delete')).toBe(false); // NOT startsWith
-    expect(hasClaim(['inventoryold'], 'inventory.products.delete')).toBe(false);
-    expect(hasClaim(['billing.invoices'], 'inventory.products.delete')).toBe(false);
-    expect(hasClaim([], 'inventory.products.delete')).toBe(false);
+    expect(hasClaim(['sales'], 'sales.deals.close')).toBe(true);
+    expect(hasClaim(['sales.deals'], 'sales.deals.close')).toBe(true);
+    expect(hasClaim(['sales.deals.close'], 'sales.deals.close')).toBe(true);
+    expect(hasClaim(['sales2'], 'sales.deals.close')).toBe(false); // NOT startsWith
+    expect(hasClaim(['salesold'], 'sales.deals.close')).toBe(false);
+    expect(hasClaim(['billing.invoices'], 'sales.deals.close')).toBe(false);
+    expect(hasClaim([], 'sales.deals.close')).toBe(false);
   });
 
   it('unit: claim key validation', () => {
-    expect(isValidClaimKey('inventory.products.delete')).toBe(true);
-    expect(isValidClaimKey('inventory')).toBe(false); // must be 2–3 segments
-    expect(isValidClaimKey('inventory.products.delete.extra')).toBe(false); // max 3 segments
-    expect(parseClaimKey('inventory.products.delete')).toEqual({
-      service: 'inventory',
-      controller: 'products',
-      action: 'delete',
+    expect(isValidClaimKey('sales.deals.close')).toBe(true);
+    expect(isValidClaimKey('sales')).toBe(false); // must be 2–3 segments
+    expect(isValidClaimKey('sales.deals.close.extra')).toBe(false); // max 3 segments
+    expect(parseClaimKey('sales.deals.close')).toEqual({
+      service: 'sales',
+      controller: 'deals',
+      action: 'close',
     });
   });
 
   it('unit: bare claims (what a client publishes) vs qualified keys (what tokens carry)', () => {
     // The client sends `controller/action` and cannot name a namespace...
     expect(isValidBareClaim('products/delete')).toBe(true);
-    expect(isValidBareClaim('inventory.products.delete')).toBe(false);
+    expect(isValidBareClaim('sales.deals.close')).toBe(false);
     expect(isValidBareClaim('billing/invoices/pay')).toBe(false);
     // ...the IdP supplies one from the verified publisher row.
-    expect(qualifyClaim('inventory', 'products/delete')).toBe('inventory.products.delete');
+    expect(qualifyClaim('sales', 'deals/close')).toBe('sales.deals.close');
     // And the qualified form is what enforcement matches against.
-    expect(hasClaim(['inventory.products.delete'], qualifyClaim('inventory', 'products/delete'))).toBe(true);
+    expect(hasClaim(['sales.deals.close'], qualifyClaim('sales', 'deals/close'))).toBe(true);
   });
 
   // ── OIDC client administration (docs/06) ─────────────────

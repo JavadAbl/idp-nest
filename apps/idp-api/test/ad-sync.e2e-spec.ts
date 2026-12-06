@@ -25,8 +25,8 @@ import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.
 import { AdIdentitySource } from '#modules/identity/providers/ad-identity-source.provider.js';
 import type { AdDirectoryUser } from '#modules/identity/contracts/identity-source.contract.js';
 
-const REDIRECT = 'http://localhost:4000/callback';
-const RESOURCE = 'http://localhost:3000/rs/inventory';
+const REDIRECT = 'http://localhost:4200/api/auth/callback';
+const RESOURCE = 'http://localhost:3000/rs/sales';
 const ADMIN_PASSWORD = process.env.IDP_ADMIN_PASSWORD ?? 'admin';
 
 /**
@@ -70,7 +70,7 @@ describe('Directory import + bulk grant (e2e)', () => {
     const { verifier, challenge } = pkcePair();
     const agent = request.agent(app.getHttpServer());
     const auth = await agent.get(
-      `/oidc/auth?client_id=demo-service&response_type=code&scope=${encodeURIComponent('openid')}` +
+      `/oidc/auth?client_id=sales-portal&response_type=code&scope=${encodeURIComponent('openid')}` +
         `&redirect_uri=${encodeURIComponent(REDIRECT)}&resource=${encodeURIComponent(RESOURCE)}` +
         `&code_challenge=${challenge}&code_challenge_method=S256&state=ad-sync&nonce=ad-sync-nonce`,
     );
@@ -92,7 +92,7 @@ describe('Directory import + bulk grant (e2e)', () => {
 
     const token = await request(app.getHttpServer())
       .post('/oidc/token')
-      .set('authorization', `Basic ${Buffer.from('demo-service:demo-secret').toString('base64')}`)
+      .set('authorization', `Basic ${Buffer.from('sales-portal:sales-secret').toString('base64')}`)
       .type('form')
       .send({
         grant_type: 'authorization_code',
@@ -263,7 +263,7 @@ describe('Directory import + bulk grant (e2e)', () => {
     await request(app.getHttpServer())
       .post(`/api/users/${alice.id}/claims`)
       .set('authorization', `Bearer ${adminToken}`)
-      .send({ claimKey: 'inventory.products.list' })
+      .send({ claimKey: 'sales.deals.list' })
       .expect(204);
     const NEW_SID = 'S-1-5-21-1111111111-2222222222-3333333333-7001';
 
@@ -306,7 +306,7 @@ describe('Directory import + bulk grant (e2e)', () => {
     await request(app.getHttpServer())
       .post(`/api/users/${alice.id}/claims`)
       .set('authorization', `Bearer ${adminToken}`)
-      .send({ claimKey: 'inventory.products.list' })
+      .send({ claimKey: 'sales.deals.list' })
       .expect(204);
 
     listUsers.mockResolvedValue([directoryEntry('alice'), directoryEntry('bob')]);
@@ -322,7 +322,7 @@ describe('Directory import + bulk grant (e2e)', () => {
     expect(carol!.status).toBe('active'); // admin intent untouched
 
     const aliceGrants = await prisma.grant.findMany({ where: { userId: alice.id } });
-    expect(aliceGrants.map((g) => g.claimKey)).toContain('inventory.products.list');
+    expect(aliceGrants.map((g) => g.claimKey)).toContain('sales.deals.list');
   });
 
   it('never overrides an admin-disable and reports username collisions', async () => {
@@ -380,7 +380,7 @@ describe('Directory import + bulk grant (e2e)', () => {
     const bulk = await request(app.getHttpServer())
       .post('/api/users/bulk-claims')
       .set('authorization', `Bearer ${adminToken}`)
-      .send({ userIds: ids, claimKey: 'inventory', reason: 'ad-sync e2e' })
+      .send({ userIds: ids, claimKey: 'sales', reason: 'ad-sync e2e' })
       .expect(200);
     expect(bulk.body.granted).toBe(3);
     expect(bulk.body.skipped).toHaveLength(0);
@@ -389,7 +389,7 @@ describe('Directory import + bulk grant (e2e)', () => {
     const login1 = await login(ACCOUNTS.bob.username, 'domain-password-123');
     expect(login1.status).toBe(200);
     const claims = decodeJwt(login1.accessToken!).claims as string[];
-    expect(claims).toContain('inventory');
+    expect(claims).toContain('sales');
   });
 
   it('rejects a bulk grant with a claim key outside the catalog', async () => {
