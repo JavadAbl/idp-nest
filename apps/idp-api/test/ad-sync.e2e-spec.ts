@@ -120,6 +120,13 @@ describe('Directory import + bulk grant (e2e)', () => {
   /**
    * Remove this suite's rows. Order matters: Grant/Session/LocalCredential all
    * FK to User, and a successful login creates a Session row.
+   *
+   * Also restores `adEnabled` on AD users this suite does NOT own. A sync
+   * treats every account missing from the directory it was given as vanished
+   * and disables it — correct in production, but here the directory is a
+   * three-entry mock, so a run sweeps every real AD user in the shared dev.db
+   * (jdoe, live-DC leftovers). Without this, later suites that log in as jdoe
+   * fail with "account disabled" purely because of collection order.
    */
   async function cleanupSuiteRows(): Promise<void> {
     const users = await prisma.user.findMany({
@@ -133,6 +140,11 @@ describe('Directory import + bulk grant (e2e)', () => {
       await prisma.localCredential.deleteMany({ where: { userId: { in: ids } } });
       await prisma.user.deleteMany({ where: { id: { in: ids } } });
     }
+    // Un-sweep the rows the mocked directory never saw.
+    await prisma.user.updateMany({
+      where: { source: 'ad', id: { notIn: ids } },
+      data: { adEnabled: true },
+    });
     await prisma.adSyncRun.deleteMany();
     await prisma.securityEvent.deleteMany({ where: { type: { startsWith: 'ad_sync' } } });
   }

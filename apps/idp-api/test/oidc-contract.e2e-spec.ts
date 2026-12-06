@@ -1,9 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { beforeAll, afterAll, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import { INestApplication } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { decodeJwt } from 'jose';
 import { createIdpTestApp } from './support/idp-test-app.js';
+import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.js';
+import { hashPassword } from '#common/utils/password.js';
 
 /**
  * The OIDC surface external clients build against (docs/14). Everything here
@@ -13,14 +15,57 @@ import { createIdpTestApp } from './support/idp-test-app.js';
  * - the id_token must carry profile/email claims when those scopes are asked for
  * - the token response's `scope` must include offline_access, or a standard
  *   library discards the refresh token it was handed
+ *
+ * Uses a dedicated local user, not the seeded `admin`: the e2e suites share
+ * one dev.db, and phase4's lockout test (deliberately) and ad-sync's directory
+ * sweep both mutate `admin`/`jdoe`. Depending on either would make this suite
+ * fail whenever a sibling ran first — which is a property of the fixture, not
+ * of the OIDC contract under test.
  */
 const IDP = 'http://localhost:3000';
 const REDIRECT = 'http://localhost:4100/api/auth/callback';
 const RESOURCE = 'http://localhost:3000/rs/hr';
 const BASIC = Buffer.from('hr-portal:hr-secret').toString('base64');
 
+const PROBE_USER = 'oidc-contract-probe';
+const PROBE_PASSWORD = 'contract-probe-password';
+
 describe('OIDC client contract (docs/14)', () => {
-  async function login(app: INestApplication, scope: string) {
+  let app: INestApplication;
+
+  beforeAll(async () => {
+    app = await createIdpTestApp();
+    await app.init();
+
+    // Idempotent, self-owned login fixture: reset the credential every run so
+    // a prior lockout or password change cannot leak into this suite.
+    const prisma = app.get(PrismaProvider);
+    const passwordHash = await hashPassword(PROBE_PASSWORD);
+    const existing = await prisma.user.findUnique({ where: { username: PROBE_USER } });
+    if (existing) {
+      await prisma.user.update({ where: { id: existing.id }, data: { status: 'active' } });
+      await prisma.localCredential.upsert({
+        where: { userId: existing.id },
+        update: { passwordHash, failedAttempts: 0, lockedUntil: null, mustChangePw: false },
+        create: { userId: existing.id, passwordHash, mustChangePw: false },
+      });
+    } else {
+      await prisma.user.create({
+        data: {
+          source: 'local',
+          username: PROBE_USER,
+          displayName: 'OIDC Contract Probe',
+          status: 'active',
+          localCredential: { create: { passwordHash, mustChangePw: false } },
+        },
+      });
+    }
+  }, 90_000);
+
+  afterAll(async () => {
+    await app?.close();
+  });
+  async function login(scope: string) {
     const verifier = 'contract-verifier-0123456789abcdefghijklmnopqrstuvwxyz012345678';
     const challenge = createHash('sha256').update(verifier).digest('base64url');
     const agent = request.agent(app.getHttpServer());
@@ -36,7 +81,7 @@ describe('OIDC client contract (docs/14)', () => {
     await agent.get(interactionUrl.pathname + interactionUrl.search);
     const submit = await agent
       .post(interactionUrl.pathname + interactionUrl.search)
-      .send({ username: 'admin', password: process.env.IDP_ADMIN_PASSWORD ?? 'admin' });
+      .send({ username: PROBE_USER, password: PROBE_PASSWORD });
     expect(submit.status).toBe(303);
 
     const resume = await agent.get(
@@ -58,9 +103,6 @@ describe('OIDC client contract (docs/14)', () => {
   }
 
   it('discovery advertises the scopes and claims clients receive', async () => {
-    const app = await createIdpTestApp();
-    await app.init();
-
     const res = await request(app.getHttpServer()).get('/oidc/.well-known/openid-configuration');
     expect(res.status).toBe(200);
     expect(res.body.scopes_supported).toEqual(
@@ -74,8 +116,6 @@ describe('OIDC client contract (docs/14)', () => {
     expect(res.body.userinfo_endpoint).toMatch(/\/oidc\/me$/);
     expect(res.body.jwks_uri).toMatch(/\/oidc\/jwks$/);
     expect(res.body.end_session_endpoint).toMatch(/\/oidc\/session\/end$/);
-
-    await app.close();
   }, 60_000);
 
   /**
@@ -84,9 +124,6 @@ describe('OIDC client contract (docs/14)', () => {
    * otherwise a client configured with only the issuer can never start.
    */
   it('serves discovery at the issuer root, advertising /oidc-prefixed endpoints', async () => {
-    const app = await createIdpTestApp();
-    await app.init();
-
     const root = await request(app.getHttpServer()).get('/.well-known/openid-configuration');
     expect(root.status).toBe(200);
     expect(root.body.issuer).toBeTruthy();
@@ -102,8 +139,6 @@ describe('OIDC client contract (docs/14)', () => {
     const mounted = await request(app.getHttpServer()).get('/oidc/.well-known/openid-configuration');
     expect(root.body.scopes_supported).toEqual(mounted.body.scopes_supported);
     expect(root.body.issuer).toBe(mounted.body.issuer);
-
-    await app.close();
   }, 60_000);
 
   /**
@@ -113,9 +148,6 @@ describe('OIDC client contract (docs/14)', () => {
    * standards-based clients reject.
    */
   it('advertises HTTPS endpoints when the request arrives through a TLS proxy', async () => {
-    const app = await createIdpTestApp();
-    await app.init();
-
     const res = await request(app.getHttpServer())
       .get('/.well-known/openid-configuration')
       .set('X-Forwarded-Proto', 'https')
@@ -126,15 +158,10 @@ describe('OIDC client contract (docs/14)', () => {
     expect(res.body.authorization_endpoint).toBe('https://sso.corp.local/oidc/auth');
     expect(res.body.token_endpoint).toBe('https://sso.corp.local/oidc/token');
     expect(res.body.jwks_uri).toBe('https://sso.corp.local/oidc/jwks');
-
-    await app.close();
   }, 60_000);
 
   it('id_token carries profile/email claims and the response keeps offline_access', async () => {
-    const app = await createIdpTestApp();
-    await app.init();
-
-    const token = await login(app, 'openid profile email offline_access');
+    const token = await login('openid profile email offline_access');
     expect(token.status).toBe(200);
     expect(token.body.refresh_token).toBeTruthy();
 
@@ -144,24 +171,18 @@ describe('OIDC client contract (docs/14)', () => {
     expect(String(token.body.scope)).toContain('offline_access');
 
     const id = decodeJwt(token.body.id_token as string);
-    expect(id.preferred_username).toBe('admin');
+    expect(id.preferred_username).toBe(PROBE_USER);
     expect(id).toHaveProperty('auth_source');
+    expect(id).toHaveProperty('name');
 
     const at = decodeJwt(token.body.access_token as string);
     expect(at.aud).toBe(RESOURCE);
     expect(at).toHaveProperty('sid');
-
-    await app.close();
   }, 90_000);
 
   it('without offline_access there is no refresh token', async () => {
-    const app = await createIdpTestApp();
-    await app.init();
-
-    const token = await login(app, 'openid profile');
+    const token = await login('openid profile');
     expect(token.status).toBe(200);
     expect(token.body.refresh_token).toBeFalsy();
-
-    await app.close();
   }, 90_000);
 });
