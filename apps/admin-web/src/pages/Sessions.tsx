@@ -7,11 +7,12 @@ import {
 } from 'lucide-react';
 import { api, type OnlineUserGroup } from '../api/client.js';
 import { useToast } from '../components/Toasts.js';
+import { Modal } from '../components/Modal.js';
 
 /**
  * Sessions (docs/05): who is online now, as a two-level view —
  *  1. a table of users that have active sessions (select a row),
- *  2. the selected user's sessions underneath, each revocable alone.
+ *  2. the selected user's sessions in a large modal, each revocable alone.
  *
  * "Revoke all access" sweeps the user's token families: every refresh
  * token dies, the shared deny-list is written and back-channel logout is
@@ -164,76 +165,78 @@ export function SessionsPage() {
       )}
       {!loading && groups.length === 0 && <p className="meta">no active sessions</p>}
 
-      {/* Level 2 — the selected user's sessions. */}
+      {/* Level 2 — the selected user's sessions, in a large modal. The 10s
+          polling keeps the modal's data live; the selection auto-drops when
+          the user goes offline, which unmounts the modal too. */}
       {selected && (
-        <div className="card bg-base-100 shadow-sm">
-          <div className="card-body p-4 gap-3">
-            <h3 className="font-semibold text-lg flex items-center gap-2 flex-wrap">
-              <Laptop className="size-5 text-base-content/50" aria-hidden />
-              {selected.username}
-              <span className="meta">
-                {selected.sessionCount} session{selected.sessionCount === 1 ? '' : 's'}
-                {selected.displayName ? ` · ${selected.displayName}` : ''}
-              </span>
-              <button
-                className="btn btn-error btn-outline btn-xs"
-                disabled={busy}
-                onClick={() => void revokeAllAccess(selected)}
-                title="Sweep this user's token families — every device logged out"
-              >
-                Revoke all access
-              </button>
-            </h3>
-            <div className="overflow-x-auto rounded-box border border-base-300">
-              <table className="table table-sm">
-                <thead>
-                  <tr>
-                    <th>Session</th>
-                    <th>Clients</th>
-                    <th>IP</th>
-                    <th>Device</th>
-                    <th>Started</th>
-                    <th>Last refresh</th>
-                    <th>Expires</th>
-                    <th></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {selected.sessions.map((s) => (
-                    <tr key={s.id} className="hover">
-                      <td>
-                        <code className="kbd kbd-sm">{s.id.slice(0, 10)}…</code>
-                      </td>
-                      <td>
-                        {clientList(s.clientIds).length > 0 ? (
-                          <span className="flex flex-wrap gap-1">
-                            {clientList(s.clientIds).map((c) => (
-                              <span key={c} className="badge badge-ghost badge-sm">{c}</span>
-                            ))}
-                          </span>
-                        ) : '—'}
-                      </td>
-                      <td>{s.ip ?? '—'}</td>
-                      <td>{s.device ? `${s.device.browser} · ${s.device.os}` : (s.userAgent ?? '—')}</td>
-                      <td>{new Date(s.createdAt).toLocaleString()}</td>
-                      <td>{s.lastRefreshAt ? new Date(s.lastRefreshAt).toLocaleString() : '—'}</td>
-                      <td>{s.expiresAt ? new Date(s.expiresAt).toLocaleDateString() : '—'}</td>
-                      <td>
-                        <button className="btn btn-error btn-outline btn-xs" disabled={busy} onClick={() => void revoke(s.id)}>
-                          Revoke
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <p className="hint flex items-center gap-1.5">
-              <ShieldOff className="size-3.5" aria-hidden />
-              Revoking writes the shared deny-list and fires the broker event — services drop the user within propagation delay.
+        <Modal
+          title={selected.username}
+          description={`${selected.sessionCount} session${selected.sessionCount === 1 ? '' : 's'}${selected.displayName ? ` · ${selected.displayName}` : ''}`}
+          size="xl"
+          onClose={() => setSelectedId(null)}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <p className="meta flex items-center gap-1.5">
+              <Laptop className="size-4" aria-hidden /> active sessions
             </p>
+            <button
+              className="btn btn-error btn-outline btn-xs"
+              disabled={busy}
+              onClick={() => void revokeAllAccess(selected)}
+              title="Sweep this user's token families — every device logged out"
+            >
+              Revoke all access
+            </button>
           </div>
-        </div>
+          <div className="overflow-x-auto rounded-box border border-base-300">
+            <table className="table table-sm">
+              <thead>
+                <tr>
+                  <th>Session</th>
+                  <th>Clients</th>
+                  <th>IP</th>
+                  <th>Device</th>
+                  <th>Started</th>
+                  <th>Last refresh</th>
+                  <th>Expires</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                {selected.sessions.map((s) => (
+                  <tr key={s.id} className="hover">
+                    <td>
+                      <code className="kbd kbd-sm">{s.id.slice(0, 10)}…</code>
+                    </td>
+                    <td>
+                      {clientList(s.clientIds).length > 0 ? (
+                        <span className="flex flex-wrap gap-1">
+                          {clientList(s.clientIds).map((c) => (
+                            <span key={c} className="badge badge-ghost badge-sm">{c}</span>
+                          ))}
+                        </span>
+                      ) : '—'}
+                    </td>
+                    <td>{s.ip ?? '—'}</td>
+                    <td>{s.device ? `${s.device.browser} · ${s.device.os}` : (s.userAgent ?? '—')}</td>
+                    <td>{new Date(s.createdAt).toLocaleString()}</td>
+                    <td>{s.lastRefreshAt ? new Date(s.lastRefreshAt).toLocaleString() : '—'}</td>
+                    <td>{s.expiresAt ? new Date(s.expiresAt).toLocaleDateString() : '—'}</td>
+                    <td>
+                      <button className="btn btn-error btn-outline btn-xs" disabled={busy} onClick={() => void revoke(s.id)}>
+                        Revoke
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="hint flex items-center gap-1.5">
+            <ShieldOff className="size-3.5" aria-hidden />
+            Revoking writes the shared deny-list and fires the broker event — services drop the user within propagation delay.
+          </p>
+        </Modal>
       )}
     </section>
   );

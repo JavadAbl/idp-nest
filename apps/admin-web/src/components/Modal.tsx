@@ -26,7 +26,7 @@ export function Modal({
   description?: string;
   onClose: () => void;
   /** daisyUI's .modal-box is max-w-lg; wider dialogs opt in. */
-  size?: 'md' | 'lg';
+  size?: 'md' | 'lg' | 'xl';
   children: ReactNode;
 }) {
   const titleId = useId();
@@ -65,7 +65,7 @@ export function Modal({
         aria-modal="true"
         aria-labelledby={titleId}
         aria-describedby={description ? descId : undefined}
-        className={`modal-box flex flex-col p-0 ${size === 'lg' ? 'max-w-2xl' : ''}`}
+        className={`modal-box flex flex-col p-0 ${size === 'lg' ? 'max-w-2xl' : ''} ${size === 'xl' ? 'max-w-5xl w-11/12' : ''}`}
       >
         <header className="flex items-start justify-between gap-3 border-b border-base-300 px-5 py-3">
           <div>

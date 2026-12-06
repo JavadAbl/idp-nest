@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 // Mock the API module — pages import { api } from '../api/client.js'.
@@ -58,11 +58,27 @@ describe('SessionsPage', () => {
     expect(screen.getByText(/1 session/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /revoke all access/i })).toBeInTheDocument();
 
-    // Level 2: click the user row → their session appears.
+    // Level 2: click the user row → their sessions open in a modal dialog.
     await userEvent.click(screen.getByText('jdoe'));
-    expect(screen.getByText('10.0.0.5')).toBeInTheDocument();
-    expect(screen.getByText('demo-service')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Revoke' })).toBeInTheDocument();
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText('10.0.0.5')).toBeInTheDocument();
+    expect(within(dialog).getByText('demo-service')).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Revoke' })).toBeInTheDocument();
+  });
+
+  it('closes the sessions modal on Escape', async () => {
+    apiMock.onlineSessions.mockResolvedValue([group()]);
+    render(
+      <ToastProvider>
+        <SessionsPage />
+      </ToastProvider>,
+    );
+    await screen.findByText('jdoe');
+    await userEvent.click(screen.getByText('jdoe'));
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+    await userEvent.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
   it('revokes a single session and reports the deny-list consequence', async () => {
