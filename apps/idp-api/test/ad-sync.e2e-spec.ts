@@ -19,6 +19,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import 'reflect-metadata';
 import type { Provider } from 'oidc-provider';
 import { AppModule } from '../src/app.module.js';
+import { withTestRedis } from './support/idp-test-app.js';
 import { OIDC_PROVIDER } from '#common/libs/oidc/oidc.module.js';
 import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.js';
 import { AdIdentitySource } from '#modules/identity/providers/ad-identity-source.provider.js';
@@ -143,7 +144,7 @@ describe('Directory import + bulk grant (e2e)', () => {
     // stands in for a real AD bind for these synthetic accounts (and keeps the
     // shared dev-fixture jdoe working for the other suites).
     const fixture = new AdIdentitySource({ getOrThrow: () => ({ devMode: true }) } as never);
-    const moduleFixture = await Test.createTestingModule({ imports: [AppModule] })
+    const moduleFixture = await withTestRedis(Test.createTestingModule({ imports: [AppModule] }))
       .overrideProvider(AdIdentitySource)
       .useValue({
         source: 'ad',

@@ -30,6 +30,10 @@ if (process.env.DATABASE_URL?.startsWith('file:./')) {
   process.env.DATABASE_URL = `file:${idpPackageRoot}${process.env.DATABASE_URL.slice('file:./'.length)}`;
 }
 
+// Redis is required by the IdP; the factory below swaps the connection for
+// ioredis-mock, so this only has to be a valid URL.
+process.env.REDIS_URL ??= 'redis://localhost:6379';
+
 export default defineConfig({
   test: {
     globals: true,

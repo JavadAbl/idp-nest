@@ -6,19 +6,38 @@ import type { Adapter } from 'oidc-provider';
 
 /**
  * Contract tests for the Redis adapter — the SAME scenarios the memory
- * adapter is exercised with via the e2e suites (upsert/find/consume/
- * destroy, uid lookup, grant-family revocation). The point: swapping
- * REDIS_URL in prod changes the storage, not the semantics.
+ * adapter is exercised with (upsert/find/consume/destroy, uid lookup,
+ * grant-family revocation). The point: swapping the store changes nothing
+ * but durability and sharing.
+ *
+ * Redis-specific tests below cover what the memory double cannot express:
+ * a consumption marker written by one replica being visible to another.
  *
  * ioredis-mock backs the tests (no redis-server in dev); it implements the
- * command subset we use (get/set EX/ttl/del/sadd/srem/smembers/keys) but
- * NOT zset reply transforms — hence the zset-free adapter design.
+ * command subset we use (get/set EX/PX/NX/pttl/pexpire/del/sadd/srem/
+ * smembers/zadd/zremrangebyscore/zcard/eval).
  */
+
+/**
+ * ioredis-mock keys its store by host:port/db, so every instance shares one
+ * global database by default (including across test cases). Handing each
+ * case its own db number gives real isolation, and two clients on the SAME
+ * db is exactly what "two replicas, one Redis" means.
+ */
+let nextDb = 1;
+const freshRedis = (): RedisLike => new RedisMock({ db: nextDb++ }) as unknown as RedisLike;
+const sharedRedis = (): { a: RedisLike; b: RedisLike } => {
+  const db = nextDb++;
+  return {
+    a: new RedisMock({ db }) as unknown as RedisLike,
+    b: new RedisMock({ db }) as unknown as RedisLike,
+  };
+};
 
 function fresh(): { memory: Adapter; redis: Adapter } {
   return {
     memory: new MemoryOidcAdapter('Session'),
-    redis: new RedisOidcAdapter('Session', new RedisMock() as unknown as RedisLike),
+    redis: new RedisOidcAdapter('Session', freshRedis()),
   };
 }
 
@@ -77,19 +96,78 @@ describe('oidc adapter contract (memory ≡ redis)', () => {
     expect(await a.find('at-2')).toBeUndefined();
     expect(await a.find('other')).toBeDefined(); // different grant survives
   });
+});
 
-  it('redis: expired index members are pruned on findByUid', async () => {
-    const redis = new RedisMock() as unknown as RedisLike;
+describe('redis adapter: cross-replica semantics', () => {
+  /** Two adapter instances over ONE shared store = two IdP replicas. */
+  function replicas(): { a: RedisOidcAdapter; b: RedisOidcAdapter; redis: RedisLike } {
+    const { a, b } = sharedRedis();
+    return {
+      a: new RedisOidcAdapter('AuthorizationCode', a),
+      b: new RedisOidcAdapter('AuthorizationCode', b),
+      redis: a,
+    };
+  }
+
+  it('a code consumed on replica A reads as consumed on replica B', async () => {
+    const { a, b } = replicas();
+    await a.upsert('code-x', { jti: 'code-x', grantId: 'g1' }, 60);
+
+    await a.consume('code-x');
+
+    expect(await b.find('code-x')).toMatchObject({ consumed: expect.any(Number) });
+  });
+
+  it('consume is idempotent and never resurrects an unconsumed payload', async () => {
+    const { a, b } = replicas();
+    await a.upsert('code-y', { jti: 'code-y' }, 60);
+
+    await a.consume('code-y');
+    const first = (await a.find('code-y'))?.consumed;
+    await b.consume('code-y'); // already consumed — must not clear the mark
+    const second = (await b.find('code-y'))?.consumed;
+
+    expect(first).toEqual(expect.any(Number));
+    expect(second).toBe(first);
+  });
+
+  it('destroy removes the consumption marker too', async () => {
+    const { a, redis } = replicas();
+    await a.upsert('code-z', { jti: 'code-z' }, 60);
+    await a.consume('code-z');
+    expect(await redis.get('oidc:consumed:AuthorizationCode:code-z')).not.toBeNull();
+
+    await a.destroy('code-z');
+
+    expect(await redis.get('oidc:consumed:AuthorizationCode:code-z')).toBeNull();
+  });
+
+  it('revokeByGrantId drops the uid index member of the swept model', async () => {
+    const { a, redis } = replicas();
+    // A session-shaped payload carries both grantId and uid.
+    await a.upsert('sess-1', { jti: 'sess-1', grantId: 'g7', uid: 'uid-7' }, 60);
+    expect(await redis.smembers('oidc:idx:uid:uid-7')).toContain('AuthorizationCode:sess-1');
+
+    await a.revokeByGrantId('g7');
+
+    expect(await redis.smembers('oidc:idx:uid:uid-7')).toEqual([]);
+  });
+
+  it('models without expiresIn still store (no invented command)', async () => {
+    const { a, redis } = replicas();
+    // Used to call a non-existent setWithoutTtl → runtime error.
+    await a.upsert('no-ttl', { jti: 'no-ttl' });
+    expect(await a.find('no-ttl')).toMatchObject({ jti: 'no-ttl' });
+    expect(await redis.pttl('oidc:AuthorizationCode:no-ttl')).toBe(-1);
+  });
+
+  it('expired index members are pruned on findByUid', async () => {
+    const redis = freshRedis();
     const a = new RedisOidcAdapter('Session', redis);
     // A stale index member pointing at nothing (as after TTL expiry).
-    await (redis as unknown as { sadd(k: string, ...m: string[]): Promise<unknown> }).sadd(
-      'oidc:idx:uid:ghost-uid',
-      'Session:dead',
-    );
+    await redis.sadd('oidc:idx:uid:ghost-uid', 'Session:dead');
     expect(await a.findByUid('ghost-uid')).toBeUndefined();
     // The dead member got pruned.
-    expect(
-      await (redis as unknown as { smembers(k: string): Promise<string[]> }).smembers('oidc:idx:uid:ghost-uid'),
-    ).toEqual([]);
+    expect(await redis.smembers('oidc:idx:uid:ghost-uid')).toEqual([]);
   });
 });

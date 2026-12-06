@@ -6,6 +6,8 @@
 #   - No prisma db push on boot: we don't own the schema; the DB team/CI migrates it.
 #   - DATABASE_URL points at the server (example below is SQL Server —
 #     match it to whichever adapter prisma.provider.ts activates).
+#   - Redis still runs here: ephemeral state (OIDC codes/grants/tokens/
+#     sessions, throttle counters, deny-list, sync lock) must be shared.
 #   - restart: unless-stopped covers the case where the DB is briefly
 #     unreachable at boot: the container exits and Docker retries.
 
@@ -26,6 +28,10 @@ services:
       DATABASE_URL: "sqlserver://dbuser:${DB_PASSWORD}@sqlserver.example.internal:1433/app?encrypt=true&trustServerCertificate=false"
       # Example for Postgres (via @prisma/adapter-pg):
       # DATABASE_URL: "postgresql://dbuser:${DB_PASSWORD}@postgres.example.internal:5432/app"
+      # Redis is REQUIRED: all ephemeral protocol/throttle/deny-list/lock
+      # state lives there. Point it at the shared instance so every IdP
+      # replica sees the same session, code and lockout state.
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
       # Production logging defaults (override in .env if needed)
       LOG_PRETTY: "false"
       LOG_CONSOLE: "true"
@@ -37,6 +43,8 @@ services:
     volumes:
       # Logs still go to the host; there is no data volume to mount
       - ./logs:/app/apps/idp-api/logs
+    depends_on:
+      - redis
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/Users').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
       interval: 30s
@@ -44,3 +52,22 @@ services:
       retries: 5
       # Longer start period: connecting to a remote server can take longer than a local file
       start_period: 40s
+
+  # The durable store is external here, but Redis stays: it holds the
+  # ephemeral state (codes, grants, tokens, sessions, throttle counters,
+  # deny-list, the sync lock) that every replica must share.
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  redis-data:
+

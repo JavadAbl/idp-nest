@@ -1,6 +1,7 @@
 import { ConflictException, Injectable, Logger, OnApplicationBootstrap, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.js';
+import { RedisLockService } from '#common/infrastructure/redis/redis-lock.service.js';
 import { SecurityEventService } from '#modules/security/services/security-event.service.js';
 import { AdIdentitySource } from '../providers/ad-identity-source.provider.js';
 import { AdDirectoryUser } from '../contracts/identity-source.contract.js';
@@ -44,7 +45,17 @@ export interface AdSyncSummary {
 @Injectable()
 export class AdSyncService implements OnModuleInit, OnApplicationBootstrap {
   private readonly logger = new Logger(AdSyncService.name);
-  private running = false;
+
+  /**
+   * Mutual exclusion across replicas. The IdP runs as several processes and
+   * each one schedules its own timer; a process-local boolean would let all
+   * of them import the directory at once. The lock TTL is generous for a
+   * large directory and is refreshed while the run is in flight.
+   */
+  private static readonly LOCK = 'ad-sync';
+  private static readonly LOCK_TTL_MS = 10 * 60_000;
+  private static readonly LOCK_REFRESH_MS = 60_000;
+
   private timer?: NodeJS.Timeout;
 
   constructor(
@@ -52,6 +63,7 @@ export class AdSyncService implements OnModuleInit, OnApplicationBootstrap {
     private readonly ad: AdIdentitySource,
     private readonly securityEvents: SecurityEventService,
     private readonly configService: ConfigService<Configs>,
+    private readonly lock: RedisLockService,
   ) {}
 
   onModuleInit(): void {
@@ -79,14 +91,16 @@ export class AdSyncService implements OnModuleInit, OnApplicationBootstrap {
     }
   }
 
-  isRunning(): boolean {
-    return this.running;
+  /** True while any replica is running an import. */
+  async isRunning(): Promise<boolean> {
+    return this.lock.isHeld(AdSyncService.LOCK);
   }
 
-  /** Manual trigger — 409 while another run is in flight. */
+  /** Manual trigger — 409 while another replica (or this one) is running. */
   async syncNow(): Promise<AdSyncSummary> {
-    if (this.running) throw new ConflictException('a directory sync is already running');
-    return this.sync('manual');
+    const outcome = await this.sync('manual');
+    if (outcome === 'busy') throw new ConflictException('a directory sync is already running');
+    return outcome;
   }
 
   /** Live preview: what the DC returns right now, without writing anything. */
@@ -98,17 +112,17 @@ export class AdSyncService implements OnModuleInit, OnApplicationBootstrap {
   async status() {
     const runs = await this.prisma.adSyncRun.findMany({ orderBy: { startedAt: 'desc' }, take: 10 });
     const adUsers = await this.prisma.user.count({ where: { source: 'ad' } });
-    return { running: this.running, adUsers, runs };
+    return { running: await this.isRunning(), adUsers, runs };
   }
 
   /** Periodic/startup runs must never take the process down. */
   private async backgroundSync(trigger: AdSyncTrigger): Promise<void> {
-    if (this.running) {
-      this.logger.warn(`skipping ${trigger} sync — a run is already in flight`);
-      return;
-    }
     try {
       const summary = await this.sync(trigger);
+      if (summary === 'busy') {
+        this.logger.log(`skipping ${trigger} sync — another replica is running one`);
+        return;
+      }
       this.logger.log(
         `directory sync (${trigger}) — created ${summary.created}, updated ${summary.updated}, ` +
           `disabled ${summary.disabled}, reenabled ${summary.reenabled}, rebound ${summary.rebound}, ` +
@@ -119,10 +133,19 @@ export class AdSyncService implements OnModuleInit, OnApplicationBootstrap {
     }
   }
 
-  private async sync(trigger: AdSyncTrigger): Promise<AdSyncSummary> {
-    this.running = true;
+  private async sync(trigger: AdSyncTrigger): Promise<AdSyncSummary | 'busy'> {
+    const token = await this.lock.acquire(AdSyncService.LOCK, AdSyncService.LOCK_TTL_MS);
+    if (!token) return 'busy';
+
+    // Keep the lock alive while a large directory is imported; losing it is
+    // not fatal (the import is idempotent) but it means another replica may
+    // have started, so stop refreshing and let it finish.
+    const refresh = setInterval(() => {
+      void this.lock.extend(AdSyncService.LOCK, token, AdSyncService.LOCK_TTL_MS);
+    }, AdSyncService.LOCK_REFRESH_MS);
+    refresh.unref?.();
+
     const startedAt = new Date();
-    const run = await this.prisma.adSyncRun.create({ data: { trigger, status: 'running' } });
     const skippedReasons: Array<{ username: string; reason: string }> = [];
     let created = 0;
     let updated = 0;
@@ -130,8 +153,10 @@ export class AdSyncService implements OnModuleInit, OnApplicationBootstrap {
     let reenabled = 0;
     let rebound = 0;
     let totalInDirectory = 0;
+    let run: { id: string } | undefined;
 
     try {
+      run = await this.prisma.adSyncRun.create({ data: { trigger, status: 'running' } });
       const directory = await this.ad.listUsers();
       totalInDirectory = directory.length;
 
@@ -302,29 +327,34 @@ export class AdSyncService implements OnModuleInit, OnApplicationBootstrap {
       });
       return summary;
     } catch (err) {
-      await this.prisma.adSyncRun
-        .update({
-          where: { id: run.id },
-          data: {
-            status: 'failed',
-            finishedAt: new Date(),
-            created,
-            updated,
-            disabled,
-            reenabled,
-            rebound,
-            skipped: skippedReasons.length,
-            error: err instanceof Error ? err.message : String(err),
-          },
-        })
-        .catch(() => undefined);
+      // A failure before the run row exists (AD unreachable, DB error) has
+      // nothing to mark failed — the lock still gets released in `finally`.
+      if (run) {
+        await this.prisma.adSyncRun
+          .update({
+            where: { id: run.id },
+            data: {
+              status: 'failed',
+              finishedAt: new Date(),
+              created,
+              updated,
+              disabled,
+              reenabled,
+              rebound,
+              skipped: skippedReasons.length,
+              error: err instanceof Error ? err.message : String(err),
+            },
+          })
+          .catch(() => undefined);
+      }
       await this.securityEvents.record({
         type: 'ad_sync_failed',
         detail: { trigger, error: err instanceof Error ? err.message : String(err) },
       });
       throw err;
     } finally {
-      this.running = false;
+      clearInterval(refresh);
+      await this.lock.release(AdSyncService.LOCK, token);
     }
   }
 }

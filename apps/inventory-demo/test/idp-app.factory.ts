@@ -6,10 +6,10 @@
  * and breaks their relative specifiers; a local module keeps the whole
  * chain on plain Node resolution against the IdP's dist.
  */
-import { NestFactory } from '@nestjs/core';
-import { ExpressAdapter, type NestExpressApplication } from '@nestjs/platform-express';
+import { Test } from '@nestjs/testing';
 import type { INestApplication } from '@nestjs/common';
 import type { Provider } from 'oidc-provider';
+import RedisMock from 'ioredis-mock';
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type AnyApp = INestApplication;
 
@@ -18,11 +18,17 @@ export async function createIdpTestApp(): Promise<INestApplication> {
   // the IdP owns its dist/ now (apps/idp-api/dist).
   const { AppModule } = await import('@idp/idp-api/dist/app.module.js');
   const { OIDC_PROVIDER } = await import('@idp/idp-api/dist/common/libs/oidc/oidc.module.js');
+  const { IAM_REDIS } = await import('@idp/idp-api/dist/common/infrastructure/redis/redis.module.js');
 
-  const app = await NestFactory.create<NestExpressApplication>(
-    AppModule,
-    new ExpressAdapter(),
-  );
+  // Redis is a hard dependency, so the suite supplies the connection. The
+  // compiled module's token is the same string the app injects, and the mock
+  // satisfies the command surface the IdP actually uses.
+  const moduleFixture = await Test.createTestingModule({ imports: [AppModule] })
+    .overrideProvider(IAM_REDIS)
+    .useValue(new RedisMock())
+    .compile();
+
+  const app = moduleFixture.createNestApplication();
 
   const provider = app.get<Provider>(OIDC_PROVIDER);
 

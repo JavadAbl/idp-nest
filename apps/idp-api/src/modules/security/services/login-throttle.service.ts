@@ -1,11 +1,6 @@
 import { Inject, Injectable, HttpException, HttpStatus } from '@nestjs/common';
 import { SecurityEventService } from './security-event.service.js';
-import {
-  MemoryThrottleStore,
-  type ThrottleCounterStore,
-  THROTTLE_STORE,
-  type ThrottleEntry,
-} from './throttle-stores.js';
+import { type ThrottleCounterStore, THROTTLE_STORE } from './throttle-stores.js';
 
 /**
  * Login rate limiting (docs/08 brute force; docs/09 Phase 4).
@@ -16,10 +11,9 @@ import {
  *  - per-ip: MAX_ATTEMPTS * 4 within WINDOW_MS → same lockout (one host
  *    spraying many usernames).
  *
- * Counter STATE lives behind ThrottleCounterStore: process memory in
- * dev/test, Redis in prod (shared across replicas, survives restarts).
- * The locking semantics here are store-agnostic and contract-tested
- * against both implementations.
+ * Counter STATE lives in Redis (shared across replicas, survives restarts).
+ * The store performs the window arithmetic in one atomic step, so failures
+ * handled by different replicas still add up — see throttle-stores.ts.
  */
 @Injectable()
 export class LoginThrottleService {
@@ -43,7 +37,7 @@ export class LoginThrottleService {
   async assertAllowed(username: string, ip?: string): Promise<void> {
     const now = Date.now();
     const ipEntry = ip ? await this.store.get(this.ipKey(ip)) : undefined;
-    if (ipEntry && ipEntry.failures.length >= LoginThrottleService.MAX_ATTEMPTS * 4 && ipEntry.lockedUntil > now) {
+    if (ipEntry && ipEntry.lockedUntil > now) {
       const seconds = Math.ceil((ipEntry.lockedUntil - now) / 1000);
       throw new HttpException(
         `Too many failed sign-in attempts from your network. Try again in ${seconds}s.`,
@@ -62,43 +56,52 @@ export class LoginThrottleService {
 
   async recordFailure(username: string, ip?: string): Promise<void> {
     const now = Date.now();
-    const userEntry = await this.bump(this.userKey(username, ip), now);
-    if (userEntry.lockedUntil > now) {
+
+    const userEntry = await this.store.record(this.userKey(username, ip), {
+      now,
+      windowMs: LoginThrottleService.WINDOW_MS,
+      lockoutMs: LoginThrottleService.LOCKOUT_MS,
+      limit: LoginThrottleService.MAX_ATTEMPTS,
+    });
+
+    // Only the failure that crossed the limit writes the audit event — every
+    // replica observes justLocked, but exactly one gets it as true.
+    if (userEntry.justLocked) {
       await this.securityEvents.record({
         type: 'login_locked',
         username,
         ip,
         detail: {
           scope: 'username',
-          failures: userEntry.failures.length,
+          failures: userEntry.count,
           lockoutSeconds: LoginThrottleService.LOCKOUT_MS / 1000,
         },
       });
     }
+
     if (ip) {
-      const ipEntry = await this.bump(this.ipKey(ip), now);
       // The ip locks at 4× the per-username threshold (NAT-friendly).
-      if (
-        ipEntry.failures.length >= LoginThrottleService.MAX_ATTEMPTS * 4 &&
-        ipEntry.failures.length % LoginThrottleService.MAX_ATTEMPTS === 0
-      ) {
-        ipEntry.lockedUntil = now + LoginThrottleService.LOCKOUT_MS;
+      const ipEntry = await this.store.record(this.ipKey(ip), {
+        now,
+        windowMs: LoginThrottleService.WINDOW_MS,
+        lockoutMs: LoginThrottleService.LOCKOUT_MS,
+        limit: LoginThrottleService.MAX_ATTEMPTS * 4,
+      });
+      if (ipEntry.justLocked) {
         await this.securityEvents.record({
           type: 'login_locked',
           ip,
-          detail: { scope: 'ip', failures: ipEntry.failures.length },
+          detail: { scope: 'ip', failures: ipEntry.count },
         });
       }
-      await this.store.set(this.ipKey(ip), ipEntry, LoginThrottleService.WINDOW_MS + LoginThrottleService.LOCKOUT_MS);
     }
+
     await this.securityEvents.record({ type: 'login_failed', username, ip });
-    this.gc();
   }
 
   async recordSuccess(username: string, ip?: string): Promise<void> {
-    await this.store.delete(this.userKey(username, ip));
-    if (ip) await this.store.delete(this.ipKey(ip));
-    await this.gc();
+    await this.store.clear(this.userKey(username, ip));
+    if (ip) await this.store.clear(this.ipKey(ip));
   }
 
   /** Direct check for tests: is this username+ip locked right now? */
@@ -111,39 +114,11 @@ export class LoginThrottleService {
     return false;
   }
 
-  /** Add a failure timestamp to a counter, re-locking when over threshold. */
-  private async bump(key: string, now: number): Promise<ThrottleEntry> {
-    const entry = (await this.store.get(key)) ?? { failures: [], lockedUntil: 0 };
-    entry.failures = [
-      ...entry.failures.filter((t) => now - t < LoginThrottleService.WINDOW_MS),
-      now,
-    ];
-    if (entry.failures.length >= LoginThrottleService.MAX_ATTEMPTS && entry.lockedUntil <= now) {
-      entry.lockedUntil = now + LoginThrottleService.LOCKOUT_MS;
-    }
-    await this.store.set(key, entry, LoginThrottleService.WINDOW_MS + LoginThrottleService.LOCKOUT_MS);
-    return entry;
-  }
-
   private userKey(username: string, ip?: string): string {
     return `user:${username.toLowerCase()}@${ip ?? 'unknown'}`;
   }
 
   private ipKey(ip: string): string {
     return `ip:${ip}`;
-  }
-
-  private async gc(): Promise<void> {
-    // Redis store: TTLs garbage-collect expired entries — nothing to do.
-    if (!(this.store instanceof MemoryThrottleStore)) return;
-    const now = Date.now();
-    for (const [key, entry] of this.store.entries()) {
-      if (
-        entry.lockedUntil <= now &&
-        entry.failures.every((t) => now - t >= LoginThrottleService.WINDOW_MS)
-      ) {
-        await this.store.delete(key);
-      }
-    }
   }
 }

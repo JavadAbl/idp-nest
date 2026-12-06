@@ -26,6 +26,9 @@ export default defineConfig({
     globals: true,
     root: './',
     include: ['**/*.e2e-spec.ts'],
+    // REDIS_URL default — the IdP requires it; the suites swap the
+    // connection for ioredis-mock via the IAM_REDIS override.
+    setupFiles: ['./test/setup-env.ts'],
     // Scoped to this package: the demo suite lives in its own workspace
     // package with its own config, so it is never collected from here.
     exclude: ['**/node_modules/**'],

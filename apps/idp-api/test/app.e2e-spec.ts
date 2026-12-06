@@ -3,6 +3,7 @@ import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { App } from 'supertest/types';
 import { AppModule } from '../src/app.module.js';
+import { withTestRedis } from './support/idp-test-app.js';
 import { hasClaim, isValidBareClaim, isValidClaimKey, parseClaimKey, qualifyClaim } from '#common/utils/claims.js';
 import { BrokerService } from '#common/infrastructure/broker/broker.service.js';
 import {
@@ -30,9 +31,11 @@ describe('IdP (e2e)', () => {
   let adminId: string;
 
   beforeAll(async () => {
-    const moduleFixture: TestingModule = await Test.createTestingModule({
-      imports: [AppModule],
-    }).compile();
+    const moduleFixture: TestingModule = await withTestRedis(
+      Test.createTestingModule({
+        imports: [AppModule],
+      }),
+    ).compile();
 
     app = moduleFixture.createNestApplication();
     // Mirror main.ts: the admin API lives under the global 'api' prefix...

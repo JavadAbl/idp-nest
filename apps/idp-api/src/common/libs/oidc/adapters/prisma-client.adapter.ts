@@ -6,8 +6,9 @@ import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.
  * OidcClient table (docs/06). oidc-provider instantiates the configured adapter
  * class with the model name 'Client' and calls find(clientId).
  *
- * For all other model names the request is served by the runtime store
- * (memory in dev, Redis-backed class in prod — Phase 4).
+ * For all other model names the request is served by the Redis runtime store;
+ * the Client model's write/revoke paths delegate there too (clients are
+ * administered in the console, never through the protocol endpoints).
  */
 export class PrismaClientAdapter implements Adapter {
   constructor(

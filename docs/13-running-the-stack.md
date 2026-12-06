@@ -77,7 +77,11 @@ What the seed gives you — the credentials every doc and test assumes:
 
 `apps/idp-api/.env` dev defaults that matter: `IDENTITY_DEV_MODE=true`
 (fixture AD user, no real LDAP), `DATABASE_URL=file:./dev.db`, memory
-broker (no `BROKER_URL` needed), memory oidc adapter (no Redis needed).
+broker driver (no `BROKER_URL` needed — transport only), and
+`REDIS_URL=redis://localhost:6379`. **Redis is required even in dev**: all
+ephemeral state (OIDC codes/grants/tokens/sessions, throttle counters,
+deny-list, sync lock) lives there, and the app fails to boot without it.
+`docker compose -f compose.dev.yml up -d redis` provides it.
 
 ### 1. Backend — IdP
 
@@ -294,8 +298,8 @@ Prod differences from dev, in one table:
 | Concern | Dev | Prod |
 | --- | --- | --- |
 | Identity | fixture `jdoe` (IDENTITY_DEV_MODE) | real LDAP (`LDAP_*` env; dev-admin-token endpoint gone) |
-| Broker | in-memory | RabbitMQ (BROKER_URL required — boot fails without it) |
-| OIDC runtime state | in-memory adapter | Redis (REDIS_URL) |
+| Broker | in-memory driver (transport only) | RabbitMQ (BROKER_URL required — boot fails without it) |
+| OIDC runtime state | Redis (`REDIS_URL`) | Redis (`REDIS_URL` — required, shared by replicas) |
 | Console auth | direct login or dev token | OIDC only (admin-console client) |
 | Issuer | http://localhost:3000 | https://sso.corp.local (edge TLS) |
 | SPA API base | vite proxy :3000 | same-origin `/api` via edge |

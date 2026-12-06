@@ -1,13 +1,16 @@
 import type { Adapter } from 'oidc-provider';
 
 /**
- * In-memory oidc-provider adapter — dev/test only (docs/05: Redis adapter in prod).
+ * In-memory oidc-provider adapter — a TEST DOUBLE ONLY.
+ *
+ * Nothing selects this at runtime: the provider factory always uses
+ * RedisOidcAdapter, because the IdP runs as several replicas and protocol
+ * state must be visible to all of them. Keeping the class lets the contract
+ * suite prove `memory ≡ redis` semantics (redis.adapter.spec.ts) without a
+ * server, and gives tests a store they can inspect.
+ *
  * Interface confirmed against oidc-provider 9.15.1 (@types/oidc-provider):
  *   upsert / find / findByUid / findByUserCode / consume / destroy / revokeByGrantId
- *
- * When REDIS_URL is set, the provider factory should be handed a Redis-backed
- * implementation instead (Phase 4 wiring; env plumbing exists so prod never
- * boots with in-memory state).
  */
 
 interface StoredPayload {

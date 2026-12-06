@@ -1,6 +1,6 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { IAM_REDIS } from '#common/infrastructure/redis/redis.module.js';
-import type { RedisLike } from '#common/libs/oidc/adapters/redis.adapter.js';
+import { IAM_REDIS } from '#common/infrastructure/redis/redis.contract.js';
+import type { RedisLike } from '#common/infrastructure/redis/redis.contract.js';
 
 /**
  * The SHARED deny-list (docs/05 revocation flow, docs/08): revoked session
@@ -15,9 +15,10 @@ import type { RedisLike } from '#common/libs/oidc/adapters/redis.adapter.js';
  *    the moment this write lands, regardless of broker lag.
  *
  * Entries carry a TTL of the longest access-token TTL + skew: after that a
- * leaked token is dead anyway (exp), so the row has no audience left. A
- * missing Redis connection makes this a no-op — the shared layer is a prod
- * upgrade, never a dev dependency.
+ * leaked token is dead anyway (exp), so the row has no audience left.
+ *
+ * Redis is a hard dependency of the IdP, so this layer is always active —
+ * a revocation served by any replica is visible to every replica at once.
  */
 @Injectable()
 export class SharedDenyListService {
@@ -26,7 +27,7 @@ export class SharedDenyListService {
   /** Longest access-token TTL (2 h) + 10 min clock-skew allowance. */
   private static readonly TTL_SECONDS = 2 * 60 * 60 + 10 * 60;
 
-  constructor(@Inject(IAM_REDIS) private readonly redis: RedisLike | null) {}
+  constructor(@Inject(IAM_REDIS) private readonly redis: RedisLike) {}
 
   private key(sid: string): string {
     return `iam:denylist:sid:${sid}`;
@@ -34,7 +35,6 @@ export class SharedDenyListService {
 
   /** IdP-side write (session revocation). Best-effort, audited upstream. */
   async addSid(sid: string): Promise<void> {
-    if (!this.redis) return;
     try {
       await this.redis.set(this.key(sid), '1', 'EX', SharedDenyListService.TTL_SECONDS);
     } catch (err) {
@@ -44,7 +44,7 @@ export class SharedDenyListService {
 
   /** Service-side read (opt-in guard check). */
   async isSidDenied(sid: string | undefined): Promise<boolean> {
-    if (!sid || !this.redis) return false;
+    if (!sid) return false;
     try {
       return (await this.redis.get(this.key(sid))) !== null;
     } catch {

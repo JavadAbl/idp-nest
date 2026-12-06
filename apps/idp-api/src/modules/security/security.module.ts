@@ -1,7 +1,7 @@
 import { Module, Global } from '@nestjs/common';
-import { MemoryThrottleStore, RedisThrottleStore, THROTTLE_STORE } from './services/throttle-stores.js';
-import type { RedisLike } from '#common/libs/oidc/adapters/redis.adapter.js';
-import { IAM_REDIS } from '#common/infrastructure/redis/redis.module.js';
+import { RedisThrottleStore, THROTTLE_STORE } from './services/throttle-stores.js';
+import type { RedisLike } from '#common/infrastructure/redis/redis.contract.js';
+import { IAM_REDIS } from '#common/infrastructure/redis/redis.contract.js';
 import { SecurityEventService } from './services/security-event.service.js';
 import { LoginThrottleService } from './services/login-throttle.service.js';
 import { GroupClaimService } from './services/group-claim.service.js';
@@ -26,13 +26,12 @@ import { SecurityController } from './controllers/security.controller.js';
     BackchannelLogoutService,
     SharedDenyListService,
     {
-      // REDIS_URL → shared, restart-surviving counters across replicas;
-      // process memory otherwise (dev/test, docs/08). Connection comes from
-      // the global RedisModule (IAM_REDIS) — one process, one connection.
+      // Counters must be shared across replicas to mean anything, so the
+      // store is always the Redis one. Connection: the global RedisModule
+      // (IAM_REDIS) — one process, one connection.
       provide: THROTTLE_STORE,
       inject: [IAM_REDIS],
-      useFactory: (redis: RedisLike | null): MemoryThrottleStore | RedisThrottleStore =>
-        redis ? new RedisThrottleStore(redis) : new MemoryThrottleStore(),
+      useFactory: (redis: RedisLike): RedisThrottleStore => new RedisThrottleStore(redis),
     },
     LoginThrottleService,
   ],

@@ -12,6 +12,10 @@ services:
       APP_PORT: 3000
       # SQLite file lives on the named volume
       DATABASE_URL: file:/app/data/app.db
+      # Redis is REQUIRED (see apps/idp-api/.env.example): all ephemeral
+      # protocol/throttle/deny-list/lock state lives there so that replicas
+      # share it. Boot fails without a reachable server.
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
       # Production logging defaults (override in .env if needed)
       LOG_PRETTY: "false"
       LOG_CONSOLE: "true"
@@ -25,6 +29,8 @@ services:
       - app-data:/app/data
       # Logs are written directly to ./logs on the host machine
       - ./logs:/app/apps/idp-api/logs
+    depends_on:
+      - redis
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/Users').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
       interval: 30s
@@ -32,5 +38,20 @@ services:
       retries: 3
       start_period: 15s
 
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    # AOF: the ephemeral store must survive a restart — losing it logs
+    # everyone out and silently unlocks every throttled account.
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
 volumes:
   app-data:
+  redis-data:

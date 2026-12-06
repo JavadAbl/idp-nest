@@ -8,8 +8,8 @@ import { ClaimsServiceContract } from '#modules/claims/contracts/claims-service.
 import { UserModule } from '#modules/user/user.module.js';
 import { UsersServiceContract } from '#modules/user/contracts/user-service.contract.js';
 import { createOidcProvider } from './oidc-provider.factory.js';
-import type { RedisLike } from './adapters/redis.adapter.js';
-import { IAM_REDIS } from '#common/infrastructure/redis/redis.module.js';
+import type { RedisLike } from '#common/infrastructure/redis/redis.contract.js';
+import { IAM_REDIS } from '#common/infrastructure/redis/redis.contract.js';
 
 export const OIDC_PROVIDER = 'OIDC_PROVIDER';
 
@@ -28,16 +28,15 @@ export const OIDC_PROVIDER = 'OIDC_PROVIDER';
         prisma: PrismaProvider,
         claimsService: ClaimsServiceContract,
         usersService: UsersServiceContract,
-        redis: RedisLike | null,
+        redis: RedisLike,
       ) =>
         createOidcProvider({
           config: configService.getOrThrow<OidcConfigs>('oidc'),
           prisma,
           claimsService,
           usersService,
-          // REDIS_URL → runtime protocol state lives in Redis (docs/05);
-          // null in dev/test (process memory). Connection: IAM_REDIS.
-          redis: redis ?? undefined,
+          // One shared connection; all runtime protocol state lives in Redis.
+          redis,
         }),
       inject: [ConfigService, PrismaProvider, ClaimsServiceContract, UsersServiceContract, IAM_REDIS],
     },

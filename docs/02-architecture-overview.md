@@ -66,7 +66,7 @@ The IdP is the single source of truth for *who the user is* and *what they are a
 | NestJS 12 (this template) | Team conventions, module pattern, DI; template already gives config validation, Prisma, Pino, Swagger, Docker, tests. |
 | `oidc-provider` (panva) | Certified OIDC implementation. We never hand-roll the protocol — that path produces token-revocation, clock-skew, SLO and MFA bugs. We customize via its interaction/config API. |
 | `ldapts` | Modern maintained LDAP client for the AD bind; LDAPS with cert validation. |
-| Redis | `oidc-provider` adapter for grants/codes/sessions; revocation deny-list shared with services. |
+| Redis | **Required, no in-memory fallback.** `oidc-provider` adapter for grants/codes/tokens/sessions/interactions, login-throttle counters, the revocation deny-list shared with services, and the directory-sync lock. Because all of it is shared, any IdP replica can serve any request. |
 | RabbitMQ as broker | Battle-tested, easy routing (`iam.#` topic exchange), matches team ops skills. (Kafka acceptable if we standardize on it later — event schemas stay identical.) |
 | argon2id | Current standard for local password hashing. |
 | JWT access tokens (self-contained) | Services validate offline via JWKS; per-resource audience keeps tokens small and private to each service. |

@@ -15,7 +15,7 @@ import { createHash } from 'node:crypto';
 import { decodeJwt } from 'jose';
 import { beforeAll, afterAll, describe, expect, it } from 'vitest';
 import 'reflect-metadata';
-import { createIdpTestApp } from '../src/testing/idp-test-app.js';
+import { createIdpTestApp } from './support/idp-test-app.js';
 import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.js';
 
 // Only a base for resolving the provider's relative Location headers —

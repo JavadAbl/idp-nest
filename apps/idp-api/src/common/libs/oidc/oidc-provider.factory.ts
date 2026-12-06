@@ -3,7 +3,6 @@ import type { Configuration } from 'oidc-provider';
 import { interactionPolicy } from 'oidc-provider';
 import { ConsoleLogger } from '@nestjs/common';
 import * as fs from 'node:fs';
-import { MemoryOidcAdapter } from './adapters/memory.adapter.js';
 import { PrismaClientAdapter } from './adapters/prisma-client.adapter.js';
 import { RedisOidcAdapter, type RedisLike } from './adapters/redis.adapter.js';
 import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.js';
@@ -16,9 +15,9 @@ export interface ProviderDeps {
   prisma: PrismaProvider;
   claimsService: ClaimsServiceContract;
   usersService: UsersServiceContract;
-  /** Set in prod (REDIS_URL) — runtime protocol state then lives in Redis
-   * instead of the process-local memory store (docs/05). */
-  redis?: RedisLike;
+  /** The shared Redis connection — ALL runtime protocol state lives there
+   * (docs/05) so every replica can serve any request. */
+  redis: RedisLike;
 }
 
 /**
@@ -51,15 +50,13 @@ export function createOidcProvider(deps: ProviderDeps): Provider {
   policy.remove('consent');
   policy.add(new Prompt({ name: 'consent', requestable: true }));
 
-  // 'Client' model reads from Prisma (OidcClient table); everything else uses
-  // the runtime store — Redis in prod (REDIS_URL), process memory in dev/test.
-  const runtimeAdapter = new MemoryOidcAdapter('runtime');
+  // 'Client' model reads from Prisma (OidcClient table); every other model —
+  // codes, grants, tokens, sessions, interactions — is Redis-backed, so a
+  // request served by any replica sees the same protocol state.
   const adapter = (name: string) =>
     name === 'Client'
-      ? new PrismaClientAdapter(prisma, runtimeAdapter)
-      : deps.redis
-        ? new RedisOidcAdapter(name, deps.redis)
-        : new MemoryOidcAdapter(name);
+      ? new PrismaClientAdapter(prisma, new RedisOidcAdapter('Client', deps.redis))
+      : new RedisOidcAdapter(name, deps.redis);
 
   const provider = new Provider(config.issuer, {
     adapter,

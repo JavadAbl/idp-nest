@@ -126,10 +126,19 @@ drops tables), so an older image against a newer schema is safe.
 
 ## 7. Known limits (v1)
 
-- Single IdP replica (SQLite + volume). Horizontal scaling needs the
-  external-DB image (`Dockerfile.external-db`) plus shared Redis — the
-  code path exists (RedisOidcAdapter, docs/10), the wiring is not
-  packaged for prod yet.
+- **The IdP process is stateless; the SQLite file is not.** All ephemeral
+  state lives in Redis and is shared, so several replicas can serve any
+  request: OIDC codes/grants/refresh tokens/sessions/interactions, the
+  login-throttle counters, the revocation deny-list and the directory-sync
+  lock. Durable data still sits in SQLite on a volume, so a second replica
+  would see its own users/grants/sessions registry. Horizontal scaling
+  therefore needs the external-DB image (`Dockerfile.external-db`) —
+  `prisma.provider.ts` must also be switched to the MSSQL adapter, which is
+  already a dependency but currently commented out.
+- Replicas must share **`OIDC_COOKIE_KEYS` and the JWKS keyset** as well as
+  Redis: cookies signed by one replica must verify on another, and tokens
+  minted by one must verify against the keys of the other. Mount the same
+  `idp-jwks` volume into every replica.
 - RabbitMQ is a single node; for staging durability use a
   durable quorum queue setup — the iam.* envelopes are signed, so a
   lost message is a missed sync, not a security hole.

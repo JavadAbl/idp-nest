@@ -34,8 +34,9 @@ Status as of 2026-11-29 (final). Branch `dev`. **Phase 4 COMPLETE incl. exit cri
 | **Back-channel logout: IdP signs ES256 logout_token, POSTs per registered URI; SDK receiver verifies + primes deny-cache** | `BackchannelLogoutService` + SDK `IamBackchannelController` | ✅ Phase 4 |
 | **Session views enriched (user, device, ip) + who's-online grouping; revoke now SWEEPS token families (failed refresh, docs/05)** | `SessionController` + registry grant sweep | ✅ Phase 4 |
 | **Phase 4 e2e: 7 scenarios (rules lifecycle, revoke sweep, audit, views, hr-portal second client, lockout-last)** | `test/phase4.e2e-spec.ts` | ✅ Phase 4 |
-| **RedisOidcAdapter (REDIS_URL → prod runtime store; SET-index based, zset-free) + contract tests proving memory ≡ redis semantics** | `src/common/libs/oidc/adapters/redis.adapter.ts` + spec | ✅ Phase 4 |
-| **ThrottleCounterStore: Memory default / Redis prod (shared across replicas, TTL GC) — locking semantics contract-tested against both** | `src/modules/security/services/throttle-stores.ts` | ✅ Phase 4 |
+| **RedisOidcAdapter is the ONLY runtime adapter** (REDIS_URL required, no in-memory fallback; single-use `consume` via a separate marker key so a code redeemed on one replica reads consumed on all) + contract tests proving memory ≡ redis semantics | `src/common/libs/oidc/adapters/redis.adapter.ts` + spec | ✅ |
+| **ThrottleCounterStore: Redis only** (shared across replicas; sliding window + lock applied by one atomic Lua script so concurrent failures cannot lose a count; `justLocked` fires once per crossing). Memory store survives as a test double | `src/modules/security/services/throttle-stores.ts` + spec | ✅ |
+| **RedisLockService** (`SET NX PX` + compare-and-release/extend) — guards the directory sync so N replicas run one import | `src/common/infrastructure/redis/redis-lock.service.ts` + spec | ✅ |
 | **AlertDispatcher: lockouts + failed back-channel deliveries → structured warn log always, IAM_ALERT_WEBHOOK POST when set; SDK pages broker signature violations** | `src/modules/security/services/alert-dispatcher.service.ts`, SDK broker.service | ✅ Phase 4 |
 | **JWKS rotation runbook + executable script (add overlap → prune; guards refuse double-overlap and zero-key states)** | `docs/11-jwks-rotation-runbook.md`, `scripts/rotate-jwks.mjs` | ✅ Phase 4 |
 | **Second demo client seeded (hr-portal / namespace hr) + hr catalog entries; e2e proves the code flow AND claims-namespace isolation** | `prisma/seed.ts`, phase4 e2e | ✅ Phase 4 |
@@ -98,7 +99,11 @@ Every envelope: `{ event, service, emittedAt, payload, signature }` — HMAC-SHA
 
 `idp.admin` (full surface, what the seed grants) → `idp.admin.users` / `idp.admin.claims` / `idp.admin.sessions`. Matching is the same `hasClaim()` dot-boundary algorithm services use — the IdP eats its own dog food. Dev bootstrap: `POST /api/auth/dev-admin-token` (dev-mode only) exchanges seeded credentials for a 30-minute admin JWT.
 
-Still unimplemented (planned, by design, later phases): Redis adapter (in-memory runtime adapter is dev-only), rate limiting on the login page, AD-group→claim mapping rules, back-channel logout registration wiring, admin UI, two real client services on the SDK (Phase 3 exit demo).
+Still unimplemented (planned, by design, later phases): horizontal packaging
+(the IdP process is now stateless — Redis holds all ephemeral state — but
+durable data is still SQLite, so N replicas also need the external-DB image
+plus the MSSQL adapter in `prisma.provider.ts`), admin UI polish, two real
+client services on the SDK (Phase 3 exit demo).
 
 ## How to run (dev)
 
