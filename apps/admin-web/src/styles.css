@@ -27,8 +27,10 @@
 tr.alert-row td { @apply bg-error/5; }
 tr.alert-row td:first-child { @apply border-l-4 border-l-error; }
 
-/* Toast layer (components/Toasts.tsx) — fixed bottom-right, stacked. */
-.toasts { @apply fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-96; }
+/* Toast layer (components/Toasts.tsx) — fixed bottom-right, stacked.
+   Above daisyUI's .modal (z-index 999): an error raised WHILE a dialog is
+   open (a failed retire, a rejected claim) must still be visible. */
+.toasts { @apply fixed bottom-4 right-4 z-[1000] flex flex-col gap-2 max-w-96; }
 .toast { @apply alert py-2 px-3.5 text-sm shadow-lg items-baseline; }
 .toast-ok { @apply alert-success; }
 .toast-error { @apply alert-error; }

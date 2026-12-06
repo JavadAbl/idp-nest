@@ -138,7 +138,7 @@ export interface CatalogService {
   controllers: Array<{
     controller: string;
     /** `source`: 'broker' = declared by the client's sync, 'admin'/'seed' = registered by hand. */
-    actions: Array<{ action: string; source: string }>;
+    actions: Array<{ action: string; source: string; title: string | null }>;
   }>;
 }
 
@@ -287,4 +287,9 @@ export const api = {
 /** The IdP's claim-key grammar: 2–3 dot-separated lowercase segments. */
 export function isValidClaimKey(key: string): boolean {
   return /^[a-z0-9][a-z0-9_-]*(\.[a-z0-9][a-z0-9_-]*){1,2}$/.test(key);
+}
+
+/** One segment (service / controller / action) of a claim key. */
+export function isValidClaimSegment(segment: string): boolean {
+  return /^[a-z0-9][a-z0-9_-]*$/.test(segment);
 }

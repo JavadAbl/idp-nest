@@ -131,6 +131,29 @@ There is **no time-based sweep**: reconciliation happens when a client
 actually syncs. A service that is decommissioned and never syncs again keeps
 its entries until an admin retires them.
 
+An admin re-registering a key in the console (`POST /claims/catalog`) reopens
+it the same way: the row's status goes back to approved. Retirement is
+reversible from both sides, so a claim retired by mistake is one click from
+grantable again.
+
+### Admin registration — one form for the whole tree
+
+The console's **Add claims** dialog walks service → controller → action and
+offers two modes under the same form:
+
+- pick an existing service and an existing controller, then add one or more
+  actions (the common case);
+- type a service and/or controller that do not exist yet. The catalog has no
+  separate "service" or "controller" table — a controller exists exactly
+  because at least one of its actions is a catalog leaf, and a service exists
+  because at least one of its controllers does. Creating them is therefore
+  just registering the first leaf underneath.
+
+Because a leaf carries its full `service.controller.action` key, the dialog
+queues several actions before submitting them in one request; each queued row
+keeps the key it was added under, so changing the service afterwards does not
+silently retarget earlier rows.
+
 ### No approval workflow
 
 Being in the catalog only makes a claim **grantable** — it grants nobody
