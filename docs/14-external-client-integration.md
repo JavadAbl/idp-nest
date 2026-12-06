@@ -1,0 +1,525 @@
+# 14 — External Client Integration Spec
+
+For teams building services **outside this repository** against the IdP.
+Language-agnostic: everything here is implementable with a standard OIDC
+library plus an AMQP client. Where this document and the in-repo SDK disagree,
+**this document wins** — the SDK is one implementation of it, not the spec.
+
+Two independent integrations. Do them in this order:
+
+| # | Integration | Needed for | Section |
+| --- | --- | --- | --- |
+| 1 | **OIDC login + token validation** | Authenticating users | [§1](#1-oidc-integration) |
+| 2 | **Claims broker (RabbitMQ)** | Publishing your claim catalog, receiving revocations | [§2](#2-claims-broker) |
+
+A service with only #1 works. It just won't appear in the admin console's
+catalog, and it won't learn about revocations until access tokens expire.
+
+---
+
+## 0. Registration
+
+An IdP admin must register your service before anything works. You need to
+supply, and will be issued:
+
+| You supply | Example | Notes |
+| --- | --- | --- |
+| `clientId` | `inventory` | Unique. Also your broker publisher identity. |
+| `clientName` | `Inventory Service` | Display only. |
+| `redirectUris` | `https://inventory.corp.local/oidc/callback` | **Exact match** — no wildcards, no prefix matching. |
+| `postLogoutRedirectUris` | `https://inventory.corp.local/` | Optional. |
+| `serviceNamespace` | `inventory` | Your claims namespace. One per client, unique. |
+| `backchannelLogoutUris` | `https://inventory.corp.local/oidc/backchannel-logout` | Optional but recommended ([§1.6](#16-back-channel-logout)). |
+
+| You are issued | Use |
+| --- | --- |
+| `clientSecret` | Token endpoint auth. Treat as a secret. |
+| `brokerKey` | HMAC key for signing broker events ([§2.2](#22-signing)). Only if you use the broker. |
+| IdP public JWKS | `https://sso.corp.local/oidc/jwks` |
+
+> `serviceNamespace` is fixed at registration. Claims are always qualified
+> with it server-side — **you never send it**. See [§2.4](#24-claim-namespaces).
+
+---
+
+## 1. OIDC Integration
+
+Standard authorization-code flow with PKCE. There is no consent screen
+(internal IdP), but the **consent prompt must be requested** — see [§1.2](#12-authorization-request).
+
+### 1.1 Discovery
+
+```
+https://sso.corp.local/.well-known/openid-configuration
+```
+
+That is `{issuer}/.well-known/openid-configuration` — the address every
+standard OIDC library derives from the issuer on its own. Configure your
+library with the issuer `https://sso.corp.local` and **do not hardcode
+endpoint paths**; the IdP serves the document at the issuer root precisely so
+that issuer-only configuration works.
+
+The same document is also served at `/oidc/.well-known/openid-configuration`.
+Both return identical content.
+
+> **Deployment dependency.** The issuer-root alias must be routed by whatever
+> proxy terminates TLS in front of the IdP (nginx routes `/oidc/` and
+> `/.well-known/` separately). If discovery returns `404` or an HTML page,
+> that route is missing — see [docs/12](./12-deploy-runbook.md). The bundled
+> `deploy/edge.nginx.conf` includes it.
+
+Endpoint URLs in the document are HTTPS and match the table below. Prefer
+discovery; the table is a summary and the document wins if they disagree.
+
+| Endpoint | Path |
+| --- | --- |
+| Authorization | `/oidc/auth` |
+| Token | `/oidc/token` |
+| JWKS | `/oidc/jwks` |
+| UserInfo | `/oidc/me` |
+| End session (logout) | `/oidc/session/end` |
+
+There is **no `/oidc/revocation` endpoint** — token revocation is disabled on
+this IdP and the discovery document omits `revocation_endpoint`. To end a
+session, use the end-session endpoint ([§1.7](#17-logout)). Do not code against
+an RFC 7009 revocation call.
+
+Supported scopes are `openid`, `profile`, `email`, `offline_access`. A standard
+library that discovers the issuer will see exactly these.
+
+Issuer: `https://sso.corp.local` — exact string match on `iss`. No trailing
+slash.
+
+`/.well-known/openid-configuration` (issuer root) and
+`/oidc/.well-known/openid-configuration` both serve the document.
+
+### 1.2 Authorization request
+
+Required parameters:
+
+| Param | Value |
+| --- | --- |
+| `response_type` | `code` |
+| `client_id` | your clientId |
+| `redirect_uri` | must exactly match a registered URI |
+| `scope` | `openid profile email offline_access` — see scope table below |
+| `state` | CSRF token — you generate and verify |
+| `nonce` | replay protection for the ID token — you generate and verify |
+| `code_challenge` | `BASE64URL(SHA256(verifier))` |
+| `code_challenge_method` | `S256` |
+| `resource` | `https://sso.corp.local/rs/<your-namespace>` — **required**, see below |
+| `prompt` | `consent` — **required when `offline_access` is scoped** |
+
+Scopes:
+
+| Scope | Effect |
+| --- | --- |
+| `openid` | required |
+| `profile` | releases `preferred_username`, `name`, `auth_source` into the ID token |
+| `email` | releases `email` into the ID token |
+| `offline_access` | required for a refresh token |
+
+Discovery advertises exactly these four (`scopes_supported`).
+
+**PKCE is mandatory for every client.** `S256` only; `plain` is rejected.
+
+**`resource` is not optional.** All access tokens are JWTs whose `aud` is a
+service namespace in the form `<issuer>/rs/<namespace>`. A request without
+`resource` gets a token with no service audience, and **no `claims` array** —
+your guard will authenticate the user but authorize nothing. The IdP also
+rejects a `resource` whose path is not `/rs/<namespace>` with
+`400 invalid_target`.
+
+**`prompt=consent` is not a UX step.** Without it the IdP silently drops
+`offline_access` from the granted scope, so you get no refresh token at all.
+The IdP resolves the prompt internally and the user never sees a consent
+page — but you must request it.
+
+### 1.3 Code exchange
+
+`POST /oidc/token`, `application/x-www-form-urlencoded`:
+
+| Param | Value |
+| --- | --- |
+| `grant_type` | `authorization_code` |
+| `code` | from the callback |
+| `redirect_uri` | identical to the authorization request |
+| `code_verifier` | the PKCE verifier |
+| `resource` | same as the authorization request |
+
+Client authentication: **`client_secret_basic`** (HTTP Basic,
+`clientId:clientSecret`, base64). This is the only method enabled.
+
+Response contains `access_token`, `id_token`, `refresh_token`, `expires_in`,
+`token_type`.
+
+Authorization codes are single-use with a 60-second lifetime.
+
+### 1.4 Access token
+
+A signed JWT. Verify against `/oidc/jwks`. Validation checklist:
+
+| Claim | Check |
+| --- | --- |
+| `iss` | `=== https://sso.corp.local` |
+| `aud` | `=== https://sso.corp.local/rs/<your-namespace>` |
+| `exp` / `nbf` | standard; 5 s clock skew is reasonable |
+| `sub` | the user's stable IdP id. **Key your local records on this.** |
+| `sid` | IdP session id — needed for the deny-cache ([§1.6](#16-back-channel-logout)) |
+| `claims` | array of granted claims, see [§1.5](#15-claims-in-the-token) |
+
+Signature algorithm: **ES256** (default with the JWKS keyset). Cache the
+keyset and refresh by `kid`; keys rotate ([docs/11](./11-jwks-rotation-runbook.md)).
+
+Access token TTL: **10 minutes** by default. Do not treat it as long-lived
+identity state.
+
+The token response's `scope` field reflects what was granted — including
+`offline_access` when a refresh token was issued. Check it rather than
+assuming.
+
+The `id_token` carries `preferred_username`, `name`, `email`, `auth_source`
+when the corresponding scopes were requested (`profile`, `email`). Use the ID
+token for display identity at login; use the access token for authorization on
+every request.
+
+### 1.5 Claims in the token
+
+The `claims` array carries what this user was granted, **already filtered to
+your namespace**. Example:
+
+```json
+{
+  "sub": "0c8f…",
+  "sid": "abc123…",
+  "aud": "https://sso.corp.local/rs/inventory",
+  "claims": ["inventory", "inventory.products.list"]
+}
+```
+
+Authorize with **dot-boundary prefix matching**. `inventory` covers every
+`inventory.*` claim; `inventory.products` covers `inventory.products.*`. Never
+use a bare `startsWith` — `inventory` must not match `inventory2`.
+
+```
+match(granted, required):
+  parts = required.split('.')
+  for depth from parts.length down to 1:
+    if parts[0..depth].join('.') in granted: return true
+  return false
+```
+
+The `claims` array reflects grants **at token-issue time**. A grant or
+revocation in the admin console takes effect on the user's next token — either
+the next refresh, or `iam.user.claims.updated` on the broker ([§2.3](#23-consuming-idp-events))
+if you want to react sooner.
+
+### 1.6 Refresh
+
+`POST /oidc/token`, `client_secret_basic`:
+
+| Param | Value |
+| --- | --- |
+| `grant_type` | `refresh_token` |
+| `refresh_token` | current token |
+| `resource` | same value as before |
+
+Send the same `resource` on refresh, or the new access token can lose its
+service audience.
+
+**Rotation is strict and unconditional.** Every refresh consumes the token and
+returns a replacement. The old token is dead immediately.
+
+> **You must persist the replacement token atomically before using the new
+> access token.** If you drop it, the user must log in again.
+
+> **A replayed refresh token revokes the entire token family.** The IdP treats
+> any reuse of a consumed token as theft: the refresh fails, all descendant
+> tokens die, the session is killed, and a security event is raised. It cannot
+> tell a retry from an attacker.
+
+Consequence — **you must serialize refresh per token**:
+
+- One refresh attempt in flight per refresh token, per user.
+- If your service runs more than one replica, that serialization must be
+  shared (a lock in your session store), or the user must be pinned to one
+  replica.
+- Retry after a network error is **dangerous**: if the response was lost in
+  transit, the token was already consumed. Distinguish "request never reached
+  the IdP" from "response lost" if you can; when you can't, fail the request
+  and send the user to login rather than retrying blindly.
+
+This is the sharpest operational edge in the whole integration. Get it right
+before scaling your service past one instance.
+
+Refresh token TTL: **14 days**. IdP session TTL: **7 days** — a refresh
+after the session is gone fails regardless of the refresh token's own expiry.
+
+### 1.7 Logout
+
+- **RP-initiated logout** — redirect the browser to `/oidc/session/end` with
+  `id_token_hint` and `post_logout_redirect_uri` (must be registered). This
+  ends the IdP session, which kills every refresh family for it and triggers
+  back-channel logout to the session's clients.
+- **Revoking a single token** is not available: the RFC 7009 revocation
+  endpoint is disabled on this IdP. If you need "this user is signed out,"
+  that is end-session (self-service) or an admin action in the IdP console.
+
+---
+
+## 2. Claims Broker
+
+RabbitMQ. Two purposes: **you publish your claim catalog**, and **you receive
+revocations**.
+
+If you skip this section, everything in [§1](#1-oidc-integration) still works;
+you just won't be in the catalog and won't get sub-second revocation.
+
+### 2.1 Topology
+
+The IdP owns exactly one durable **topic** exchange and one inbound queue.
+
+```
+Exchange:  iam        type=topic    durable=true
+
+IdP inbound:
+  queue  idp.iam      durable=true
+  bound: iam.claims.*            (you publish here — routing key = event name)
+  bound: iam.user.claims.granted (denied by policy; see §2.5)
+
+Your inbound:
+  queue  <namespace>.iam         durable=true
+  bound: iam.session.revoked
+  bound: iam.user.claims.updated
+```
+
+Notes that matter:
+
+- **Routing key = the event name verbatim.** Not `<domain>.<event>`, not a
+  dotted variant. `iam.session.revoked` is published with routing key
+  `iam.session.revoked`.
+- **Declare your queue as `<your-namespace>.iam`**, durable. The namespace is
+  your `serviceNamespace` from registration ([§0](#0-registration)), not your
+  `clientId` — they usually match, but the namespace is what the IdP routes
+  claims by.
+- **Bind only the two events you consume.** The IdP publishes `iam.session.revoked`
+  and `iam.user.claims.updated`; no other service events exist.
+- Messages are published `persistent: true`, `contentType: application/json`.
+- If you use a different broker product, the contract is AMQP 0-9-1 topic
+  semantics; anything else is unsupported.
+
+### 2.2 Signing
+
+Every message is a signed envelope:
+
+```json
+{
+  "event": "iam.claims.catalog.sync",
+  "client": "inventory",
+  "emittedAt": "2026-12-06T09:15:00.000Z",
+  "payload": { "claims": [{ "claim": "products/list", "title": "List products" }] },
+  "signature": "9f2c…"
+}
+```
+
+`signature` = **HMAC-SHA256**, lowercase hex, over the **canonical JSON** of:
+
+```json
+{ "event": …, "client": …, "emittedAt": …, "payload": … }
+```
+
+Treat `signature` as absent when computing it — never sign over it.
+
+**Canonical JSON is defined here; it is not whatever your language produces by
+default.** To build it:
+
+- object keys sorted **by UTF-16 code unit** (byte-wise for ASCII keys, which
+  all keys here are)
+- no insignificant whitespace — no spaces after `:` or `,`
+- arrays keep their order
+- strings escaped per JSON spec; `null` is the literal `null`
+- recursive — nested objects are canonicalised the same way
+
+Working pseudo-code:
+
+```
+canonical(v):
+  if v is null or not an object/array: return json_encode(v)
+  if v is array:                       return "[" + join(",", map(canonical, v)) + "]"
+  keys = sort(keys(v))
+  return "{" + join(",", [ json_encode(k) + ":" + canonical(v[k]) for k in keys ]) + "}"
+
+signature = hex( hmac_sha256( brokerKey, canonical({event, client, emittedAt, payload}) ) )
+```
+
+Two rules that cause the most integration bugs:
+
+1. **`payload` is canonicalised as data, not as a pre-serialised string.** Do
+   not hash a JSON string you already built — parse/build the structure and
+   canonicalise it.
+2. **Key order inside `payload` matters** because it is sorted. Get the sort
+   right or the signature won't verify.
+
+Your `brokerKey` is issued by the IdP ([§0](#0-registration)). The IdP's
+public key — used to verify messages **it** sends you — is a separate value
+(`BROKER_IDP_KEY` in the SDK's config). Both sides verify; neither trusts
+payload content over the signature.
+
+### 2.3 Consuming IdP events
+
+Verify **before** acting, in this order:
+
+1. `signature` verifies against the IdP's public key → otherwise drop.
+2. `emittedAt` is within **5 minutes** of now → otherwise drop (stale replay).
+3. `event` is one you bound → otherwise drop.
+
+| Event | Payload | What to do |
+| --- | --- | --- |
+| `iam.session.revoked` | `{ "sid": "…", "sub": "…" }` | Add `sid` to a deny-cache. Reject any request whose token carries that `sid`. |
+| `iam.user.claims.updated` | `{ "sub": "…" }` | Invalidate cached profile/claims for this user; re-read on next request. |
+
+**Why the deny-cache matters.** A revoked user's access token is still
+cryptographically valid until `exp` (10 minutes). The broker event is what
+closes that window to seconds. Keep the entry at least as long as the access
+token TTL — 15 minutes is a safe bound.
+
+Consumers must be **idempotent**: duplicate deliveries are possible, and
+acting twice must be harmless.
+
+Acknowledge only after applying the event. On a verification failure, drop the
+message — do not requeue, it will never become valid.
+
+### 2.4 Claim namespaces
+
+**You publish bare claims. The IdP owns the prefix.**
+
+```json
+{ "claim": "products/list", "title": "List products" }
+```
+
+`controller/action`, exactly one slash, lowercase, no dots. The IdP composes
+`<your-namespace>.products.list` from your **verified** client row.
+
+Never send a qualified key (`inventory.products.list`) or a namespace — a
+dotted string is rejected rather than reinterpreted, and a namespace in a
+payload is never trusted.
+
+Payload shape for `iam.claims.catalog.sync`:
+
+```json
+{
+  "claims": [
+    { "claim": "products/list",  "title": "List products" },
+    { "claim": "products/delete","title": "Delete a product" }
+  ]
+}
+```
+
+| Field | Required | Rules |
+| --- | --- | --- |
+| `claim` | yes | `^[a-z0-9][a-z0-9_-]*/[a-z0-9][a-z0-9_-]*$` |
+| `title` | no | Human-readable, shown in the admin console |
+
+Publish this **at startup** and **hourly** as a heartbeat. The IdP reconciles
+to your latest declaration: claims you stop declaring are retired (scoped to
+broker-sourced entries only). It is a full declaration, not a delta — send the
+complete list every time.
+
+Catalog entries are **immediately grantable** once published. There is no
+approval queue. Publishing a claim does *not* grant it to anyone; an admin must
+still grant it in the console.
+
+### 2.5 What you may not do
+
+`iam.user.claims.granted` is **denied by policy**. Services describe what
+claims *exist*; they never say who *holds* them. Grants are an admin action in
+the IdP console only.
+
+Publishing a denied event is recorded as a rejected audit row and ignored. If
+your integration design depends on granting claims programmatically, it is
+wrong — redesign it.
+
+### 2.6 Failure semantics
+
+| Situation | Behaviour |
+| --- | --- |
+| You stop publishing | Your catalog entries persist until an admin retires them. There is no expiry timer. |
+| You miss a `iam.session.revoked` | The user stays authorized until access-token `exp` (10 min). The IdP also POSTs back-channel logout if you registered a URI. |
+| Broker unavailable | The IdP is unaffected. Your publishes are lost (fire-and-forget) — publish again on reconnect. |
+| Signature wrong | Message dropped. Usually tail mismatch or wrong canonicalisation, not a real attack. |
+
+---
+
+## 3. Deployment checklist
+
+Before going live:
+
+- [ ] `redirectUris` are exact and HTTPS.
+- [ ] You send `resource` on **both** the authorization and token requests —
+      including refresh.
+- [ ] You send `prompt=consent` whenever `offline_access` is in scope.
+- [ ] You verify the token response's `scope` contains `offline_access` before
+      relying on the refresh token being long-lived.
+- [ ] PKCE `S256` on every login; state and nonce verified on callback.
+- [ ] Access tokens validated on `iss`, `aud`, `exp`, signature.
+- [ ] Claim matching is dot-boundary prefix, not `startsWith`.
+- [ ] Refresh is serialized per token across **all** replicas, and the
+      replacement is persisted atomically.
+- [ ] `sid` deny-cache wired, with a TTL ≥ access-token TTL.
+- [ ] You do **not** call an RFC 7009 revocation endpoint (it is disabled).
+- [ ] Your broker queue is declared durable and bound to both IdP events.
+- [ ] Canonical JSON verified against a known-good signature (see below).
+- [ ] Back-channel logout endpoint implemented if the URI is registered.
+
+### Verifying your JSON canonicalisation
+
+Before wiring the broker, confirm your canonical JSON against a fixture. With
+`brokerKey = "test-key"`:
+
+```json
+{
+  "event": "iam.claims.catalog.sync",
+  "client": "inventory",
+  "emittedAt": "2026-12-06T09:15:00.000Z",
+  "payload": { "claims": [ { "title": "List products", "claim": "products/list" } ] }
+}
+```
+
+must canonicalise to exactly:
+
+```
+{"client":"inventory","emittedAt":"2026-12-06T09:15:00.000Z","event":"iam.claims.catalog.sync","payload":{"claims":[{"claim":"products/list","title":"List products"}]}}
+```
+
+Note `payload`'s keys came in as `title` then `claim` and are **sorted** to
+`claim` then `title`. If your output differs here, stop and fix it — nothing
+downstream will verify.
+
+The expected signature for that fixture with `brokerKey = "test-key"` is:
+
+```
+ac37c25aef2b7afeea3aee211f975b693c22282039e81941eee83c74ce4f3895
+```
+
+If your canonicalisation and HMAC agree on both strings, the signing half of
+the integration is correct.
+
+---
+
+## 4. Reference implementation
+
+The in-repo SDK (`libs/iam-sdk`) implements this spec for NestJS/TypeScript:
+
+| Spec section | SDK |
+| --- | --- |
+| §1.2–1.3 authorization + code exchange | `IamOidcClientService` |
+| §1.4–1.5 guard + claim matching | `IamGuard`, `hasClaim` |
+| §1.6 refresh | `IamOidcClientService.refresh` |
+| §1.6 deny-cache | `DenyCacheService` |
+| §2.1–2.3 broker | `IamBrokerService`, `AmqpBrokerDriver` |
+| §2.4 catalog publish | `CatalogScannerService` |
+
+Read it for patterns, not for the rules — this document is authoritative.
+Where the SDK is convenient only in TypeScript (e.g. deriving the catalog from
+decorators), there is no cross-language equivalent and no need for one: publish
+the JSON described in [§2.4](#24-claim-namespaces).

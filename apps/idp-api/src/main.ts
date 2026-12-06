@@ -13,6 +13,7 @@ import { AppConfigs, isDev, isProd } from '#common/config/configs/app.config.js'
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { Configs } from '#common/config/config.type.js';
 import { OIDC_PROVIDER } from '#common/libs/oidc/oidc.module.js';
+import { mountOidcProvider } from '#common/libs/oidc/mount-oidc-provider.js';
 
 const logger = new Logger('Bootstrap');
 
@@ -80,35 +81,25 @@ async function bootstrap() {
   // ======================================================
   // oidc-provider mount (Koa app → Express bridge, docs/02, docs/07)
   //
-  // `provider.callback()` returns a Node (req, res) handler. IMPORTANT: it is
-  // mounted BEFORE the Nest router and on its own /oidc prefix, so the
-  // interaction cookie paths (path-scoped to the interactions.url destination)
-  // resolve inside the provider's own URL space.
+  // `provider.callback()` returns a Node (req, res) handler, mounted BEFORE
+  // the Nest router and on its own /oidc prefix, so the interaction cookie
+  // paths (path-scoped to the interactions.url destination) resolve inside
+  // the provider's own URL space. The helper also serves the issuer-root
+  // discovery document (`/.well-known/openid-configuration`) — standard OIDC
+  // libraries derive discovery from the issuer, not from /oidc — see
+  // mount-oidc-provider.ts.
   // ======================================================
-  const httpAdapter = app.getHttpAdapter();
-  const providerHandler = provider.callback();
-  httpAdapter.use('/oidc', (req: any, res: any) => {
+  mountOidcProvider(app, provider, (entry) => {
     // Ground truth for protocol traffic: the provider is mounted BEFORE the
     // Nest router (and its pino middleware), so /oidc requests — authorize,
     // resume, token, jwks — never reach the request logger. Without this,
     // a login that dies between the form POST and the client's callback
     // leaves no trace anywhere. Dev only: prod keeps the noise out.
-    if (isDev()) {
-      const originalUrl = req.url;
-      const started = Date.now();
-      res.on('finish', () => {
-        const location = res.getHeader?.('location');
-        logger.log(
-          `${req.method} /oidc${originalUrl} -> ${res.statusCode}` +
-            `${location ? ` location=${String(location)}` : ''} (${Date.now() - started}ms)`,
-        );
-      });
-    }
-    // Rewrite the URL the Koa app sees: strip the /oidc mount prefix so the
-    // provider's routes (/auth, /token, /.well-known/…) match their defaults
-    // and issuer-derived URLs stay consistent.
-    req.url = req.url.replace(/^\/oidc/, '') || '/';
-    providerHandler(req, res);
+    if (!isDev()) return;
+    logger.log(
+      `${entry.method} ${entry.url} -> ${entry.status}` +
+        `${entry.location ? ` location=${entry.location}` : ''} (${entry.durationMs}ms)`,
+    );
   });
 
   // Browser admin console (apps/admin-web): dev default is Vite's port.

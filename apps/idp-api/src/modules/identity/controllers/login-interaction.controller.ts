@@ -165,19 +165,19 @@ export class LoginInteractionController {
     if (details.missingOIDCClaims) {
       grant.addOIDCClaims(details.missingOIDCClaims as string[]);
     }
-    // Resource scopes from the resource indicator(s) in the request.
-    if (details.missingResourceScopes) {
-      for (const [indicator, scopes] of Object.entries(
-        details.missingResourceScopes as Record<string, string[]>,
-      )) {
-        grant.addResourceScope(indicator, scopes.join(' '));
-      }
-    }
-    // The resource server's declared scope (see getResourceServerInfo).
+    // Resource scopes from the resource indicator(s) in the request. Fall
+    // back to the full requested OIDC scope for the resource: the access
+    // token's `scope` is the grant's RESOURCE scope filtered by the resource
+    // server's declared scopes (grant_authorization.js:52), and a literal
+    // 'openid' here silently reduces the token's `scope` to just openid — so
+    // a standard client library, which checks the granted scope to decide
+    // whether it received offline_access, discards the refresh token.
     const resource = (params.resource as string | string[] | undefined) ?? undefined;
     const resources = Array.isArray(resource) ? resource : resource ? [resource] : [];
+    const missingResourceScopes = (details.missingResourceScopes ?? {}) as Record<string, string[]>;
     for (const indicator of resources) {
-      grant.addResourceScope(indicator, 'openid'); // resource servers see openid profile email offline_access
+      const scopes = missingResourceScopes[indicator]?.join(' ') ?? requestedScope ?? 'openid';
+      grant.addResourceScope(indicator, scopes);
     }
 
     await grant.save();

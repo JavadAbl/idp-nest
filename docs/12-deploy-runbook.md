@@ -4,7 +4,8 @@ Target shape (`docker-compose.yml`):
 
 ```
             ┌──────────── edge nginx :443 (TLS) ────────────┐
-            │  /api/* /oidc/* → idp:3000                     │
+            │  /.well-known/*          → idp:3000            │
+            │  /api/* /oidc/*          → idp:3000            │
             │  /*                      → admin-web:80 (SPA)  │
             └──────────────┬───────────────────┬─────────────┘
                      ┌─────┴─────┐      ┌──────┴──────┐
@@ -71,16 +72,23 @@ docker compose restart idp
 Run through this in order — each step proves one docs/09 exit criterion:
 
 1. **Health**: `curl -k https://sso.corp.local/api/health` → `{"status":"ok"…}`
-2. **JWKS**: `curl -k https://sso.corp.local/oidc/jwks` → JSON with an ES256 key
-3. **Console OIDC login**: browser → `https://sso.corp.local/` → "Sign in
+2. **Discovery at the issuer root**: `curl -k https://sso.corp.local/.well-known/openid-configuration`
+   → 200 JSON whose `issuer` is `https://sso.corp.local` and whose
+   `authorization_endpoint` / `token_endpoint` / `jwks_uri` are **https** under
+   `/oidc/`. This is what standard OIDC clients call first; if it 404s or
+   returns HTML, the edge is missing the `/.well-known/` route and no
+   standards-based client will work. (`/oidc/.well-known/…` serves the same
+   document.)
+3. **JWKS**: `curl -k https://sso.corp.local/oidc/jwks` → JSON with an ES256 key
+4. **Console OIDC login**: browser → `https://sso.corp.local/` → "Sign in
    with SSO" → admin credentials land you on Users.
-4. **SSO moment**: log into the demo client, then the second client
+5. **SSO moment**: log into the demo client, then the second client
    (hr-portal) — no second password prompt.
-5. **Claims enforcement**: grant `inventory` to a user in the console →
+6. **Claims enforcement**: grant `inventory` to a user in the console →
    their next demo-client token carries it; revoke → gone.
-6. **Revocation latency**: revoke a live session in the console → the
+7. **Revocation latency**: revoke a live session in the console → the
    demo client rejects the SID within seconds (back-channel logout).
-7. **Broker**: the demo client publishes its BARE catalog (`products/list`) at
+8. **Broker**: the demo client publishes its BARE catalog (`products/list`) at
    startup; the IdP prefixes it with the service name from the verified client
    row, so `inventory.products.list` appears in the catalog already grantable.
    Granting it to a user is a console action. If the client later stops

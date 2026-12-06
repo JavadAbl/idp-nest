@@ -57,8 +57,8 @@ export class ProductsController {
 ```
 
 After `app.listen()`, start the catalog sync (derives the catalog from the
-decorators and publishes it to the IdP; new entries land `pending` until an
-admin approves):
+decorators and publishes it to the IdP; published entries land **grantable**
+immediately — there is no approval queue, and an admin must still grant them):
 
 ```typescript
 const scanner = app.get(CatalogScannerService);

@@ -109,13 +109,19 @@ export function createOidcProvider(deps: ProviderDeps): Provider {
     },
 
     claims: {
-      // id_token / userinfo claims — the claims[] array travels in the access token instead
-      // (extraTokenClaims below), services read it from the AT.
-      sub: null,
-      preferred_username: null,
-      name: null,
-      email: null,
-      auth_source: null,
+      // Scope → claims. The KEY is a scope NAME and the value is the list of
+      // claims it releases (oidc-provider `collectScopes`: only object/array
+      // values become scopes). Writing this as a flat `{ sub: null, … }` map
+      // instead — the shape this file used to have — defines no scopes at
+      // all: `profile`/`email` are silently dropped from every request, and
+      // discovery advertises only `openid`. The id_token then carries nothing
+      // but sub/nonce/aud/exp/iat/iss.
+      //
+      // `claims[]` (the authorization payload services actually authorize on)
+      // is separate — it rides in the ACCESS token via extraTokenClaims.
+      openid: ['sub'],
+      profile: ['preferred_username', 'name', 'auth_source'],
+      email: ['email'],
     },
 
     findAccount: async (ctx, sub) => {
@@ -166,6 +172,16 @@ export function createOidcProvider(deps: ProviderDeps): Provider {
       id_token_signed_response_alg: 'ES256',
     },
   } satisfies Configuration);
+
+  // Trust X-Forwarded-Proto/Host for the URLs the provider derives itself.
+  // `Provider` extends Koa: discovery's endpoint URLs are built from the
+  // REQUEST (`oidc_context.urlFor` → `new URL(path, ctx.href)`), not from the
+  // configured issuer. Behind a TLS-terminating proxy the app only sees plain
+  // HTTP, so without this a client is handed `http://…` endpoints while
+  // discovery's `issuer` (and every token's `iss`) says `https://…` — a
+  // mismatch standards libraries reject. Mirrors the Express-level
+  // `app.enable('trust proxy')` in main.ts.
+  provider.proxy = true;
 
   return provider;
 }

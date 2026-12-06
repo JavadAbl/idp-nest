@@ -6,6 +6,7 @@ import { AppModule } from '../../src/app.module.js';
 import type { RedisLike } from '#common/infrastructure/redis/redis.contract.js';
 import { IAM_REDIS } from '#common/infrastructure/redis/redis.contract.js';
 import { OIDC_PROVIDER } from '#common/libs/oidc/oidc.module.js';
+import { mountOidcProvider } from '#common/libs/oidc/mount-oidc-provider.js';
 
 /**
  * Test bootstrap shared by the e2e suites.
@@ -23,18 +24,14 @@ export function withTestRedis(builder: TestingModuleBuilder): TestingModuleBuild
 }
 
 /**
- * Attach the oidc-provider the way main.ts does — mounted at /oidc BEFORE
- * the Nest router with the prefix stripped — then set the 'api' prefix with
- * the interaction routes excluded.
+ * Attach the oidc-provider exactly the way main.ts does — the SAME helper, so
+ * the suites exercise the real mount (including the issuer-root discovery
+ * alias) rather than a lookalike — then set the 'api' prefix with the
+ * interaction routes excluded.
  */
 export function mountIdpRoutes(app: INestApplication): void {
   const provider = app.get<Provider>(OIDC_PROVIDER);
-  const httpAdapter = app.getHttpAdapter();
-  const providerHandler = provider.callback();
-  httpAdapter.use('/oidc', (req: any, res: any) => {
-    req.url = req.url.replace(/^\/oidc/, '') || '/';
-    providerHandler(req, res);
-  });
+  mountOidcProvider(app, provider);
 
   app.setGlobalPrefix('api', {
     exclude: ['interaction/:uid', 'interaction/:uid/password'],
