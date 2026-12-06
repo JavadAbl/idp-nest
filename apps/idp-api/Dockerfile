@@ -7,11 +7,13 @@ WORKDIR /app
 
 COPY package.json package-lock.json .npmrc ./
 # Every workspace manifest must exist before `npm ci` so the install matches
-# the lockfile.
+# the lockfile — including workspaces this image does not build. The list has
+# to track the root workspaces (`apps/*`, `libs/*`): a missing manifest or a
+# stale path fails `npm ci` with a lockfile mismatch.
 COPY apps/idp-api/package.json ./apps/idp-api/package.json
 COPY apps/admin-web/package.json ./apps/admin-web/package.json
-COPY apps/inventory-demo/package.json ./apps/inventory-demo/package.json
-COPY libs/iam-sdk/package.json ./libs/iam-sdk/package.json
+COPY apps/hr-portal-next/package.json ./apps/hr-portal-next/package.json
+COPY apps/sales-portal/package.json ./apps/sales-portal/package.json
 # allowScripts is honored by npm when copying the package.json,
 # so native deps (better-sqlite3, prisma engines) build correctly
 RUN npm ci

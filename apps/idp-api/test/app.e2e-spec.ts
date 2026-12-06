@@ -13,8 +13,6 @@ import {
 import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.js';
 import { MemoryBrokerDriver } from '#common/infrastructure/broker/memory-broker.driver.js';
 import { BrokerDriverToken } from '#common/infrastructure/broker/broker.driver.js';
-// THE REAL SDK — the workspace package client services will consume.
-import { signEnvelope as sdkSignEnvelope } from '@idp/iam-sdk';
 
 // The seeded admin credential (apps/idp-api/.env IDP_ADMIN_PASSWORD). These
 // suites run against the shared dev.db, so they must track the seed's default.
@@ -391,48 +389,7 @@ describe('IdP (e2e)', () => {
     return request(app.getHttpServer()).post('/api/claims/catalog').expect(401);
   });
 
-  // ── REAL SDK interop (the wire client services actually use) ──
-
-  it('SDK-signed catalog sync passes the IdP consumer end-to-end', async () => {
-    // Isolated client: a real sync replaces the whole catalog, so it must not
-    // run against the shared 'sales' namespace.
-    await ensureSyncClient();
-    await prisma.claimCatalogEntry.deleteMany({ where: { service: SYNC_NS } });
-
-    // Signed by @idp/iam-sdk (the workspace package) — not the IdP's own
-    // signer. If either side's canonical JSON or HMAC drifts, this fails.
-    const envelope = {
-      event: 'iam.claims.catalog.sync',
-      client: SYNC_CLIENT,
-      emittedAt: new Date().toISOString(),
-      payload: {
-        claims: [{ claim: 'sdk/claim', title: 'SDK interop claim' }],
-      },
-    };
-    envelope.signature = sdkSignEnvelope(envelope, 'e2e-sync-key');
-    await memoryDriver.inject(envelope as BrokerEnvelope);
-
-    // The IdP prefixed it from the verified client row.
-    const entry = await prisma.claimCatalogEntry.findUnique({ where: { key: `${SYNC_NS}.sdk.claim` } });
-    expect(entry?.status).toBe('approved');
-    const audit = await prisma.brokerEvent.findFirst({
-      where: { event: 'iam.claims.catalog.sync', consumed: true, service: SYNC_CLIENT },
-      orderBy: { createdAt: 'desc' },
-    });
-    expect(audit).toBeTruthy();
-
-    await prisma.claimCatalogEntry.deleteMany({ where: { service: SYNC_NS } });
-    await prisma.oidcClient.delete({ where: { clientId: SYNC_CLIENT } });
-  });
-
-  it('the SDK exposes no claim-grant API at all', async () => {
-    // Policy is enforced at the IdP, and the client surface is gone too:
-    // a service has no way to express "grant claim X to user Y".
-    const { IamBrokerService } = await import('@idp/iam-sdk');
-    const proto = IamBrokerService.prototype as unknown as Record<string, unknown>;
-    expect(proto.publishClaimsGranted).toBeUndefined();
-    expect(proto.publishCatalogSync).toBeTypeOf('function');
-  });
+  // ── Client-published events stay inside the policy boundary ──
 
   it('a client-signed grant event is rejected at the boundary and audited', async () => {
     // Simulates a stale/compromised client: correctly signed with its own

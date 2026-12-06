@@ -18,8 +18,13 @@ restructure (commit `f1cc1f7`).
 │                         Dockerfile, service in compose.dev.yml
 ├── apps/sales-portal/    second dummy Next.js client (hr-portal clone,
 │                         sales namespace) — Dockerfile, compose.dev.yml
-└── libs/iam-sdk/         the shared SDK every client service uses
+└── scripts/              repo-level tooling (jwks, admin client, e2e)
 ```
+
+Both Next.js clients are hand-rolled against the OIDC + broker contract in
+[docs/14](./14-external-client-integration.md) — plain `fetch` + `jose`, no
+shared client library. They stand in for the external services that integrate
+with the IdP; the contract, not an in-repo package, is the integration surface.
 
 The root `.env` / `.env.production` belong to **docker-compose only**. The
 IdP reads `apps/idp-api/.env` — a missing file fails config validation with

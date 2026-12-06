@@ -506,20 +506,25 @@ the integration is correct.
 
 ---
 
-## 4. Reference implementation
+## 4. Working examples
 
-The in-repo SDK (`libs/iam-sdk`) implements this spec for NestJS/TypeScript:
+There is no client SDK to install. Two complete implementations ship in this
+repo as fixtures — read them for patterns:
 
-| Spec section | SDK |
+| Spec section | Example |
 | --- | --- |
-| §1.2–1.3 authorization + code exchange | `IamOidcClientService` |
-| §1.4–1.5 guard + claim matching | `IamGuard`, `hasClaim` |
-| §1.6 refresh | `IamOidcClientService.refresh` |
-| §1.6 deny-cache | `DenyCacheService` |
-| §2.1–2.3 broker | `IamBrokerService`, `AmqpBrokerDriver` |
-| §2.4 catalog publish | `CatalogScannerService` |
+| §1.2–1.3 authorization + code exchange | `apps/sales-portal/src/oidc.ts`, `apps/hr-portal-next/src/oidc.ts` |
+| §1.4–1.5 token verification + claim matching | `src/session.ts` (`verifyAccessToken`, `hasClaim`) in either portal |
+| §1.6 refresh (and its serialization caveat) | `src/app/api/auth/refresh/route.ts` |
+| §1.6 deny-cache | not implemented in the demo portals — see §2.3 |
+| §2.4 catalog publish | `scripts/claims-sync.mjs`; the IdP side is `broker.contracts.ts` |
 
-Read it for patterns, not for the rules — this document is authoritative.
-Where the SDK is convenient only in TypeScript (e.g. deriving the catalog from
-decorators), there is no cross-language equivalent and no need for one: publish
-the JSON described in [§2.4](#24-claim-namespaces).
+These are **fixtures, not a library** — deliberately hand-rolled with plain
+`fetch` + `jose` so they exercise the same surface an external team does. Copy
+the patterns, not the code: this document is authoritative, and where an
+example disagrees with it, the document is correct.
+
+For the signing half of the integration, use the fixture in
+[§3](#verifying-your-json-canonicalisation) rather than any implementation
+here — it is derived from the IdP's own signer and is the only value both
+sides must agree on.

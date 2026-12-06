@@ -4,8 +4,7 @@ How the IdP maps onto this repo's template conventions (see `.agents/rules/nestj
 
 > **Path scope:** every `src/…` path below is relative to the IdP package root,
 > `apps/idp-api/`. The repo is an npm-workspaces + Turborepo monorepo: `apps/*`
-> are deployables, `libs/*` are shared packages (`libs/iam-sdk`). So
-> `src/modules/` means `apps/idp-api/src/modules/`.
+> are deployables. So `src/modules/` means `apps/idp-api/src/modules/`.
 
 ## New domain modules (`src/modules/`)
 
@@ -86,9 +85,19 @@ Following the template's `registerAs` + Joi pattern, each with its validation sc
 
 Per the module-patterns rule, everything follows **domain + verb**: `userGetMany`, `grantCreate`, `sessionRevoke`, `claimCatalogApprove`. Repositories extend `Repository<'Model'>` from `base.repository.ts`; cross-module access goes through contracts + providers (`{ provide: ClaimsServiceContract, useClass: ... }`), never concrete services.
 
-## Shared SDK for client services
+## Client integration surface
 
-The guard SDK (`@RequireClaim()`, `hasClaim`, JWKS validation, deny-cache, back-channel logout controller, catalog publisher) lives in **`libs/iam-sdk`** inside this monorepo path (published to the internal registry later, consumed by every client service). It is deliberately dependency-light: `@nestjs/common`, `jose`, the broker client.
+Client services integrate against a **specification**, not a shared package:
+[docs/14 — External Client Integration](./14-external-client-integration.md)
+documents the OIDC settings (PKCE, resource indicator, `prompt=consent`,
+strict rotation) and the full RabbitMQ wire contract (exchange, queues,
+canonical JSON, HMAC, payloads). Anything implementable with a standard OIDC
+library and an AMQP client is in scope.
+
+There is deliberately no in-repo client SDK: services outside this repo are
+the consumers, they are not all TypeScript/Nest, and each would otherwise pin
+a version of code they cannot see. The two demo clients (`apps/hr-portal-next`,
+`apps/sales-portal`) are hand-rolled against the same spec for the same reason.
 
 ## Dev environment
 

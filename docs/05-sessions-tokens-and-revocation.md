@@ -45,7 +45,7 @@ Only `active` rows are revocable; `revoked` and `expired` are terminal.
 - Every refresh-token use issues a **new** refresh token and invalidates the old one; tokens carry a **family id** shared by the whole chain.
 - If an already-rotated token is replayed (classic stolen-token signature) → **the entire family is revoked**, the session is killed, and a security audit event is raised. This is the main defense against leaked refresh tokens; it is enabled by default and never turned off.
 - Rotation is **strict and unconditional** (`rotateRefreshToken: () => true`): the old token is consumed on every use and is dead on every replica immediately. There is **no server-side grace window** — `oidc-provider` has none, and masking the consumed flag would let a replayed stolen token work for the length of the window.
-- The network-retry race is therefore solved **client-side**: `IamOidcClientService.refresh()` is single-flight per refresh token, so two tabs, a retried request or any other double-fire share one rotation instead of racing. The IdP still sees a reused token as theft, always.
+- The network-retry race is therefore the **client's problem**: rotate once per refresh token and serialize the attempt across replicas (a lock in the session store, or pin the user to one replica). docs/14 §1.6 spells out the failure mode. The IdP still sees a reused token as theft, always.
 
 ## Revocation flow (admin forces logout)
 
@@ -79,11 +79,18 @@ Admin clicks "Logout" on a session (or "Logout everywhere" on a user)
 | Session revoked | refresh fails; deny-cache blocks active tokens | seconds |
 | User disabled | all sessions revoked (bulk of the flow above) | seconds |
 
-## What services must implement (via the shared SDK, not by hand)
+## What services must implement
+
+Documented end-to-end in [docs/14](./14-external-client-integration.md) —
+there is no shared client library, so each service builds these to the spec:
 
 1. Validate JWT locally against JWKS (cached with `kid` refresh).
-2. `hasClaim()` / `@RequireClaim()` guard — prefix matching on dot boundaries.
-3. Subscribe to `iam.session.revoked` / `iam.user.claims.updated`; maintain deny-cache; flush profile caches.
-4. Back-channel logout endpoint (SDK provides the controller).
+2. Dot-boundary claim matching (§1.5 — the algorithm is normative, not
+   reference code).
+3. Subscribe to `iam.session.revoked` / `iam.user.claims.updated`; maintain a
+   `sid` deny-cache; flush profile caches.
+4. A back-channel logout endpoint if a URI is registered.
+5. Serialize refresh per token across every replica (§1.6) — rotation is
+   strict, and a replayed token is indistinguishable from theft.
 
 Everything else — issuing, rotating, revoking, tracking — is the IdP's job.

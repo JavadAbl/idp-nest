@@ -1,7 +1,8 @@
 /**
  * Claims matching on dot boundaries — the single source of truth (docs/04).
  * NEVER use startsWith(): 'inventory' must not match 'inventory2'.
- * The same algorithm ships in the client-side SDK (Phase 3, libs/iam-sdk).
+ * This algorithm is normative and published in docs/14 §1.5; client services
+ * implement it themselves, so a change here must be mirrored there.
  */
 export function hasClaim(granted: string[], required: string): boolean {
   const parts = required.split('.'); // ['inventory','products','delete']

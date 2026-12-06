@@ -1,7 +1,7 @@
 /**
- * OIDC client for the sales-portal — the same conventions as @idp/iam-sdk's
- * IamOidcClientService (kept dependency-free here so the Next.js app needs
- * no Nest wiring):
+ * OIDC client for the sales-portal — hand-rolled against the contract in
+ * docs/14 (no shared client library exists; external services implement this
+ * spec themselves, usually via a standard OIDC library):
  *
  * - authorization: PKCE S256 + resource indicator + prompt=consent when
  *   offline_access is scoped (the IdP resolves it without a consent page;

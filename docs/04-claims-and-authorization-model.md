@@ -28,10 +28,13 @@ An admin can grant a user:
 | `service.controller` | every action of that controller — including actions deployed later |
 | `service.controller.action` | exactly that action |
 
-Matching is **prefix matching on dot boundaries** — the shared SDK is the only place this logic lives, so every service matches identically:
+Matching is **prefix matching on dot boundaries**. This exact algorithm is
+normative ([docs/14 §1.5](./14-external-client-integration.md#15-claims-in-the-token)):
+every service must implement it identically, so it is specified rather than
+shipped as code:
 
 ```typescript
-// shared SDK (libs/iam-sdk)
+// the one algorithm — IdP, demos and external services alike
 export function hasClaim(granted: string[], required: string): boolean {
   const parts = required.split('.');            // ['inventory','products','delete']
   for (let depth = parts.length; depth >= 1; depth--) {

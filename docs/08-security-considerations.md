@@ -17,7 +17,7 @@ Mandatory mitigations, not nice-to-haves. Each maps to a threat we accept exists
 
 | Threat | Mitigation |
 | --- | --- |
-| Leaked refresh token | **Rotation with reuse detection**: every use consumes the token and issues a replacement; replaying a consumed token revokes the whole token family and raises a security audit event. Strict — no server grace window; the retry race is absorbed client-side by single-flight refresh in the SDK |
+| Leaked refresh token | **Rotation with reuse detection**: every use consumes the token and issues a replacement; replaying a consumed token revokes the whole token family and raises a security audit event. Strict — no server grace window. The retry race is the client's to absorb: serialize refresh per token (docs/14 §1.6) |
 | Long-lived stolen access token | **Short TTL (5–10 min)**; tokens carry `sid` + `jti` for deny-list checks |
 | Privilege persistence after "logout" | Revocation kills the refresh family, publishes `iam.session.revoked`, services deny-cache the `sid` in seconds; high-security services opt into the Redis deny-list check for a hard guarantee |
 | Session hijacking | Secure/HttpOnly/SameSite cookies; `sid` bound to session record (IP/UA recorded, reviewed in the admin UI); idle + absolute session timeouts |
@@ -36,7 +36,7 @@ Mandatory mitigations, not nice-to-haves. Each maps to a threat we accept exists
 
 | Threat | Mitigation |
 | --- | --- |
-| Prefix-matching bugs (`inventory` matching `inventory2`) | `hasClaim()` matches on **dot boundaries** only; the matcher ships in exactly one place (shared SDK) so no service reimplements it wrong |
+| Prefix-matching bugs (`inventory` matching `inventory2`) | `hasClaim()` matches on **dot boundaries** only. The algorithm is normative in docs/14 §1.5, and the IdP's implementation is the reference the demos copy |
 | Wildcard grants silently covering new risky actions | The admin UI shows "covers future actions" on service/controller-level grants; effective-permissions view resolves catalog × grants; auto-coverage default is a conscious, documented decision |
 | `auth_source` used for authorization | `auth_source` (if present) is **audit-only**; authorization decisions derive solely from `claims` |
 | Confused deputy between services | Per-service audience on access tokens (`aud` + resource indicators); the `inventory` token never contains `billing.*` claims |

@@ -98,7 +98,7 @@ export function updateTokens(state: string, tokens: TokenSet): void {
   if (s) s.tokens = tokens;
 }
 
-/** Dot-boundary claim match — same semantics as @idp/iam-sdk hasClaim. */
+/** Dot-boundary claim match — the normative algorithm in docs/14 §1.5. */
 export function hasClaim(claims: string[], required: string): boolean {
   if (claims.includes(required)) return true;
   const [svc, ctrl] = required.split('.');
