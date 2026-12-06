@@ -27,12 +27,15 @@ export abstract class ClaimsServiceContract {
       service: string;
       controllers: Array<{
         controller: string;
-        actions: Array<{ action: string; source: string }>;
+        actions: Array<{ action: string; source: string; title: string | null }>;
       }>;
     }>
   >;
 
-  /** Catalog upsert (admin console / seed). Registration makes a claim grantable. */
+  /**
+   * Catalog upsert (admin console / seed). Registration makes a claim
+   * grantable — including re-opening an entry that was retired.
+   */
   abstract claimCatalogUpsert(
     entries: Array<{ key: string; title?: string }>,
     registeredBy?: string,

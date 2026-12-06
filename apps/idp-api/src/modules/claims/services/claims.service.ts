@@ -161,7 +161,7 @@ export class ClaimsService extends ClaimsServiceContract {
       service: string;
       controllers: Array<{
         controller: string;
-        actions: Array<{ action: string; source: string }>;
+        actions: Array<{ action: string; source: string; title: string | null }>;
       }>;
     }>
   > {
@@ -170,7 +170,7 @@ export class ClaimsService extends ClaimsServiceContract {
       orderBy: [{ service: 'asc' }, { controller: 'asc' }, { action: 'asc' }],
     });
 
-    const services = new Map<string, Map<string, Array<{ action: string; source: string }>>>();
+    const services = new Map<string, Map<string, Array<{ action: string; source: string; title: string | null }>>>();
     for (const e of entries) {
       let controllers = services.get(e.service);
       if (!controllers) {
@@ -185,7 +185,7 @@ export class ClaimsService extends ClaimsServiceContract {
       // `source` lets an admin see whether a claim came from a client's sync
       // ('broker') or was registered by hand ('admin'/'seed') — which is also
       // who is allowed to retire it via reconciliation.
-      actions.push({ action: e.action, source: e.source });
+      actions.push({ action: e.action, source: e.source, title: e.title });
     }
 
     return [...services.entries()].map(([service, controllers]) => ({
@@ -211,7 +211,12 @@ export class ClaimsService extends ClaimsServiceContract {
 
       await this.prisma.claimCatalogEntry.upsert({
         where: { key },
-        update: { title, syncedAt: new Date() },
+        // Re-registering is how an admin deliberately reopens a retired entry
+        // (the console makes it one click). Without the status reset the
+        // upsert would refresh a hidden row and report success while the
+        // claim stayed un-grantable. Mirrors the broker path, which reopens
+        // a retired key when the client declares it again.
+        update: { title, syncedAt: new Date(), status: 'approved' },
         create: {
           key,
           service: parsed.service,
