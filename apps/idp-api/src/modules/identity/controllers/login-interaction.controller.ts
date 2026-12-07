@@ -13,7 +13,7 @@ import {
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { Inject } from '@nestjs/common';
-import type { Provider } from 'oidc-provider';
+import type { Interaction, Provider } from 'oidc-provider';
 import { OIDC_PROVIDER } from '#common/libs/oidc/oidc.module.js';
 import { IdentityResolverService } from '../services/identity-resolver.service.js';
 import { LoginThrottleService } from '#modules/security/services/login-throttle.service.js';
@@ -46,8 +46,22 @@ export class LoginInteractionController {
   ) {}
 
   @Get(':uid')
-  async loginForm(@Param('uid') uid: string, @Res() res: Response): Promise<void> {
-    await this.guardInteraction(uid, res);
+  async loginForm(@Param('uid') uid: string, @Req() req: Request, @Res() res: Response): Promise<void> {
+    const interaction = await this.guardInteraction(uid, res);
+
+    // SSO. Clients that want offline_access must send prompt=consent, which
+    // makes oidc-provider raise the consent prompt on EVERY authorization —
+    // so a returning user with a live IdP session would be sent to this form
+    // again just to approve scopes we never show a UI for. When the session
+    // is already authenticated and only consent is outstanding, approve it
+    // silently; the user only types a password when login is really required
+    // (first client, prompt=login, max_age elapsed, session revoked).
+    const accountId = await this.ssoAccountFor(interaction);
+    if (accountId) {
+      await this.finishLogin(req, res, accountId, 'sso');
+      return;
+    }
+
     res.type('html').status(200).send(this.page(uid, null, null));
   }
 
@@ -126,20 +140,62 @@ export class LoginInteractionController {
 
   // ─── helpers ───────────────────────────────────────────────
 
-  private async guardInteraction(uid: string, res: Response): Promise<void> {
+  private async guardInteraction(uid: string, res: Response): Promise<Interaction> {
     const interaction = await this.provider.Interaction.find(uid).catch(() => undefined);
     if (!interaction) {
       res.status(404).send('interaction not found or expired');
       throw new NotFoundException();
     }
+    return interaction;
   }
 
-  private async finishLogin(req: Request, res: Response, accountId: string): Promise<void> {
+  /**
+   * The account a silent SSO approval may proceed for, or null when the user
+   * must see the login form.
+   *
+   * The interaction already carries the browser's authenticated session (the
+   * provider snapshots `session` when it starts the interaction), and
+   * `prompt.name === 'consent'` means every LOGIN check passed: session
+   * present, no prompt=login, no max_age expiry, id_token_hint matching. So
+   * consent is all that is left. We still re-check the session ourselves —
+   * the snapshot can outlive a revocation by a few seconds — and confirm the
+   * user is still active, because a disabled account must not get new tokens
+   * just because its session row is still around.
+   *
+   * Only `consent_prompt` is auto-approved: that reason means "nobody has
+   * approved these scopes yet", which for an internal IdP with no consent UI
+   * is always the case. Any OTHER reason is a deliberate security prompt
+   * (e.g. `native_client_prompt` for native clients) and must show the form.
+   */
+  private async ssoAccountFor(interaction: Interaction): Promise<string | null> {
+    const snapshot = interaction.session;
+    if (!snapshot?.accountId || !snapshot.uid) return null;
+
+    const prompt = interaction.prompt;
+    if (prompt?.name !== 'consent') return null;
+    const reasons = prompt.reasons ?? [];
+    if (reasons.length === 0 || reasons.some((r) => r !== 'consent_prompt')) return null;
+
+    const session = await this.provider.Session.findByUid(snapshot.uid).catch(() => undefined);
+    if (!session || session.accountId !== snapshot.accountId) return null;
+
+    const user = await this.usersService.userGetById(snapshot.accountId).catch(() => null);
+    if (!user || user.status !== 'active') return null;
+
+    return snapshot.accountId;
+  }
+
+  private async finishLogin(
+    req: Request,
+    res: Response,
+    accountId: string,
+    mode: 'credentials' | 'sso' = 'credentials',
+  ): Promise<void> {
     void this.securityEvents.record({
       type: 'login_succeeded',
       userId: accountId,
       ip: req.ip,
-      detail: { userAgent: req.headers['user-agent'] ?? null },
+      detail: { userAgent: req.headers['user-agent'] ?? null, ...(mode === 'sso' ? { sso: true } : {}) },
     });
 
     // With the consent prompt removed (internal IdP), the login interaction
