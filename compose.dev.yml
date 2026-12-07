@@ -112,55 +112,57 @@ services:
   #     (its own loopback) → host.docker.internal via the host-gateway below.
   # If the IdP ever moves into this compose file, set
   # IDP_INTERNAL_ISSUER=http://idp:3000 — nothing else changes.
-  hr-portal:
-    build:
-      context: .
-      dockerfile: apps/hr-portal-next/Dockerfile
-    restart: unless-stopped
-    ports:
-      - '4100:4100'
-    environment:
-      PORT: '4100'
-      IDP_ISSUER: ${IDP_ISSUER:-http://localhost:3000}
-      IDP_INTERNAL_ISSUER: ${IDP_INTERNAL_ISSUER:-http://host.docker.internal:3000}
-      IDP_RESOURCE: ${IDP_RESOURCE:-http://localhost:3000/rs/hr}
-      OIDC_CLIENT_ID: ${HR_OIDC_CLIENT_ID:-hr-portal}
-      OIDC_CLIENT_SECRET: ${HR_CLIENT_SECRET:-hr-secret}
-      OIDC_REDIRECT_URI: ${HR_REDIRECT_URI:-http://localhost:4100/api/auth/callback}
-    extra_hosts:
-      - 'host.docker.internal:host-gateway'
-    healthcheck:
-      test: ['CMD', 'wget', '-qO-', 'http://localhost:4100/']
-      interval: 15s
-      timeout: 5s
-      retries: 5
-      start_period: 10s
+
+  # hr-portal:
+  #   build:
+  #     context: .
+  #     dockerfile: apps/hr-portal-next/Dockerfile
+  #   restart: unless-stopped
+  #   ports:
+  #     - '4100:4100'
+  #   environment:
+  #     PORT: '4100'
+  #     IDP_ISSUER: ${IDP_ISSUER:-http://localhost:3000}
+  #     IDP_INTERNAL_ISSUER: ${IDP_INTERNAL_ISSUER:-http://host.docker.internal:3000}
+  #     IDP_RESOURCE: ${IDP_RESOURCE:-http://localhost:3000/rs/hr}
+  #     OIDC_CLIENT_ID: ${HR_OIDC_CLIENT_ID:-hr-portal}
+  #     OIDC_CLIENT_SECRET: ${HR_CLIENT_SECRET:-hr-secret}
+  #     OIDC_REDIRECT_URI: ${HR_REDIRECT_URI:-http://localhost:4100/api/auth/callback}
+  #   extra_hosts:
+  #     - 'host.docker.internal:host-gateway'
+  #   healthcheck:
+  #     test: ['CMD', 'wget', '-qO-', 'http://localhost:4100/']
+  #     interval: 15s
+  #     timeout: 5s
+  #     retries: 5
+  #     start_period: 10s
 
   # Second dummy Next.js client (apps/sales-portal) — an hr-portal clone
   # against the sales namespace, so the IdP has two independent test clients
   # running at once (sessions page shows both clients' badges). Same URL
   # split as hr-portal above: browser sees localhost, server-side calls go
+
   # through host.docker.internal.
-  sales-portal:
-    build:
-      context: .
-      dockerfile: apps/sales-portal/Dockerfile
-    restart: unless-stopped
-    ports:
-      - '4200:4200'
-    environment:
-      PORT: '4200'
-      IDP_ISSUER: ${IDP_ISSUER:-http://localhost:3000}
-      IDP_INTERNAL_ISSUER: ${IDP_INTERNAL_ISSUER:-http://host.docker.internal:3000}
-      IDP_RESOURCE: ${IDP_RESOURCE:-http://localhost:3000/rs/sales}
-      OIDC_CLIENT_ID: ${SALES_OIDC_CLIENT_ID:-sales-portal}
-      OIDC_CLIENT_SECRET: ${SALES_CLIENT_SECRET:-sales-secret}
-      OIDC_REDIRECT_URI: ${SALES_REDIRECT_URI:-http://localhost:4200/api/auth/callback}
-    extra_hosts:
-      - 'host.docker.internal:host-gateway'
-    healthcheck:
-      test: ['CMD', 'wget', '-qO-', 'http://localhost:4200/']
-      interval: 15s
-      timeout: 5s
-      retries: 5
-      start_period: 10s
+  # sales-portal:
+  #   build:
+  #     context: .
+  #     dockerfile: apps/sales-portal/Dockerfile
+  #   restart: unless-stopped
+  #   ports:
+  #     - '4200:4200'
+  #   environment:
+  #     PORT: '4200'
+  #     IDP_ISSUER: ${IDP_ISSUER:-http://localhost:3000}
+  #     IDP_INTERNAL_ISSUER: ${IDP_INTERNAL_ISSUER:-http://host.docker.internal:3000}
+  #     IDP_RESOURCE: ${IDP_RESOURCE:-http://localhost:3000/rs/sales}
+  #     OIDC_CLIENT_ID: ${SALES_OIDC_CLIENT_ID:-sales-portal}
+  #     OIDC_CLIENT_SECRET: ${SALES_CLIENT_SECRET:-sales-secret}
+  #     OIDC_REDIRECT_URI: ${SALES_REDIRECT_URI:-http://localhost:4200/api/auth/callback}
+  #   extra_hosts:
+  #     - 'host.docker.internal:host-gateway'
+  #   healthcheck:
+  #     test: ['CMD', 'wget', '-qO-', 'http://localhost:4200/']
+  #     interval: 15s
+  #     timeout: 5s
+  #     retries: 5
+  #     start_period: 10s
