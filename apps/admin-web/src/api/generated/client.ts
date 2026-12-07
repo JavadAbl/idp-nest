@@ -118,6 +118,9 @@ export const generatedApi = {
   ScopeController_scopeCreate: async (body?: unknown) => {    
     return request(`POST`, `/Scopes`, body);
   },
+  ScopeController_scopeNamespaces: async () => {    
+    return request(`GET`, `/Scopes/namespaces`);
+  },
   ScopeController_scopeGetOne: async (params: { id: string }) => {    
     return request(`GET`, `/Scopes/${encodeURIComponent(params.id)}`);
   },

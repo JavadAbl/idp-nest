@@ -181,6 +181,18 @@ describe('Claim scopes (e2e)', () => {
       });
     expect(client.status).toBe(201);
 
+    // namespaces endpoint: union of client namespaces + catalog services,
+    // tagged with origin (sales/hr come from the seeded clients AND catalog)
+    const namespaces = await request(app.getHttpServer())
+      .get('/api/Scopes/namespaces')
+      .set('authorization', `Bearer ${adminToken}`);
+    expect(namespaces.status).toBe(200);
+    const ns = namespaces.body as Array<{ service: string; clients: string[]; inCatalog: boolean }>;
+    const salesNs = ns.find((x) => x.service === 'sales');
+    expect(salesNs).toMatchObject({ clients: ['sales-portal'], inCatalog: true });
+    // the throwaway client's namespace exists too (client origin, no catalog)
+    expect(ns.find((x) => x.service === 'e2e-scoped-ns')).toMatchObject({ clients: ['e2e-scoped-client'], inCatalog: false });
+
     const delBound = await request(app.getHttpServer())
       .delete(`/api/Scopes/${scope.id}`)
       .set('authorization', `Bearer ${adminToken}`);

@@ -43,8 +43,38 @@ export class ScopesService {
     }));
   }
 
-  async scopeGetOne(id: string): Promise<ScopeDto> {
-    const s = await this.prisma.scope.findUnique({
+  /**
+   * Every known service namespace — clients' serviceNamespace ∪ the claim
+   * catalog's services — for the console's scope pickers. A namespace may
+   * exist in one, the other, or both; `clients`/`catalog` say where it came
+   * from so the dropdown can hint it (e.g. a client registered but its
+   * catalog still empty).
+   */
+  async scopeNamespaces(): Promise<Array<{ service: string; clients: string[]; inCatalog: boolean }>> {
+    const [clients, catalog] = await Promise.all([
+      this.prisma.oidcClient.findMany({ select: { serviceNamespace: true, clientId: true }, orderBy: { serviceNamespace: 'asc' } }),
+      this.prisma.claimCatalogEntry.findMany({
+        where: { status: 'approved' },
+        select: { service: true },
+        distinct: ['service'],
+        orderBy: { service: 'asc' },
+      }),
+    ]);
+    const byService = new Map<string, { service: string; clients: string[]; inCatalog: boolean }>();
+    for (const c of clients) {
+      const entry = byService.get(c.serviceNamespace) ?? { service: c.serviceNamespace, clients: [], inCatalog: false };
+      entry.clients.push(c.clientId);
+      byService.set(c.serviceNamespace, entry);
+    }
+    for (const { service } of catalog) {
+      const entry = byService.get(service) ?? { service, clients: [], inCatalog: false };
+      entry.inCatalog = true;
+      byService.set(service, entry);
+    }
+    return [...byService.values()].sort((a, b) => a.service.localeCompare(b.service));
+  }
+
+  async scopeGetOne(id: string): Promise<ScopeDto> {    const s = await this.prisma.scope.findUnique({
       where: { id },
       include: { services: true, clients: { select: { clientId: true } } },
     });

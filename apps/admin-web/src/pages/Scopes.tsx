@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api, type ScopeView } from '../api/client.js';
+import { api, type NamespaceView, type ScopeView } from '../api/client.js';
+import { NamespacePicker } from '../components/NamespacePicker.js';
 import { useToast } from '../components/Toasts.js';
 
 /**
@@ -10,20 +11,23 @@ import { useToast } from '../components/Toasts.js';
  */
 export function ScopesPage() {
   const [scopes, setScopes] = useState<ScopeView[]>([]);
+  const [namespaces, setNamespaces] = useState<NamespaceView[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const { toast } = useToast();
 
   const [showCreate, setShowCreate] = useState(false);
-  const [form, setForm] = useState({ name: '', description: '', services: '' });
+  const [form, setForm] = useState({ name: '', description: '', services: [] as string[] });
   const [formError, setFormError] = useState<string | null>(null);
 
   const [editing, setEditing] = useState<ScopeView | null>(null);
-  const [editForm, setEditForm] = useState({ name: '', description: '', services: '' });
+  const [editForm, setEditForm] = useState({ name: '', description: '', services: [] as string[] });
 
   const load = useCallback(async () => {
     try {
-      setScopes(await api.scopes());
+      const [scs, nss] = await Promise.all([api.scopes(), api.scopeNamespaces()]);
+      setScopes(scs);
+      setNamespaces(nss);
     } catch (err) {
       setError((err as Error).message);
     }
@@ -33,25 +37,24 @@ export function ScopesPage() {
     void load();
   }, [load]);
 
-  function parseServices(raw: string): string[] | null {
-    const parts = raw.split(/[,\s]+/).map((s) => s.trim()).filter(Boolean);
-    if (parts.length === 0) return null;
-    const bad = parts.find((s) => !/^[a-z0-9-]{2,50}$/.test(s) || s.includes('.'));
-    return bad ? null : [...new Set(parts)];
+  /** The picker only emits bare lowercase namespaces; still guard — the
+   * server rejects dotted/short shapes with a 400 and we prefer the inline
+   * message over the round-trip. */
+  function validServices(services: string[]): boolean {
+    return services.length > 0 && services.every((s) => /^[a-z0-9-]{2,50}$/.test(s));
   }
 
   async function createScope() {
     setFormError(null);
     const name = form.name.trim();
     if (!/^[a-z0-9-]{2,50}$/.test(name)) { setFormError('scope name: 2-50 chars, lowercase letters/digits/dashes'); return; }
-    const services = parseServices(form.services);
-    if (!services) { setFormError('services: one or more bare namespaces, comma/space separated (e.g. hr, sales)'); return; }
+    if (!validServices(form.services)) { setFormError('pick at least one service namespace'); return; }
 
     setBusy(true);
     try {
-      await api.createScope({ name, description: form.description.trim() || undefined, services });
+      await api.createScope({ name, description: form.description.trim() || undefined, services: form.services });
       toast(`scope '${name}' created`, 'ok');
-      setForm({ name: '', description: '', services: '' });
+      setForm({ name: '', description: '', services: [] });
       setShowCreate(false);
       await load();
     } catch (err) {
@@ -63,14 +66,13 @@ export function ScopesPage() {
 
   async function saveEdit() {
     if (!editing) return;
-    const services = parseServices(editForm.services);
-    if (!services) { toast('services: one or more bare namespaces (e.g. hr, sales)', 'error'); return; }
+    if (!validServices(editForm.services)) { toast('pick at least one service namespace', 'error'); return; }
     setBusy(true);
     try {
       await api.updateScope(editing.id, {
         name: editForm.name.trim(),
         description: editForm.description.trim() || null,
-        services,
+        services: editForm.services,
       });
       toast(`scope '${editing.name}' updated — new tokens follow immediately`, 'ok');
       setEditing(null);
@@ -125,18 +127,21 @@ export function ScopesPage() {
                 <div className="label pb-1"><span className="label-text">Name *</span></div>
                 <input className="input input-bordered input-sm w-full" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="hr" autoComplete="off" />
               </label>
-              <label className="form-control w-full">
-                <div className="label pb-1"><span className="label-text">Service namespaces * (comma/space separated)</span></div>
-                <input className="input input-bordered input-sm w-full" value={form.services} onChange={(e) => setForm({ ...form, services: e.target.value })} placeholder="hr, sales" autoComplete="off" />
-              </label>
             </div>
+            <NamespacePicker
+              namespaces={namespaces}
+              selected={form.services}
+              onChange={(services) => setForm({ ...form, services })}
+              label="Service namespaces *"
+              invalid={!!formError && form.services.length === 0}
+            />
             <label className="form-control w-full">
               <div className="label pb-1"><span className="label-text">Description</span></div>
               <input className="input input-bordered input-sm w-full" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder="HR portal claims (hr.* only)" autoComplete="off" />
             </label>
             {formError && <p className="error" role="alert">{formError}</p>}
             <div>
-              <button type="submit" className="btn btn-primary btn-sm" disabled={busy || !form.name.trim() || !form.services.trim()}>
+              <button type="submit" className="btn btn-primary btn-sm" disabled={busy || !form.name.trim() || form.services.length === 0}>
                 Create scope
               </button>
             </div>
@@ -170,7 +175,7 @@ export function ScopesPage() {
                 <td><span className="hint">{s.description ?? '—'}</span></td>
                 <td>
                   <div className="flex gap-1">
-                    <button className="btn btn-ghost btn-xs" onClick={() => { setEditing(s); setEditForm({ name: s.name, description: s.description ?? '', services: s.services.join(', ') }); }}>edit</button>
+                    <button className="btn btn-ghost btn-xs" onClick={() => { setEditing(s); setEditForm({ name: s.name, description: s.description ?? '', services: [...s.services] }); }}>edit</button>
                     <button className="btn btn-ghost btn-xs text-error" disabled={busy} onClick={() => void remove(s)}>delete</button>
                   </div>
                 </td>
@@ -188,16 +193,16 @@ export function ScopesPage() {
               <code className="kbd kbd-sm">{editing.name}</code>
               <button className="btn btn-ghost btn-xs" onClick={() => setEditing(null)}>close</button>
             </h3>
-            <div className="grid sm:grid-cols-2 gap-3">
-              <label className="form-control w-full">
-                <div className="label pb-1"><span className="label-text">Name</span></div>
-                <input className="input input-bordered input-sm w-full" value={editForm.name} onChange={(e) => setEditForm({ ...editForm, name: e.target.value })} />
-              </label>
-              <label className="form-control w-full">
-                <div className="label pb-1"><span className="label-text">Service namespaces</span></div>
-                <input className="input input-bordered input-sm w-full" value={editForm.services} onChange={(e) => setEditForm({ ...editForm, services: e.target.value })} />
-              </label>
-            </div>
+            <label className="form-control w-full">
+              <div className="label pb-1"><span className="label-text">Name</span></div>
+              <input className="input input-bordered input-sm w-full" value={editForm.name} onChange={(e) => setEditForm({ ...editForm, name: e.target.value })} />
+            </label>
+            <NamespacePicker
+              namespaces={namespaces}
+              selected={editForm.services}
+              onChange={(services) => setEditForm({ ...editForm, services })}
+              label="Service namespaces"
+            />
             <label className="form-control w-full">
               <div className="label pb-1"><span className="label-text">Description</span></div>
               <input className="input input-bordered input-sm w-full" value={editForm.description} onChange={(e) => setEditForm({ ...editForm, description: e.target.value })} />

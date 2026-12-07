@@ -625,6 +625,21 @@
         ]
       }
     },
+    "/api/Scopes/namespaces": {
+      "get": {
+        "operationId": "ScopeController_scopeNamespaces",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Every known service namespace (clients ∪ claim catalog) for the console pickers",
+        "tags": [
+          "Scopes"
+        ]
+      }
+    },
     "/api/Scopes/{id}": {
       "get": {
         "operationId": "ScopeController_scopeGetOne",

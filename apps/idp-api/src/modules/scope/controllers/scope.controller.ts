@@ -24,6 +24,13 @@ export class ScopeController {
     return this.scopesService.scopeGetMany();
   }
 
+  // BEFORE @Get(':id') — 'namespaces' would otherwise be read as an id
+  @Get('namespaces')
+  @ApiOperation({ summary: 'Every known service namespace (clients ∪ claim catalog) for the console pickers' })
+  async scopeNamespaces() {
+    return this.scopesService.scopeNamespaces();
+  }
+
   @Get(':id')
   @ApiOperation({ summary: 'One scope' })
   async scopeGetOne(@Param('id') id: string) {

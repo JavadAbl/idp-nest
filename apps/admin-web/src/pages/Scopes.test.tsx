@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 
 const apiMock = vi.hoisted(() => ({
   scopes: vi.fn(),
+  scopeNamespaces: vi.fn(),
   createScope: vi.fn(),
   updateScope: vi.fn(),
   deleteScope: vi.fn(),
@@ -12,7 +13,7 @@ vi.mock('../api/client.js', () => ({ api: apiMock }));
 
 import { ScopesPage } from './Scopes.js';
 import { ToastProvider } from '../components/Toasts.js';
-import type { ScopeView } from '../api/client.js';
+import type { NamespaceView, ScopeView } from '../api/client.js';
 
 const HR_SCOPE: ScopeView = {
   id: 'scope-1',
@@ -31,9 +32,16 @@ function renderPage() {
   );
 }
 
+const NAMESPACES: NamespaceView[] = [
+  { service: 'hr', clients: ['hr-portal'], inCatalog: true },
+  { service: 'sales', clients: ['sales-portal'], inCatalog: true },
+  { service: 'inventory', clients: [], inCatalog: true },
+];
+
 beforeEach(() => {
   vi.clearAllMocks();
   apiMock.scopes.mockResolvedValue([HR_SCOPE]);
+  apiMock.scopeNamespaces.mockResolvedValue(NAMESPACES);
 });
 
 describe('ScopesPage', () => {
@@ -54,7 +62,12 @@ describe('ScopesPage', () => {
 
     await userEvent.click(await screen.findByRole('button', { name: '+ Create scope' }));
     await userEvent.type(screen.getByLabelText(/^Name \*/), 'sales');
-    await userEvent.type(screen.getByLabelText(/Service namespaces/), 'sales, reports');
+
+    // open the namespace picker and select two known namespaces
+    await userEvent.click(screen.getByRole('button', { name: '▸ pick from known namespaces' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: /sales/ }));
+    await userEvent.click(screen.getByRole('checkbox', { name: /inventory/ }));
+
     await userEvent.type(screen.getByLabelText('Description'), 'Sales bundle');
     await userEvent.click(screen.getByRole('button', { name: 'Create scope' }));
 
@@ -62,21 +75,47 @@ describe('ScopesPage', () => {
       expect(apiMock.createScope).toHaveBeenCalledWith({
         name: 'sales',
         description: 'Sales bundle',
-        services: ['sales', 'reports'],
+        services: ['inventory', 'sales'],
       }),
     );
   });
 
-  it('rejects dotted (non-bare) service namespaces client-side', async () => {
+  it('adds an unknown namespace via the free-text filter + Add button', async () => {
+    renderPage();
+
+    await userEvent.click(await screen.findByRole('button', { name: '+ Create scope' }));
+    await userEvent.type(screen.getByLabelText(/^Name \*/), 'reports');
+    await userEvent.click(screen.getByRole('button', { name: '▸ pick from known namespaces' }));
+    await userEvent.type(screen.getByLabelText('filter or add namespace'), 'reports');
+    await userEvent.click(screen.getByRole('button', { name: 'Add' }));
+
+    // custom entry shown as a badge, flagged as not yet known to the IdP
+    expect(await screen.findByText(/custom: reports/)).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Create scope' }));
+    await waitFor(() =>
+      expect(apiMock.createScope).toHaveBeenCalledWith({
+        name: 'reports',
+        services: ['reports'],
+      }),
+    );
+  });
+
+  it('cannot create a scope with no namespaces selected (button disabled)', async () => {
     renderPage();
 
     await userEvent.click(await screen.findByRole('button', { name: '+ Create scope' }));
     await userEvent.type(screen.getByLabelText(/^Name \*/), 'sales');
-    await userEvent.type(screen.getByLabelText(/Service namespaces/), 'sales.deals');
-    await userEvent.click(screen.getByRole('button', { name: 'Create scope' }));
 
-    expect(await screen.findByRole('alert')).toHaveTextContent(/bare namespaces/i);
+    // disabled until at least one namespace is picked — no alert needed
+    const create = screen.getByRole('button', { name: 'Create scope' });
+    expect(create).toBeDisabled();
     expect(apiMock.createScope).not.toHaveBeenCalled();
+
+    // picking one enables it
+    await userEvent.click(screen.getByRole('button', { name: '▸ pick from known namespaces' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: /hr/ }));
+    expect(create).toBeEnabled();
   });
 
   it('edits a scope: services replaced via PATCH', async () => {
@@ -84,16 +123,16 @@ describe('ScopesPage', () => {
     renderPage();
 
     await userEvent.click(await screen.findByRole('button', { name: 'edit' }));
-    const services = screen.getByLabelText(/Service namespaces/);
-    await userEvent.clear(services);
-    await userEvent.type(services, 'hr, payroll');
+    await userEvent.click(screen.getByRole('button', { name: '▸ pick from known namespaces' }));
+    // hr already selected (badge) — add inventory
+    await userEvent.click(screen.getByRole('checkbox', { name: /inventory/ }));
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     await waitFor(() =>
       expect(apiMock.updateScope).toHaveBeenCalledWith('scope-1', {
         name: 'hr',
         description: 'HR portal claims (hr.* only)',
-        services: ['hr', 'payroll'],
+        services: ['hr', 'inventory'],
       }),
     );
   });

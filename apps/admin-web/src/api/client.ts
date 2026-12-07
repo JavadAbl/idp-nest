@@ -113,6 +113,13 @@ export interface OidcClientView {
   createdAt: string;
 }
 
+/** A service namespace known to the IdP (client namespaces ∪ catalog services). */
+export interface NamespaceView {
+  service: string;
+  clients: string[];
+  inCatalog: boolean;
+}
+
 /** Claim scope: a named bundle of service namespaces gating a client's tokens. */
 export interface ScopeView {
   id: string;
@@ -285,6 +292,7 @@ export const api = {
   // claim scopes (AdminGuard: idp.admin.clients) — a scope bundles service
   // namespaces and gates which claims travel in a bound client's tokens
   scopes: () => request<ScopeView[]>('GET', '/Scopes'),
+  scopeNamespaces: () => request<NamespaceView[]>('GET', '/Scopes/namespaces'),
   createScope: (payload: { name: string; description?: string; services: string[] }) =>
     request<ScopeView>('POST', '/Scopes', payload),
   updateScope: (id: string, payload: { name?: string; description?: string | null; services?: string[] }) =>

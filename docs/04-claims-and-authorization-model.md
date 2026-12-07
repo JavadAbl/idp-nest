@@ -240,4 +240,8 @@ issued tokens die with their exp/sid as before.
 
 Admin surface: `GET/POST/PATCH/DELETE /api/Scopes` (guarded by
 `idp.admin.clients`) + `scopeId` on client create/update; the console has a
-Scopes page and a scope picker on the Clients page.
+Scopes page and a scope picker on the Clients page. `GET /api/Scopes/namespaces`
+returns every known service namespace (clients' serviceNamespace ∪ the claim
+catalog's services, tagged with origin) — the Scopes page's multi-select
+picks from it, with free-text add for namespaces nothing has registered yet
+(fail-closed still holds: an unknown namespace releases no claims).
