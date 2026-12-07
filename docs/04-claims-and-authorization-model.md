@@ -211,3 +211,33 @@ export class ClaimsGuard implements CanActivate {
 ## Propagation of grant changes
 
 Admin edits grants → the user's **next token refresh** (≤ access-token TTL, 5–10 min) picks up the new claims; the `iam.user.claims.updated` event lets services flush cached profiles within seconds. Revocation semantics (immediate kill) are covered in [05](./05-sessions-tokens-and-revocation.md).
+
+
+## Scope gate (client token claims)
+
+A claim's journey into an access token now passes TWO gates (implemented
+2026-12-07, docs/06 models `Scope` / `ScopeService` / `OidcClient.scopeId`):
+
+1. **Resource namespace** (existing): the token's `aud` (`<issuer>/rs/<ns>`)
+   only ever carries grants inside `<ns>.*` — the audience filter in
+   `claims.service.ts claimsGetForUser`.
+2. **Client scope** (new): the CLIENT that requested the token must be bound
+   to a scope whose `services` include that namespace. Fail-closed on both
+   ends: no scope bound ⇒ no claims at all; a scope without the namespace ⇒
+   no claims for it, whatever the user holds.
+
+Worked example — the seeded dev data:
+
+- scope `hr` (services: `hr`) ⇐ bound to client `hr-portal`
+- scope `sales` (services: `sales`) ⇐ bound to client `sales-portal`
+- user `jdoe` holds grants `hr`, `sales` (both namespaces)
+
+Then: an hr-portal token for `/rs/hr` carries `['hr', …hr.* grants]`; an
+hr-portal token for `/rs/sales` carries NOTHING (scope gate); a
+sales-portal token for `/rs/sales` carries `['sales', …]`. Removing a
+service from a scope (or rebinding the client) applies to the NEXT token —
+issued tokens die with their exp/sid as before.
+
+Admin surface: `GET/POST/PATCH/DELETE /api/Scopes` (guarded by
+`idp.admin.clients`) + `scopeId` on client create/update; the console has a
+Scopes page and a scope picker on the Clients page.

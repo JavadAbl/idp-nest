@@ -32,6 +32,12 @@ export class ClientDto {
   serviceNamespace: string;
 
   @Expose()
+  scopeId: string | null;
+
+  @Expose()
+  scopeName: string | null;
+
+  @Expose()
   createdAt: Date;
 }
 

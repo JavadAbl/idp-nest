@@ -1,6 +1,7 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { randomBytes } from 'node:crypto';
 import { ClientRepository } from '../repositories/client.repository.js';
+import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.js';
 
 /**
  * OIDC client administration (docs/06): the IdP admin decides which
@@ -11,10 +12,25 @@ import { ClientRepository } from '../repositories/client.repository.js';
  */
 @Injectable()
 export class ClientsService {
-  constructor(private readonly clientRep: ClientRepository) {}
+  constructor(
+    private readonly clientRep: ClientRepository,
+    private readonly prisma: PrismaProvider,
+  ) {}
 
   async clientGetMany() {
-    return this.clientRep.findMany({ orderBy: { createdAt: 'asc' } }).then(({ items }) => items);
+    // scope joined for the console's scope picker (name next to the FK)
+    return this.prisma.oidcClient.findMany({
+      orderBy: { createdAt: 'asc' },
+      include: { scope: { select: { name: true } } },
+    });
+  }
+
+  /** A scope binding must reference an existing scope row (BadRequest, not
+   *  500, when the console sends a stale/typo'd id). */
+  private async assertScopeExists(scopeId: string | null | undefined): Promise<void> {
+    if (scopeId === undefined || scopeId === null) return;
+    const scope = await this.prisma.scope.findUnique({ where: { id: scopeId }, select: { id: true } });
+    if (!scope) throw new BadRequestException(`scope ${scopeId} not found`);
   }
 
   async clientCreate(payload: {
@@ -23,7 +39,9 @@ export class ClientsService {
     serviceNamespace: string;
     redirectUris: string[];
     postLogoutRedirectUris?: string[];
+    scopeId?: string | null;
   }) {
+    await this.assertScopeExists(payload.scopeId);
     await this.clientRep.checkDuplicateBy({ where: { clientId: payload.clientId } }, 'clientId', payload.clientId);
     await this.clientRep.checkDuplicateBy(
       { where: { serviceNamespace: payload.serviceNamespace } },
@@ -39,6 +57,7 @@ export class ClientsService {
         redirectUris: JSON.stringify(payload.redirectUris),
         postLogoutRedirectUris: JSON.stringify(payload.postLogoutRedirectUris ?? []),
         serviceNamespace: payload.serviceNamespace,
+        scopeId: payload.scopeId ?? null,
       },
     });
   }
@@ -54,8 +73,14 @@ export class ClientsService {
 
   async clientUpdate(
     id: string,
-    payload: { clientName?: string; redirectUris?: string[]; postLogoutRedirectUris?: string[] },
+    payload: {
+      clientName?: string;
+      redirectUris?: string[];
+      postLogoutRedirectUris?: string[];
+      scopeId?: string | null;
+    },
   ) {
+    await this.assertScopeExists(payload.scopeId);
     const client = await this.clientRep.findUnique({ where: { id } });
     if (!client) throw new NotFoundException(`client ${id} not found`);
     return this.clientRep.update({
@@ -66,6 +91,8 @@ export class ClientsService {
         ...(payload.postLogoutRedirectUris && {
           postLogoutRedirectUris: JSON.stringify(payload.postLogoutRedirectUris),
         }),
+        // scopeId may be explicitly null (unbind) — spread only when the key exists
+        ...(payload.scopeId !== undefined && { scopeId: payload.scopeId }),
       },
     });
   }

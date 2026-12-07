@@ -4,6 +4,9 @@
 // catalog sync). The IdP admin is NOT seeded — it is an env-defined
 // identity (IDP_ADMIN_USERNAME/_PASSWORD) validated by /api/auth/admin-token,
 // with no User row in the DB.
+//
+// Scopes: each demo client gets a same-named scope bound to its service
+// namespace, so its tokens carry exactly that namespace's claims.
 import { PrismaBetterSqlite3 } from '@prisma/adapter-better-sqlite3';
 import { PrismaClient } from '../src/common/infrastructure/database/generated/prisma/client.js';
 
@@ -19,9 +22,28 @@ const DEMO_CATALOG = [
   { key: 'hr.employees.update', title: 'Update employee records' },
 ];
 
+/** Upsert a claim scope and bind it to its service namespaces (docs/06). */
+async function seedScope(name: string, description: string, services: string[]) {
+  const scope = await prisma.scope.upsert({
+    where: { name },
+    update: { description },
+    create: { name, description },
+  });
+  for (const service of services) {
+    await prisma.scopeService.upsert({
+      where: { scopeId_service: { scopeId: scope.id, service } },
+      update: {},
+      create: { scopeId: scope.id, service },
+    });
+  }
+  console.log(`✅ scope '${name}' (services: ${services.join(', ')})`);
+  return scope;
+}
+
 async function seedSalesClient() {
   const clientId = 'sales-portal';
   const clientSecret = process.env.SALES_CLIENT_SECRET ?? 'sales-secret';
+  const scope = await seedScope('sales', 'Sales portal claims (sales.* only)', ['sales']);
 
   // Upsert rather than skip-if-exists: redirect URIs drift between releases,
   // and a stale row rejects logins with invalid_redirect_uri even though this
@@ -47,9 +69,11 @@ async function seedSalesClient() {
       redirectUris,
       postLogoutRedirectUris,
       serviceNamespace: 'sales',
+      scopeId: scope.id,
     },
   });
-  console.log(`✅ sales OIDC client: '${clientId}' (namespace: sales, callbacks: ${redirectUris})`);
+  await prisma.oidcClient.updateMany({ where: { clientId }, data: { scopeId: scope.id } });
+  console.log(`✅ sales OIDC client: '${clientId}' (namespace: sales, scope: sales, callbacks: ${redirectUris})`);
 }
 
 /** Second demo client (docs/09 DoD: "seed data for a second demo client") —
@@ -57,6 +81,7 @@ async function seedSalesClient() {
 async function seedHrClient() {
   const clientId = 'hr-portal';
   const clientSecret = process.env.HR_CLIENT_SECRET ?? 'hr-secret';
+  const scope = await seedScope('hr', 'HR portal claims (hr.* only)', ['hr']);
 
   // two callbacks: the plain hr-portal landing route and the Next.js
   // dummy client (apps/hr-portal-next) — same client, two app shells
@@ -81,9 +106,11 @@ async function seedHrClient() {
       redirectUris,
       postLogoutRedirectUris,
       serviceNamespace: 'hr',
+      scopeId: scope.id,
     },
   });
-  console.log(`✅ hr OIDC client: '${clientId}' (namespace: hr, callbacks: ${redirectUris})`);
+  await prisma.oidcClient.updateMany({ where: { clientId }, data: { scopeId: scope.id } });
+  console.log(`✅ hr OIDC client: '${clientId}' (namespace: hr, scope: hr, callbacks: ${redirectUris})`);
 }
 
 async function seedCatalog() {

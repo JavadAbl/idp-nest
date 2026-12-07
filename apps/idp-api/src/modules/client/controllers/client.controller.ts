@@ -27,7 +27,16 @@ export class ClientController {
     const clients = await this.clientsService.clientGetMany();
     // strip the secret column before serialization; ClientDto marks it @Exclude
     return clients.map((c) =>
-      plainToInstance(ClientDto, { ...c, redirectUris: JSON.parse(c.redirectUris), postLogoutRedirectUris: JSON.parse(c.postLogoutRedirectUris) }, { excludeExtraneousValues: true }),
+      plainToInstance(
+        ClientDto,
+        {
+          ...c,
+          scopeName: c.scope?.name ?? null,
+          redirectUris: JSON.parse(c.redirectUris),
+          postLogoutRedirectUris: JSON.parse(c.postLogoutRedirectUris),
+        },
+        { excludeExtraneousValues: true },
+      ),
     );
   }
 

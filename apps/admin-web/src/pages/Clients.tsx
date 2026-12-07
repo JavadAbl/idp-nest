@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api, type ClientSecretView, type OidcClientView } from '../api/client.js';
+import { api, type ClientSecretView, type OidcClientView, type ScopeView } from '../api/client.js';
 import { useToast } from '../components/Toasts.js';
 
 /**
@@ -10,6 +10,7 @@ import { useToast } from '../components/Toasts.js';
  */
 export function ClientsPage() {
   const [clients, setClients] = useState<OidcClientView[]>([]);
+  const [scopes, setScopes] = useState<ScopeView[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const { toast } = useToast();
@@ -19,16 +20,18 @@ export function ClientsPage() {
 
   // create form
   const [showCreate, setShowCreate] = useState(false);
-  const [form, setForm] = useState({ clientId: '', clientName: '', serviceNamespace: '', redirectUris: '' });
+  const [form, setForm] = useState({ clientId: '', clientName: '', serviceNamespace: '', redirectUris: '', scopeId: '' });
   const [formError, setFormError] = useState<string | null>(null);
 
   // edit drawer
   const [editing, setEditing] = useState<OidcClientView | null>(null);
-  const [editForm, setEditForm] = useState({ clientName: '', redirectUris: '' });
+  const [editForm, setEditForm] = useState({ clientName: '', redirectUris: '', scopeId: '' });
 
   const load = useCallback(async () => {
     try {
-      setClients(await api.clients());
+      const [cs, scs] = await Promise.all([api.clients(), api.scopes()]);
+      setClients(cs);
+      setScopes(scs);
     } catch (err) {
       setError((err as Error).message);
     }
@@ -61,10 +64,11 @@ export function ClientsPage() {
         clientName: form.clientName.trim(),
         serviceNamespace: form.serviceNamespace.trim(),
         redirectUris: uris,
+        ...(form.scopeId ? { scopeId: form.scopeId } : {}),
       });
       setSecret(created); // one-time reveal
       toast(`client '${created.clientId}' registered — copy the secret now, it won't be shown again`, 'ok');
-      setForm({ clientId: '', clientName: '', serviceNamespace: '', redirectUris: '' });
+      setForm({ clientId: '', clientName: '', serviceNamespace: '', redirectUris: '', scopeId: '' });
       setShowCreate(false);
       await load();
     } catch (err) {
@@ -90,7 +94,7 @@ export function ClientsPage() {
 
   function openEdit(c: OidcClientView) {
     setEditing(c);
-    setEditForm({ clientName: c.clientName, redirectUris: c.redirectUris.join('\n') });
+    setEditForm({ clientName: c.clientName, redirectUris: c.redirectUris.join('\n'), scopeId: c.scopeId ?? '' });
   }
 
   async function saveEdit() {
@@ -99,7 +103,12 @@ export function ClientsPage() {
     if (!uris) { toast('redirect URIs: one absolute http(s) URL per line', 'error'); return; }
     setBusy(true);
     try {
-      await api.updateClient(editing.id, { clientName: editForm.clientName.trim(), redirectUris: uris });
+      await api.updateClient(editing.id, {
+        clientName: editForm.clientName.trim(),
+        redirectUris: uris,
+        // '' = unbound (fail-closed: no claims) — send the explicit null
+        scopeId: editForm.scopeId || null,
+      });
       toast(`client '${editing.clientId}' updated`, 'ok');
       setEditing(null);
       await load();
@@ -185,6 +194,22 @@ export function ClientsPage() {
                 autoComplete="off"
               />
             </label>
+            <label className="form-control w-full">
+              <div className="label pb-1">
+                <span className="label-text">Claim scope</span>
+                <span className="label-text-alt hint">which services' claims may travel in this client's tokens</span>
+              </div>
+              <select
+                className="select select-bordered select-sm w-full"
+                value={form.scopeId}
+                onChange={(e) => setForm({ ...form, scopeId: e.target.value })}
+              >
+                <option value="">no scope — no claims (fail-closed)</option>
+                {scopes.map((s) => (
+                  <option key={s.id} value={s.id}>{s.name} ({s.services.join(', ')})</option>
+                ))}
+              </select>
+            </label>
             {formError && <p className="error" role="alert">{formError}</p>}
             <div>
               <button
@@ -206,6 +231,7 @@ export function ClientsPage() {
               <th>Client id</th>
               <th>Name</th>
               <th>Namespace</th>
+              <th>Scope</th>
               <th>Redirect URIs</th>
               <th>Created</th>
               <th></th>
@@ -217,6 +243,11 @@ export function ClientsPage() {
                 <td><code className="kbd kbd-sm">{c.clientId}</code></td>
                 <td>{c.clientName}</td>
                 <td><code className="kbd kbd-sm">{c.serviceNamespace}</code></td>
+                <td>
+                  {c.scopeName
+                    ? <span className="badge badge-success badge-sm" title={scopes.find((s) => s.id === c.scopeId)?.services.join(', ')}>{c.scopeName}</span>
+                    : <span className="badge badge-ghost badge-sm" title="tokens carry no claims">none</span>}
+                </td>
                 <td className="max-w-64"><span className="hint break-all">{c.redirectUris.join(', ')}</span></td>
                 <td><span className="hint">{new Date(c.createdAt).toLocaleDateString()}</span></td>
                 <td>
@@ -246,6 +277,22 @@ export function ClientsPage() {
             <label className="form-control w-full">
               <div className="label pb-1"><span className="label-text">Redirect URIs (one per line)</span></div>
               <textarea className="textarea textarea-bordered w-full font-mono" value={editForm.redirectUris} onChange={(e) => setEditForm({ ...editForm, redirectUris: e.target.value })} rows={3} />
+            </label>
+            <label className="form-control w-full">
+              <div className="label pb-1">
+                <span className="label-text">Claim scope</span>
+                <span className="label-text-alt hint">unbind = tokens carry no claims (fail-closed)</span>
+              </div>
+              <select
+                className="select select-bordered select-sm w-full"
+                value={editForm.scopeId}
+                onChange={(e) => setEditForm({ ...editForm, scopeId: e.target.value })}
+              >
+                <option value="">no scope — no claims (fail-closed)</option>
+                {scopes.map((s) => (
+                  <option key={s.id} value={s.id}>{s.name} ({s.services.join(', ')})</option>
+                ))}
+              </select>
             </label>
             <div className="flex gap-2">
               <button className="btn btn-primary btn-sm" disabled={busy} onClick={() => void saveEdit()}>Save</button>

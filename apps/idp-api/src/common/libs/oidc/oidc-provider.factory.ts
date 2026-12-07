@@ -144,19 +144,26 @@ export function createOidcProvider(deps: ProviderDeps): Provider {
 
     extraTokenClaims: async (ctx, token) => {
       // ClientCredentials tokens have no account — claims/sid only apply to user tokens.
-      const at = token as { accountId?: string; sessionUid?: string; resourceServer?: { identifier?: () => string } };
+      const at = token as {
+        accountId?: string;
+        sessionUid?: string;
+        clientId?: string;
+        resourceServer?: { identifier?: () => string };
+      };
       if (!at.accountId) return undefined;
       const extra: Record<string, unknown> = {};
 
       // sid — services key their deny-cache on it (docs/05 revocation flow)
       if (at.sessionUid) extra.sid = at.sessionUid;
 
-      // claims[] — the user's grants filtered to this token's resource namespace.
-      // With no resource indicator there is no service namespace, so no claims.
+      // claims[] — the user's grants filtered to this token's resource
+      // namespace AND the client's scope (docs/06: a client whose scope has
+      // no such service gets nothing — fail-closed). With no resource
+      // indicator there is no service namespace, so no claims.
       const resource = at.resourceServer?.identifier?.();
       const namespace = resource?.split('/rs/')[1];
       if (namespace && at.accountId) {
-        const claims = await claimsService.claimsGetForUser(at.accountId, namespace);
+        const claims = await claimsService.claimsGetForUser(at.accountId, namespace, at.clientId);
         if (claims.length > 0) extra.claims = claims;
       }
 

@@ -112,6 +112,21 @@ export const generatedApi = {
   ClientController_clientUpdate: async (params: { id: string }, body?: unknown) => {    
     return request(`PATCH`, `/Clients/${encodeURIComponent(params.id)}`, body);
   },
+  ScopeController_scopeGetMany: async () => {    
+    return request(`GET`, `/Scopes`);
+  },
+  ScopeController_scopeCreate: async (body?: unknown) => {    
+    return request(`POST`, `/Scopes`, body);
+  },
+  ScopeController_scopeGetOne: async (params: { id: string }) => {    
+    return request(`GET`, `/Scopes/${encodeURIComponent(params.id)}`);
+  },
+  ScopeController_scopeUpdate: async (params: { id: string }, body?: unknown) => {    
+    return request(`PATCH`, `/Scopes/${encodeURIComponent(params.id)}`, body);
+  },
+  ScopeController_scopeDelete: async (params: { id: string }) => {    
+    return request(`DELETE`, `/Scopes/${encodeURIComponent(params.id)}`);
+  },
   AdminTokenController_adminToken: async () => {    
     return request(`POST`, `/auth/admin-token`);
   },

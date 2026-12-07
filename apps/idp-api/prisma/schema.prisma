@@ -131,6 +131,34 @@ model Grant {
 // OIDC clients & session registry (docs/05)
 // ─────────────────────────────────────────────────────────────
 
+/// Admin-defined claim scope: a named bundle of service namespaces that
+/// gates which catalog claims may travel in a client's tokens (docs/06).
+/// 'hr' scope → services ['hr'] → hr-portal tokens carry hr.* claims only,
+/// whatever else the user is granted. Fail-closed: a client with no scope
+/// gets NO claims in its tokens.
+model Scope {
+  id          String         @id @default(uuid())
+  name        String         @unique // 'hr' — shown in the console, used in seed
+  description String?
+  services    ScopeService[]
+  clients     OidcClient[]
+  createdAt   DateTime       @default(now())
+}
+
+/// Scope ↔ service namespace membership. The service side mirrors
+/// OidcClient.serviceNamespace / ClaimCatalogEntry.service — both are the
+/// first segment of a claim key.
+model ScopeService {
+  id        String   @id @default(uuid())
+  scopeId   String
+  scope     Scope    @relation(fields: [scopeId], references: [id])
+  service   String
+  createdAt DateTime @default(now())
+
+  @@unique([scopeId, service])
+  @@index([service])
+}
+
 /// Registered relying services. Pairs an OIDC client with its claims namespace.
 /// URI lists are JSON-encoded strings (SQLite dev has no scalar lists — docs/06).
 model OidcClient {
@@ -141,6 +169,11 @@ model OidcClient {
   redirectUris           String // JSON array of strings
   postLogoutRedirectUris String   @default("[]") // JSON array of strings
   serviceNamespace       String   @unique // 'inventory' — claims audience & namespace
+  /// The claim scope gating this client's tokens: only grants inside the
+  /// scope's services are released (claims.service.ts). Null = no claims
+  /// ever (fail-closed) — set a scope when registering the client.
+  scopeId                String?
+  scope                  Scope?   @relation(fields: [scopeId], references: [id])
   /// HMAC-SHA256 key for signing broker events published by this service
   /// (docs/04 broker security rule 2). Null for services not on the broker yet.
   brokerKey              String?

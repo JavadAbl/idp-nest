@@ -10,6 +10,8 @@ import { ClaimNotFoundError, ClaimValidationError } from './claim-errors.js';
  * Central authorization logic (docs/04):
  * - Grants are stored RAW ('inventory' | 'inventory.products' | 'inventory.products.delete')
  * - JWT claims = the user's grants whose namespace matches the token's resource
+ *   AND whose service is inside the CLIENT's scope (docs/06 scopes: a client
+ *   only ever sees claims its scope allows — fail-closed, no scope ⇒ no claims)
  * - The client-side guard does dot-boundary prefix matching (hasClaim in the SDK)
  * - Every grant/revoke publishes iam.user.claims.updated so services flush
  *   cached profiles within seconds instead of waiting out the access-token TTL
@@ -32,7 +34,19 @@ export class ClaimsService extends ClaimsServiceContract {
       .catch((err) => this.logger.warn(`iam.user.claims.updated publish failed: ${err}`));
   }
 
-  async claimsGetForUser(userId: string, namespace: string): Promise<string[]> {
+  async claimsGetForUser(userId: string, namespace: string, clientId?: string): Promise<string[]> {
+    // Scope gate (fail-closed): the CLIENT's scope decides which services'
+    // claims may travel in its tokens. No client / no scope ⇒ nothing.
+    let allowedServices: string[] | null = null;
+    if (clientId) {
+      const client = await this.prisma.oidcClient.findUnique({
+        where: { clientId },
+        select: { scope: { select: { services: { select: { service: true } } } } },
+      });
+      allowedServices = client?.scope?.services.map((s) => s.service) ?? [];
+    }
+    if (allowedServices !== null && !allowedServices.includes(namespace)) return [];
+
     const grants = await this.prisma.grant.findMany({ where: { userId }, select: { claimKey: true } });
     // Only claims inside the requesting service's namespace travel in its token.
     return grants

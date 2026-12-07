@@ -570,6 +570,153 @@
         ]
       }
     },
+    "/api/Scopes": {
+      "get": {
+        "operationId": "ScopeController_scopeGetMany",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "List claim scopes with their services and bound clients",
+        "tags": [
+          "Scopes"
+        ]
+      },
+      "post": {
+        "operationId": "ScopeController_scopeCreate",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScopeCreateDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Create a scope (name + service namespaces)",
+        "tags": [
+          "Scopes"
+        ]
+      }
+    },
+    "/api/Scopes/{id}": {
+      "get": {
+        "operationId": "ScopeController_scopeGetOne",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "summary": "One scope",
+        "tags": [
+          "Scopes"
+        ]
+      },
+      "patch": {
+        "operationId": "ScopeController_scopeUpdate",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScopeUpdateDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Update a scope (name / description / services)",
+        "tags": [
+          "Scopes"
+        ]
+      },
+      "delete": {
+        "operationId": "ScopeController_scopeDelete",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Delete a scope (refuses while clients are bound)",
+        "tags": [
+          "Scopes"
+        ]
+      }
+    },
     "/interaction/{uid}": {
       "get": {
         "operationId": "LoginInteractionController_loginForm",
@@ -933,6 +1080,14 @@
           "serviceNamespace": {
             "type": "string"
           },
+          "scopeId": {
+            "type": "string",
+            "nullable": true
+          },
+          "scopeName": {
+            "type": "string",
+            "nullable": true
+          },
           "createdAt": {
             "format": "date-time",
             "type": "string"
@@ -945,6 +1100,8 @@
           "redirectUris",
           "postLogoutRedirectUris",
           "serviceNamespace",
+          "scopeId",
+          "scopeName",
           "createdAt"
         ]
       },
@@ -980,6 +1137,11 @@
             "items": {
               "type": "string"
             }
+          },
+          "scopeId": {
+            "type": "string",
+            "nullable": true,
+            "format": "uuid"
           }
         },
         "required": [
@@ -1033,6 +1195,64 @@
           },
           "notes": {
             "type": "string"
+          },
+          "scopeId": {
+            "type": "string",
+            "nullable": true,
+            "format": "uuid"
+          }
+        }
+      },
+      "ScopeCreateDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 50
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "services": {
+            "minItems": 1,
+            "maxItems": 50,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 50,
+              "minLength": 2
+            }
+          }
+        },
+        "required": [
+          "name",
+          "services"
+        ]
+      },
+      "ScopeUpdateDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 50
+          },
+          "description": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 200
+          },
+          "services": {
+            "minItems": 1,
+            "maxItems": 50,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 50,
+              "minLength": 2
+            }
           }
         }
       }

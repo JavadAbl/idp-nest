@@ -1,4 +1,4 @@
-import { IsString, IsNotEmpty, MaxLength, MinLength, IsArray, ArrayMinSize, ArrayMaxSize, IsOptional } from 'class-validator';
+import { IsString, IsNotEmpty, MaxLength, MinLength, IsArray, ArrayMinSize, ArrayMaxSize, IsOptional, IsUUID } from 'class-validator';
 import { IsHttpUrlAllowingLocalhost } from '#common/dto/validators/is-http-url-allowing-localhost.js';
 
 /**
@@ -38,4 +38,10 @@ export class ClientCreateDto {
   @ArrayMaxSize(20)
   @IsHttpUrlAllowingLocalhost({ each: true })
   postLogoutRedirectUris?: string[];
+
+  /** Claim scope gating this client's tokens (docs/06). Null = no claims
+   *  ever released (fail-closed) — create one via /api/Scopes first. */
+  @IsOptional()
+  @IsUUID()
+  scopeId?: string | null;
 }

@@ -1,4 +1,4 @@
-import { IsArray, ArrayMinSize, ArrayMaxSize, IsOptional, IsString, MinLength, MaxLength, IsNotEmpty } from 'class-validator';
+import { IsArray, ArrayMinSize, ArrayMaxSize, IsOptional, IsString, MinLength, MaxLength, IsNotEmpty, IsUUID } from 'class-validator';
 import { IsHttpUrlAllowingLocalhost } from '#common/dto/validators/is-http-url-allowing-localhost.js';
 
 /** Update an existing client. All fields optional; absent = unchanged. */
@@ -28,4 +28,9 @@ export class ClientUpdateDto {
   @IsString()
   @IsNotEmpty()
   notes?: string;
+
+  /** Rebind the claim scope. Explicit null unbinds (fail-closed: no claims). */
+  @IsOptional()
+  @IsUUID()
+  scopeId?: string | null;
 }

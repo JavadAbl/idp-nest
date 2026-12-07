@@ -1,6 +1,10 @@
 export abstract class ClaimsServiceContract {
-  /** Claims (raw grants filtered to the namespace) for a user's JWT — docs/04. */
-  abstract claimsGetForUser(userId: string, namespace: string): Promise<string[]>;
+  /**
+   * Claims (raw grants filtered to the namespace) for a user's JWT — docs/04.
+   * clientId, when present, applies the client's scope gate (docs/06): only
+   * services inside the scope release claims; no scope ⇒ no claims.
+   */
+  abstract claimsGetForUser(userId: string, namespace: string, clientId?: string): Promise<string[]>;
 
   /** All raw grants of a user (admin effective-permissions view). */
   abstract claimsListForUser(userId: string): Promise<string[]>;

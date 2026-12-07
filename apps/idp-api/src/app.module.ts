@@ -13,6 +13,7 @@ import { Configs } from '#common/config/config.type.js';
 import Joi from 'joi';
 import { UserModule } from '#modules/user/user.module.js';
 import { ClientModule } from '#modules/client/client.module.js';
+import { ScopeModule } from '#modules/scope/scope.module.js';
 import { PrismaModule } from '#common/infrastructure/database/prisma.module.js';
 import { RedisModule } from '#common/infrastructure/redis/redis.module.js';
 import { OidcModule } from '#common/libs/oidc/oidc.module.js';
@@ -58,6 +59,7 @@ import { HealthController } from '#modules/health/health.controller.js';
     ClaimsModule,
     UserModule,
     ClientModule,
+    ScopeModule,
     IdentityModule,
     SessionModule,
     OidcModule,

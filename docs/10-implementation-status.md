@@ -19,6 +19,7 @@ Status as of 2026-11-29 (final). Branch `dev`. **Phase 4 COMPLETE incl. exit cri
 | **`session.saved` hook → Session registry rows (who's online now has database truth)** | `oidc-provider.factory.ts` `registerSessionRegistryHook` | ✅ Phase 2 |
 | **AdminGuard: jose JWT verify (IdP's own ES256 keys) + `hasClaim('idp.admin.*')` + sid deny-cache via Session table** | `src/common/guards/admin.guard.ts` | ✅ Phase 2 |
 | **Admin token endpoint (env-defined admin, no DB row — the console's only login)** | `admin-token.controller.ts` | ✅ (SSO login + seeded admin user removed 2026-12-07) |
+| **Claim scopes: named service-namespace bundles gating client tokens (fail-closed)** | `scope` module (`/api/Scopes`), `Scope`/`ScopeService` models, `OidcClient.scopeId` | ✅ 2026-12-07 — scope-gated issuance in `claims.service.ts` + `extraTokenClaims`; console Scopes page + Clients scope picker; e2e `scopes.e2e-spec.ts` |
 | **Catalog admin surface: tree (with per-entry source), manual register, retire. No approval queue — entries are grantable on arrival** | `claim-catalog.controller.ts` | ✅ Phase 2.5 |
 | ~~Shared SDK: `@RequireClaim()` + `IamGuard` + `DenyCacheService`~~ | `libs/iam-sdk` — **removed**, see "Client integration surface" below | ❌ deleted |
 | ~~SDK broker client / catalog scanner / OIDC client / `IamSdkModule`~~ | `libs/iam-sdk` — **removed** | ❌ deleted |

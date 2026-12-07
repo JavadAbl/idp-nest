@@ -80,6 +80,7 @@ What the seed gives you — the credentials every doc and test assumes:
 | Env admin (IdP) | `admin` / `admin` (IDP_ADMIN_USERNAME/_PASSWORD) | console login, admin API — env-defined, no DB row |
 | Fixture AD user | `jdoe` / `domain-password-123` | dev identity source (IDENTITY_DEV_MODE=true) |
 | OIDC clients | `sales-portal`, `hr-portal` | test client services (portals) |
+| Claim scopes | `sales` (services: sales), `hr` (services: hr) | bound to the matching client — its tokens only carry that service's claims |
 
 `apps/idp-api/.env` dev defaults that matter: `IDENTITY_DEV_MODE=true`
 (fixture AD user, no real LDAP), `DATABASE_URL=file:./dev.db`, memory

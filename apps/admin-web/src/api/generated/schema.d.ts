@@ -261,6 +261,43 @@ export interface paths {
         patch: operations["ClientController_clientUpdate"];
         trace?: never;
     };
+    "/api/Scopes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List claim scopes with their services and bound clients */
+        get: operations["ScopeController_scopeGetMany"];
+        put?: never;
+        /** Create a scope (name + service namespaces) */
+        post: operations["ScopeController_scopeCreate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/Scopes/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One scope */
+        get: operations["ScopeController_scopeGetOne"];
+        put?: never;
+        post?: never;
+        /** Delete a scope (refuses while clients are bound) */
+        delete: operations["ScopeController_scopeDelete"];
+        options?: never;
+        head?: never;
+        /** Update a scope (name / description / services) */
+        patch: operations["ScopeController_scopeUpdate"];
+        trace?: never;
+    };
     "/interaction/{uid}": {
         parameters: {
             query?: never;
@@ -466,6 +503,8 @@ export interface components {
             redirectUris: string[];
             postLogoutRedirectUris: string[];
             serviceNamespace: string;
+            scopeId: string | null;
+            scopeName: string | null;
             /** Format: date-time */
             createdAt: string;
         };
@@ -475,6 +514,8 @@ export interface components {
             serviceNamespace: string;
             redirectUris: string[];
             postLogoutRedirectUris?: string[];
+            /** Format: uuid */
+            scopeId?: string | null;
         };
         ClientSecretDto: {
             id: string;
@@ -486,6 +527,18 @@ export interface components {
             redirectUris?: string[];
             postLogoutRedirectUris?: string[];
             notes?: string;
+            /** Format: uuid */
+            scopeId?: string | null;
+        };
+        ScopeCreateDto: {
+            name: string;
+            description?: string;
+            services: string[];
+        };
+        ScopeUpdateDto: {
+            name?: string;
+            description?: string | null;
+            services?: string[];
         };
     };
     responses: never;
@@ -919,6 +972,113 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    ScopeController_scopeGetMany: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>[];
+                };
+            };
+        };
+    };
+    ScopeController_scopeCreate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScopeCreateDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
+    ScopeController_scopeGetOne: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
+    ScopeController_scopeDelete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ScopeController_scopeUpdate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScopeUpdateDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
             };
         };
     };

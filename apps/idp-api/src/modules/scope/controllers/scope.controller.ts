@@ -1,0 +1,51 @@
+import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, Patch, Post, UseGuards } from '@nestjs/common';
+import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ScopesService } from '../services/scope.service.js';
+import { ScopeCreateDto } from '../dto/request/scope-create.dto.js';
+import { ScopeUpdateDto } from '../dto/request/scope-update.dto.js';
+import { AdminGuard, ADMIN_CLAIMS } from '#common/guards/admin.guard.js';
+import { RequireAdminClaim } from '#common/guards/require-admin-claim.decorator.js';
+
+/**
+ * Claim-scope administration (docs/06): scopes bundle service namespaces and
+ * gate client token claims. Guarded by the clients claim — scopes and client
+ * registration are one administrative surface (which service may see what).
+ */
+@ApiTags('Scopes')
+@UseGuards(AdminGuard)
+@RequireAdminClaim(ADMIN_CLAIMS.clients)
+@Controller('Scopes')
+export class ScopeController {
+  constructor(private readonly scopesService: ScopesService) {}
+
+  @Get()
+  @ApiOperation({ summary: 'List claim scopes with their services and bound clients' })
+  async scopeGetMany() {
+    return this.scopesService.scopeGetMany();
+  }
+
+  @Get(':id')
+  @ApiOperation({ summary: 'One scope' })
+  async scopeGetOne(@Param('id') id: string) {
+    return this.scopesService.scopeGetOne(id);
+  }
+
+  @Post()
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({ summary: 'Create a scope (name + service namespaces)' })
+  async scopeCreate(@Body() payload: ScopeCreateDto) {
+    return this.scopesService.scopeCreate(payload);
+  }
+
+  @Patch(':id')
+  @ApiOperation({ summary: 'Update a scope (name / description / services)' })
+  async scopeUpdate(@Param('id') id: string, @Body() payload: ScopeUpdateDto) {
+    return this.scopesService.scopeUpdate(id, payload);
+  }
+
+  @Delete(':id')
+  @ApiOperation({ summary: 'Delete a scope (refuses while clients are bound)' })
+  async scopeDelete(@Param('id') id: string) {
+    await this.scopesService.scopeDelete(id);
+  }
+}

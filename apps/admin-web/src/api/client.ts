@@ -108,6 +108,18 @@ export interface OidcClientView {
   redirectUris: string[];
   postLogoutRedirectUris: string[];
   serviceNamespace: string;
+  scopeId: string | null;
+  scopeName: string | null;
+  createdAt: string;
+}
+
+/** Claim scope: a named bundle of service namespaces gating a client's tokens. */
+export interface ScopeView {
+  id: string;
+  name: string;
+  description: string | null;
+  services: string[];
+  clientIds: string[];
   createdAt: string;
 }
 
@@ -264,11 +276,20 @@ export const api = {
   // oidc clients (AdminGuard: idp.admin.clients) — the secret appears ONLY
   // in the create / rotate responses (GitHub-PAT style); list never has it
   clients: () => request<OidcClientView[]>('GET', '/Clients'),
-  createClient: (payload: { clientId: string; clientName: string; serviceNamespace: string; redirectUris: string[]; postLogoutRedirectUris?: string[] }) =>
+  createClient: (payload: { clientId: string; clientName: string; serviceNamespace: string; redirectUris: string[]; postLogoutRedirectUris?: string[]; scopeId?: string | null }) =>
     request<ClientSecretView>('POST', '/Clients', payload),
   rotateClientSecret: (id: string) => request<ClientSecretView>('POST', `/Clients/${id}/rotate-secret`),
-  updateClient: (id: string, payload: { clientName?: string; redirectUris?: string[]; postLogoutRedirectUris?: string[] }) =>
+  updateClient: (id: string, payload: { clientName?: string; redirectUris?: string[]; postLogoutRedirectUris?: string[]; scopeId?: string | null }) =>
     request<void>('PATCH', `/Clients/${id}`, payload),
+
+  // claim scopes (AdminGuard: idp.admin.clients) — a scope bundles service
+  // namespaces and gates which claims travel in a bound client's tokens
+  scopes: () => request<ScopeView[]>('GET', '/Scopes'),
+  createScope: (payload: { name: string; description?: string; services: string[] }) =>
+    request<ScopeView>('POST', '/Scopes', payload),
+  updateScope: (id: string, payload: { name?: string; description?: string | null; services?: string[] }) =>
+    request<ScopeView>('PATCH', `/Scopes/${id}`, payload),
+  deleteScope: (id: string) => request<void>('DELETE', `/Scopes/${id}`),
 
   // user claims grant (idp.admin.claims) — body is { claimKey, reason }
   grantClaim: (userId: string, claimKey: string, reason = 'admin console') =>

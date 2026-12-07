@@ -7,6 +7,7 @@ const apiMock = vi.hoisted(() => ({
   createClient: vi.fn(),
   rotateClientSecret: vi.fn(),
   updateClient: vi.fn(),
+  scopes: vi.fn(),
 }));
 vi.mock('../api/client.js', () => ({ api: apiMock }));
 
@@ -21,6 +22,17 @@ const CLIENT: OidcClientView = {
   redirectUris: ['http://localhost:4100/callback'],
   postLogoutRedirectUris: [],
   serviceNamespace: 'hr',
+  scopeId: 'scope-1',
+  scopeName: 'hr',
+  createdAt: '2026-12-01T00:00:00Z',
+};
+
+const SCOPE = {
+  id: 'scope-1',
+  name: 'hr',
+  description: 'HR portal claims (hr.* only)',
+  services: ['hr'],
+  clientIds: ['hr-portal'],
   createdAt: '2026-12-01T00:00:00Z',
 };
 
@@ -35,6 +47,7 @@ function renderPage() {
 beforeEach(() => {
   vi.clearAllMocks();
   apiMock.clients.mockResolvedValue([CLIENT]);
+  apiMock.scopes.mockResolvedValue([SCOPE]);
 });
 
 describe('ClientsPage', () => {
@@ -149,6 +162,8 @@ describe('ClientsPage', () => {
       expect(apiMock.updateClient).toHaveBeenCalledWith('client-1', {
         clientName: 'HR Portal v2',
         redirectUris: ['http://localhost:4100/callback', 'http://localhost:4101/callback'],
+        // the fixture's scope-1 stays selected through the edit
+        scopeId: 'scope-1',
       }),
     );
     expect(await screen.findByRole('status')).toHaveTextContent("client 'hr-portal' updated");
