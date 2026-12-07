@@ -2,7 +2,7 @@ import { beforeAll, afterAll, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import { INestApplication } from '@nestjs/common';
 import { createHash } from 'node:crypto';
-import { decodeJwt } from 'jose';
+import { decodeJwt, decodeProtectedHeader } from 'jose';
 import { createIdpTestApp } from './support/idp-test-app.js';
 import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.js';
 import { hashPassword } from '#common/utils/password.js';
@@ -181,10 +181,18 @@ describe('OIDC client contract (docs/14)', () => {
     expect(id.preferred_username).toBe(PROBE_USER);
     expect(id).toHaveProperty('auth_source');
     expect(id).toHaveProperty('name');
+    // OIDC Core §3.1.3.7: the id_token must echo the authorization
+    // request's nonce — clients compare it to reject replay/substitution
+    expect(id.nonce).toBe('c-nonce');
 
     const at = decodeJwt(token.body.access_token as string);
     expect(at.aud).toBe(RESOURCE);
     expect(at).toHaveProperty('sid');
+    // RFC 9068 §4.5-2: JWT access tokens carry typ 'at+jwt' — clients
+    // require it so a token minted for another purpose cannot be replayed
+    // as an access token
+    const header = decodeProtectedHeader(token.body.access_token as string);
+    expect(header.typ).toBe('at+jwt');
   }, 90_000);
 
   it('without offline_access there is no refresh token', async () => {

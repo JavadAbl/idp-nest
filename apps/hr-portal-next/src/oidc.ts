@@ -22,18 +22,22 @@ export interface TokenSet {
 
 const b64url = (buf: Buffer) => buf.toString('base64url');
 
-export function createPkce(): { verifier: string; challenge: string; state: string } {
+export function createPkce(): { verifier: string; challenge: string; state: string; nonce: string } {
   const verifier = b64url(randomBytes(48));
   return {
     verifier,
     challenge: b64url(createHash('sha256').update(verifier).digest()),
     state: b64url(randomBytes(16)),
+    // OIDC Core §3.1.2.1: replay protection for the ID token. Generated
+    // HERE so the login route can store it — the callback then compares it
+    // against the nonce claim inside the returned id_token.
+    nonce: b64url(randomBytes(16)),
   };
 }
 
 export function authorizationUrl(
   cfg: PortalConfig,
-  pkce: { challenge: string; state: string },
+  pkce: { challenge: string; state: string; nonce: string },
 ): string {
   const url = new URL('/oidc/auth', cfg.issuer);
   url.searchParams.set('client_id', cfg.clientId);
@@ -41,7 +45,7 @@ export function authorizationUrl(
   url.searchParams.set('response_type', 'code');
   url.searchParams.set('scope', 'openid profile email offline_access');
   url.searchParams.set('state', pkce.state);
-  url.searchParams.set('nonce', b64url(randomBytes(16)));
+  url.searchParams.set('nonce', pkce.nonce);
   url.searchParams.set('code_challenge', pkce.challenge);
   url.searchParams.set('code_challenge_method', 'S256');
   url.searchParams.set('resource', cfg.resource);

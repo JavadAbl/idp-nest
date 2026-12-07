@@ -153,14 +153,23 @@ Client authentication: **`client_secret_basic`** (HTTP Basic,
 Response contains `access_token`, `id_token`, `refresh_token`, `expires_in`,
 `token_type`.
 
+**Validate the `id_token` before trusting it** (OIDC Core §3.1.3.7): verify
+its signature against the issuer keyset, `iss` = the issuer, `aud` = **your
+client_id** (not the resource indicator — that is the access token's
+audience), `exp`/`iat` with a small skew allowance, and the `nonce` claim
+must equal the value you sent in the authorization request. The nonce
+comparison is what proves this id_token was minted for THIS login — reject
+on mismatch (replay/substitution) and keep no session.
+
 Authorization codes are single-use with a 60-second lifetime.
 
 ### 1.4 Access token
 
 A signed JWT. Verify against `/oidc/jwks`. Validation checklist:
 
-| Claim | Check |
+| Check | Rule |
 | --- | --- |
+| header `typ` | `at+jwt` (RFC 9068) — required; stops a token minted for another purpose being replayed as an access token |
 | `iss` | `=== https://sso.corp.local` |
 | `aud` | `=== https://sso.corp.local/rs/<your-namespace>` |
 | `exp` / `nbf` | standard; 5 s clock skew is reasonable |
@@ -168,8 +177,10 @@ A signed JWT. Verify against `/oidc/jwks`. Validation checklist:
 | `sid` | IdP session id — needed for the deny-cache ([§1.6](#16-back-channel-logout)) |
 | `claims` | array of granted claims, see [§1.5](#15-claims-in-the-token) |
 
-Signature algorithm: **ES256** (default with the JWKS keyset). Cache the
-keyset and refresh by `kid`; keys rotate ([docs/11](./11-jwks-rotation-runbook.md)).
+Signature algorithm: **ES256** (default with the JWKS keyset). Resolve the
+keyset URL from the discovery document's `jwks_uri` rather than hardcoding
+the path; cache the keyset and refresh by `kid`; keys rotate
+([docs/11](./11-jwks-rotation-runbook.md)).
 
 Access token TTL: **10 minutes** by default. Do not treat it as long-lived
 identity state.
