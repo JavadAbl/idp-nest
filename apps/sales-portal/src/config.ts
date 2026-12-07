@@ -21,10 +21,14 @@ export interface PortalConfig {
   clientId: string;
   clientSecret: string;
   redirectUri: string;
+  /** Where the IdP returns the browser after RP-initiated logout. Must be in
+   *  the client's registered post_logout_redirect_uris (prisma seed). */
+  postLogoutRedirectUri: string;
 }
 
 export function loadConfig(): PortalConfig {
   const issuer = process.env.IDP_ISSUER ?? 'http://localhost:3000';
+  const redirectUri = process.env.OIDC_REDIRECT_URI ?? 'http://localhost:4200/api/auth/callback';
   return {
     port: Number(process.env.PORT ?? 4200),
     issuer,
@@ -32,6 +36,9 @@ export function loadConfig(): PortalConfig {
     resource: process.env.IDP_RESOURCE ?? 'http://localhost:3000/rs/sales',
     clientId: process.env.OIDC_CLIENT_ID ?? 'sales-portal',
     clientSecret: process.env.OIDC_CLIENT_SECRET ?? 'sales-secret',
-    redirectUri: process.env.OIDC_REDIRECT_URI ?? 'http://localhost:4200/api/auth/callback',
+    redirectUri,
+    // Default to this app's own origin — the same correction the callback
+    // makes for its redirect target.
+    postLogoutRedirectUri: process.env.OIDC_POST_LOGOUT_REDIRECT_URI ?? new URL('/', new URL(redirectUri).origin).toString(),
   };
 }

@@ -26,17 +26,21 @@ interface ClientSpec {
   clientId: string;
   redirect: string;
   resource: string;
+  /** Registered post_logout_redirect_uris entry the app sends on logout. */
+  postLogoutRedirect: string;
 }
 
 const HR: ClientSpec = {
   clientId: 'hr-portal',
   redirect: 'http://localhost:4100/api/auth/callback',
   resource: 'http://localhost:3000/rs/hr',
+  postLogoutRedirect: 'http://localhost:4100/',
 };
 const SALES: ClientSpec = {
   clientId: 'sales-portal',
   redirect: 'http://localhost:4200/api/auth/callback',
   resource: 'http://localhost:3000/rs/sales',
+  postLogoutRedirect: 'http://localhost:4200/',
 };
 
 const PROBE_USER = 'sso-probe';
@@ -70,6 +74,16 @@ describe('SSO across clients', () => {
           status: 'active',
           localCredential: { create: { passwordHash, mustChangePw: false } },
         },
+      });
+    }
+
+    // The logout test sends post_logout_redirect_uri, which the provider
+    // requires to be registered. Existing dev.db rows predate the seed's
+    // post-logout URIs, so apply them here — idempotent with seed.ts.
+    for (const client of [HR, SALES]) {
+      await prisma.oidcClient.update({
+        where: { clientId: client.clientId },
+        data: { postLogoutRedirectUris: JSON.stringify([client.postLogoutRedirect]) },
       });
     }
   }, 90_000);
@@ -191,5 +205,48 @@ describe('SSO across clients', () => {
     } finally {
       await prisma.user.update({ where: { id: user!.id }, data: { status: 'active' } });
     }
+  }, 120_000);
+
+  /**
+   * Signing out of ONE relying app must not sign the user out of the IdP —
+   * that is what makes SSO feel broken when a portal deletes only its own
+   * cookie, so the next "Sign in with SSO" silently reuses the IdP session.
+   * Killing the IdP session is the relying app's job: RP-initiated logout.
+   */
+  it('an app-local logout leaves the IdP session alive (why clients must call end_session)', async () => {
+    const agent = await loginThroughForm(HR);
+
+    // Simulate the portal dropping only its own cookie: nothing at the IdP.
+    const auth = await authorize(agent, SALES);
+    const interactionUrl = new URL(auth.headers.location, IDP);
+    const res = await agent.get(interactionUrl.pathname + interactionUrl.search);
+    expect(res.status).toBe(303); // straight through — still signed in
+  }, 120_000);
+
+  it('logging out at the IdP forces the login form on the next authorization', async () => {
+    const agent = await loginThroughForm(HR);
+
+    // RP-initiated logout, as the portals now do. The provider asks for an
+    // explicit confirmation (CSRF protection), so the flow is GET → form,
+    // then POST logout=yes.
+    const end = await agent
+      .get('/oidc/session/end')
+      .query({ client_id: HR.clientId, post_logout_redirect_uri: HR.postLogoutRedirect });
+    expect(end.status).toBe(200);
+    const xsrf = /name="xsrf" value="([^"]+)"/.exec(end.text)?.[1];
+    expect(xsrf).toBeTruthy();
+
+    const confirm = await agent
+      .post('/oidc/session/end/confirm')
+      .type('form')
+      .send({ xsrf, logout: 'yes' });
+    expect(confirm.status).toBe(303);
+
+    // The IdP session is gone: the NEXT client must ask for a password.
+    const auth = await authorize(agent, SALES);
+    const interactionUrl = new URL(auth.headers.location, IDP);
+    const form = await agent.get(interactionUrl.pathname + interactionUrl.search);
+    expect(form.status).toBe(200);
+    expect(form.text).toMatch(/name="password"/);
   }, 120_000);
 });

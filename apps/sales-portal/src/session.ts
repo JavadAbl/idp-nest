@@ -98,6 +98,12 @@ export function updateTokens(state: string, tokens: TokenSet): void {
   if (s) s.tokens = tokens;
 }
 
+/** Drop the stored token set — called when the app's own logout runs, so the
+ *  refresh token cannot be replayed after the user signed out. */
+export function clearSession(state: string): void {
+  sessions.delete(state);
+}
+
 /** Dot-boundary claim match — the normative algorithm in docs/14 §1.5. */
 export function hasClaim(claims: string[], required: string): boolean {
   if (claims.includes(required)) return true;

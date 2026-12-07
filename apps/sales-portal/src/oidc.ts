@@ -86,3 +86,21 @@ export function refreshToken(cfg: PortalConfig, token: string): Promise<TokenSet
     resource: cfg.resource,
   });
 }
+
+/**
+ * RP-initiated logout (OIDC RP-Initiated Logout 1.0).
+ *
+ * Deleting this app's cookie only ends THIS app's session — the browser is
+ * still signed in to the IdP, so the next "Sign in with SSO" would silently
+ * reuse that session. The IdP session has to be ended at the IdP.
+ *
+ * `client_id` (rather than `id_token_hint`) is deliberate: the hint must be a
+ * valid id_token, and an expired one would make logout fail exactly when a
+ * user wants out. With client_id the IdP only needs the client to exist.
+ */
+export function endSessionUrl(cfg: PortalConfig): string {
+  const url = new URL('/oidc/session/end', cfg.issuer);
+  url.searchParams.set('client_id', cfg.clientId);
+  url.searchParams.set('post_logout_redirect_uri', cfg.postLogoutRedirectUri);
+  return url.toString();
+}

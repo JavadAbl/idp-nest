@@ -51,15 +51,23 @@ async function seedSalesClient() {
   // update so a rotated one isn't clobbered by re-seeding.
   const redirectUris = JSON.stringify(['http://localhost:4200/api/auth/callback']);
 
+  // Where the IdP returns the browser after RP-initiated logout. Without an
+  // entry here the portal's logout is rejected (`post_logout_redirect_uri not
+  // registered`) and the IdP session silently survives.
+  const postLogoutRedirectUris = JSON.stringify(['http://localhost:4200/']);
+
   await prisma.oidcClient.upsert({
     where: { clientId },
-    update: { redirectUris },
+    // postLogoutRedirectUris is on `update` too: RP-initiated logout validates
+    // the URI against the registered list, and a row seeded before this field
+    // existed would reject the portal's logout with invalid_request.
+    update: { redirectUris, postLogoutRedirectUris },
     create: {
       clientId,
       clientName: 'Sales Portal',
       clientSecret,
       redirectUris,
-      postLogoutRedirectUris: JSON.stringify([]),
+      postLogoutRedirectUris,
       serviceNamespace: 'sales',
     },
   });
@@ -104,6 +112,8 @@ async function seedHrClient() {
     'http://localhost:4100/callback',
     'http://localhost:4100/api/auth/callback',
   ]);
+  // RP-initiated logout target (see seedSalesClient for why it must exist).
+  const postLogoutRedirectUris = JSON.stringify(['http://localhost:4100/']);
 
   // Upsert rather than skip-if-exists: redirect URIs drift between releases,
   // and a stale row rejects logins with invalid_redirect_uri even though this
@@ -111,13 +121,13 @@ async function seedHrClient() {
   // update so a rotated one isn't clobbered by re-seeding.
   await prisma.oidcClient.upsert({
     where: { clientId },
-    update: { redirectUris },
+    update: { redirectUris, postLogoutRedirectUris },
     create: {
       clientId,
       clientName: 'HR Portal',
       clientSecret,
       redirectUris,
-      postLogoutRedirectUris: JSON.stringify([]),
+      postLogoutRedirectUris,
       serviceNamespace: 'hr',
     },
   });

@@ -257,13 +257,28 @@ after the session is gone fails regardless of the refresh token's own expiry.
 
 ### 1.7 Logout
 
-- **RP-initiated logout** — redirect the browser to `/oidc/session/end` with
-  `id_token_hint` and `post_logout_redirect_uri` (must be registered). This
-  ends the IdP session, which kills every refresh family for it and triggers
-  back-channel logout to the session's clients.
+- **RP-initiated logout** — redirect the BROWSER (a full navigation, not a
+  `fetch`) to `/oidc/session/end` with `client_id` and
+  `post_logout_redirect_uri` (must be registered). This ends the IdP session,
+  which kills every refresh family for it and triggers back-channel logout to
+  the session's clients. `id_token_hint` is accepted instead of `client_id`,
+  but it must be a valid id_token — an expired one makes logout fail exactly
+  when the user wants out.
+- **Deleting only your own cookie is not a logout.** The IdP session survives,
+  so the user's next "Sign in with SSO" silently re-authenticates as the same
+  person. If that is what your users see after signing out, your app skipped
+  end-session.
+- The provider shows a confirmation page and then needs `POST
+  /oidc/session/end/confirm` with its `xsrf` token, so do not try to call this
+  with an API client — the redirect chain expects a browser.
 - **Revoking a single token** is not available: the RFC 7009 revocation
   endpoint is disabled on this IdP. If you need "this user is signed out,"
   that is end-session (self-service) or an admin action in the IdP console.
+
+**To sign in as a different user**, sign out at the IdP (above), then start a
+new authorization. `prompt=login` on an authorization request forces
+re-authentication without ending the session — useful when you want to switch
+accounts but the previous session should otherwise stay valid.
 
 ---
 

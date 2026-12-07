@@ -47,10 +47,16 @@ export default function Home() {
     if (res.status === 401) setResult(`${label}: 401 — session expired, click refresh first`);
   }
 
-  async function logout() {
-    await fetch('/api/auth/logout', { method: 'POST' });
-    setMe(null);
-    setResult(null);
+  /**
+   * Sign out of BOTH this app and the IdP.
+   *
+   * A full navigation — not fetch(). The route clears our cookie and then
+   * redirects to the IdP's end_session endpoint, ending the SSO session that
+   * would otherwise let the very next "Sign in with SSO" log the same user
+   * back in without a prompt.
+   */
+  function logout() {
+    window.location.assign('/api/auth/logout');
   }
 
   return (
