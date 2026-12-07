@@ -1,9 +1,11 @@
 /**
  * Thin fetch wrapper for the IdP admin API (prefix /api, JSON everywhere).
  *
- * Auth: Bearer token from the auth store (memory + localStorage). On 401 the
- * session is dropped and the caller sees an ApiError — the auth context
- * turns that into a login redirect.
+ * Auth: the auth context installs the Bearer via setBearer() (memory +
+ * localStorage) and registers a logout callback. A 401 on a request that
+ * carried a bearer clears the token and fires that callback, so the console
+ * drops to the login page instead of retrying without an Authorization
+ * header. Callers still see the ApiError.
  *
  * Shapes verified against the live API (smoke run 2026-11-29): list
  * endpoints return { totalCount, items } (or bare arrays), sessions/online
@@ -29,12 +31,27 @@ export function setBearer(token: string | null): void {
   if (token) localStorage.setItem('idp-admin.token', token);
   else localStorage.removeItem('idp-admin.token');
 }
-export function restoreBearer(): string | null {
-  bearer = localStorage.getItem('idp-admin.token');
-  return bearer;
+
+/**
+ * Fired when a request that CARRIED a bearer is answered 401. Clearing
+ * storage alone is not enough: the auth context keeps the token in React
+ * state, so the console would keep rendering guarded pages and every later
+ * request would go out WITHOUT an Authorization header — which the guard
+ * reports as 'missing bearer token'. The auth layer registers its logout
+ * here so a rejected token lands on the login page in the same load.
+ *
+ * There is deliberately no restoreBearer(): the auth context reads
+ * localStorage itself (it needs the claims and exp anyway) and calls
+ * setBearer before the first render, so the header state and React state
+ * can never disagree.
+ */
+let onUnauthorized: (() => void) | null = null;
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+  onUnauthorized = handler;
 }
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const sentBearer = bearer;
   const res = await fetch(`${BASE}${path}`, {
     method,
     headers: {
@@ -43,7 +60,12 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     },
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
   });
-  if (res.status === 401) setBearer(null);
+  // Only an AUTHENTICATED request rejecting its token means the session is
+  // gone (expired / revoked). A 401 from the login form is bad credentials.
+  if (res.status === 401 && sentBearer) {
+    setBearer(null);
+    onUnauthorized?.();
+  }
   const text = await res.text();
   const json = text ? (JSON.parse(text) as unknown) : null;
   if (!res.ok) {
