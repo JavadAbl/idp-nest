@@ -14,6 +14,7 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { Configs } from '#common/config/config.type.js';
 import { OIDC_PROVIDER } from '#common/libs/oidc/oidc.module.js';
 import { mountOidcProvider } from '#common/libs/oidc/mount-oidc-provider.js';
+import { OidcUserinfoService } from '#modules/identity/services/oidc-userinfo.service.js';
 
 const logger = new Logger('Bootstrap');
 
@@ -89,18 +90,26 @@ async function bootstrap() {
   // libraries derive discovery from the issuer, not from /oidc — see
   // mount-oidc-provider.ts.
   // ======================================================
-  mountOidcProvider(app, provider, (entry) => {
-    // Ground truth for protocol traffic: the provider is mounted BEFORE the
-    // Nest router (and its pino middleware), so /oidc requests — authorize,
-    // resume, token, jwks — never reach the request logger. Without this,
-    // a login that dies between the form POST and the client's callback
-    // leaves no trace anywhere. Dev only: prod keeps the noise out.
-    if (!isDev()) return;
-    logger.log(
-      `${entry.method} ${entry.url} -> ${entry.status}` +
-        `${entry.location ? ` location=${entry.location}` : ''} (${entry.durationMs}ms)`,
-    );
-  });
+  mountOidcProvider(
+    app,
+    provider,
+    (entry) => {
+      // Ground truth for protocol traffic: the provider is mounted BEFORE the
+      // Nest router (and its pino middleware), so /oidc requests — authorize,
+      // resume, token, jwks — never reach the request logger. Without this,
+      // a login that dies between the form POST and the client's callback
+      // leaves no trace anywhere. Dev only: prod keeps the noise out.
+      if (!isDev()) return;
+      logger.log(
+        `${entry.method} ${entry.url} -> ${entry.status}` +
+          `${entry.location ? ` location=${entry.location}` : ''} (${entry.durationMs}ms)`,
+      );
+    },
+    // /oidc/me: the provider's built-in userinfo rejects every token this IdP
+    // issues (they all carry an `aud`), while discovery still advertises the
+    // endpoint. See OidcUserinfoService.
+    { userinfo: app.get(OidcUserinfoService).handle },
+  );
 
   // Browser admin console (apps/admin-web): dev default is Vite's port.
   // Prod origins come comma-separated via ADMIN_WEB_ORIGIN.

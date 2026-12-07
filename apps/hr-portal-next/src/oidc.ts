@@ -87,6 +87,38 @@ export function refreshToken(cfg: PortalConfig, token: string): Promise<TokenSet
   });
 }
 
+export interface UserinfoResult {
+  status: number;
+  body: Record<string, unknown>;
+  /** RFC 6750 challenge the IdP attaches to a 401/403. */
+  challenge?: string;
+}
+
+/**
+ * UserInfo (OIDC Core §5.3) — the profile call a standard library makes right
+ * after the code exchange. The IdP serves it at /oidc/me (docs/14 §1.4.1):
+ * its built-in UserInfo rejects the resource-indicator tokens this IdP
+ * issues, so the endpoint is served by the IdP itself.
+ *
+ * Server-to-server like the token endpoint → internalIssuer. The token's
+ * iss/aud still name the PUBLIC issuer/resource; only the transport host
+ * differs.
+ *
+ * The response comes back as-is (status included) instead of being thrown:
+ * the demo page shows exactly what an external client would receive.
+ */
+export async function userinfo(cfg: PortalConfig, accessToken: string): Promise<UserinfoResult> {
+  const res = await fetch(new URL('/oidc/me', cfg.internalIssuer), {
+    headers: { authorization: `Bearer ${accessToken}`, accept: 'application/json' },
+    cache: 'no-store',
+  });
+  return {
+    status: res.status,
+    body: (await res.json().catch(() => ({}))) as Record<string, unknown>,
+    challenge: res.headers.get('www-authenticate') ?? undefined,
+  };
+}
+
 /**
  * RP-initiated logout (OIDC RP-Initiated Logout 1.0).
  *

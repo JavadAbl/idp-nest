@@ -7,6 +7,7 @@ import type { RedisLike } from '#common/infrastructure/redis/redis.contract.js';
 import { IAM_REDIS } from '#common/infrastructure/redis/redis.contract.js';
 import { OIDC_PROVIDER } from '#common/libs/oidc/oidc.module.js';
 import { mountOidcProvider } from '#common/libs/oidc/mount-oidc-provider.js';
+import { OidcUserinfoService } from '#modules/identity/services/oidc-userinfo.service.js';
 
 /**
  * Test bootstrap shared by the e2e suites.
@@ -31,7 +32,8 @@ export function withTestRedis(builder: TestingModuleBuilder): TestingModuleBuild
  */
 export function mountIdpRoutes(app: INestApplication): void {
   const provider = app.get<Provider>(OIDC_PROVIDER);
-  mountOidcProvider(app, provider);
+  const userinfo = app.get(OidcUserinfoService);
+  mountOidcProvider(app, provider, undefined, { userinfo: userinfo.handle });
 
   app.setGlobalPrefix('api', {
     exclude: ['interaction/:uid', 'interaction/:uid/password'],

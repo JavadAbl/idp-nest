@@ -41,9 +41,15 @@ describe('OIDC client contract (docs/14)', () => {
     // a prior lockout or password change cannot leak into this suite.
     const prisma = app.get(PrismaProvider);
     const passwordHash = await hashPassword(PROBE_PASSWORD);
+    // email is asserted by the userinfo test — a fixture without one would
+    // make "email scope releases email" untestable rather than passing.
+    const probeEmail = `${PROBE_USER}@corp.local`;
     const existing = await prisma.user.findUnique({ where: { username: PROBE_USER } });
     if (existing) {
-      await prisma.user.update({ where: { id: existing.id }, data: { status: 'active' } });
+      await prisma.user.update({
+        where: { id: existing.id },
+        data: { status: 'active', email: probeEmail },
+      });
       await prisma.localCredential.upsert({
         where: { userId: existing.id },
         update: { passwordHash, failedAttempts: 0, lockedUntil: null, mustChangePw: false },
@@ -55,6 +61,7 @@ describe('OIDC client contract (docs/14)', () => {
           source: 'local',
           username: PROBE_USER,
           displayName: 'OIDC Contract Probe',
+          email: probeEmail,
           status: 'active',
           localCredential: { create: { passwordHash, mustChangePw: false } },
         },
@@ -184,5 +191,53 @@ describe('OIDC client contract (docs/14)', () => {
     const token = await login('openid profile');
     expect(token.status).toBe(200);
     expect(token.body.refresh_token).toBeFalsy();
+  }, 90_000);
+
+  /**
+   * Discovery advertises userinfo_endpoint, so a standards-based client will
+   * call it right after the code exchange to read the user's profile.
+   *
+   * oidc-provider's userinfo requires the access token to carry NO `aud`
+   * (lib/actions/userinfo.js, validateAudience). This IdP issues only
+   * resource-indicator JWTs — `aud` is always <issuer>/rs/<namespace>. So
+   * unless the token is handled specially, EVERY userinfo call fails and the
+   * endpoint in discovery is a lie.
+   */
+  it('the advertised userinfo endpoint works with the tokens this IdP issues', async () => {
+    const token = await login('openid profile email');
+    expect(token.status).toBe(200);
+
+    const res = await request(app.getHttpServer())
+      .get('/oidc/me')
+      .set('authorization', `Bearer ${token.body.access_token}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body.sub).toBeTruthy();
+    expect(res.body.preferred_username).toBe(PROBE_USER);
+    expect(res.body.email).toBe(`${PROBE_USER}@corp.local`);
+  }, 90_000);
+
+  it('userinfo releases claims by scope and rejects bad tokens', async () => {
+    const token = await login('openid');
+    expect(token.status).toBe(200);
+
+    // openid alone: identity only, no profile/email claims.
+    const bare = await request(app.getHttpServer())
+      .get('/oidc/me')
+      .set('authorization', `Bearer ${token.body.access_token}`);
+    expect(bare.status).toBe(200);
+    expect(bare.body.sub).toBeTruthy();
+    expect(bare.body.preferred_username).toBeUndefined();
+    expect(bare.body.email).toBeUndefined();
+
+    // A token that is not ours must not authenticate anyone.
+    const junk = await request(app.getHttpServer())
+      .get('/oidc/me')
+      .set('authorization', 'Bearer not-a-real-token');
+    expect(junk.status).toBe(401);
+    expect(junk.body.error).toBe('invalid_token');
+
+    const anon = await request(app.getHttpServer()).get('/oidc/me');
+    expect(anon.status).toBe(401);
   }, 90_000);
 });

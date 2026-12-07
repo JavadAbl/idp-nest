@@ -43,10 +43,25 @@ export interface OidcRequestLog {
   durationMs: number;
 }
 
+/** Extra route handled ahead of the provider (see MountOptions.userinfo). */
+export type ExpressHandler = (req: any, res: any) => unknown;
+
+export interface MountOptions {
+  /**
+   * `/oidc/me` handler. The provider's own userinfo rejects any access token
+   * carrying an `aud` (lib/actions/userinfo.js), and every token this IdP
+   * issues is a resource-indicator JWT — so the built-in route 401s on all of
+   * them while discovery still advertises it. Pass a handler here to serve
+   * the endpoint before the provider does.
+   */
+  userinfo?: ExpressHandler;
+}
+
 export function mountOidcProvider(
   app: INestApplication,
   provider: Provider,
   onRequest?: (entry: OidcRequestLog) => void,
+  options: MountOptions = {},
 ): void {
   const handler = provider.callback();
 
@@ -88,6 +103,26 @@ export function mountOidcProvider(
   // req.url here, which is exactly the "provider's own URL space" it wants.
   httpAdapter.use('/oidc', (req: any, res: any) => {
     const stripped = String(req.url ?? '/') || '/';
+
+    // UserInfo is handled here rather than by the provider: its own route
+    // rejects any token with an `aud`, which is every token we issue. Also
+    // accept the issuer-root alias, which discovery advertises as /oidc/me.
+    if (options.userinfo && (stripped === '/me' || stripped.startsWith('/me?'))) {
+      const started = Date.now();
+      if (onRequest) {
+        res.on('finish', () => {
+          onRequest({
+            method: String(req.method ?? 'GET'),
+            url: `/oidc${stripped}`,
+            status: Number(res.statusCode ?? 0),
+            durationMs: Date.now() - started,
+          });
+        });
+      }
+      void options.userinfo(req, res);
+      return;
+    }
+
     // originalUrl already carries /oidc, so the mount prefix is derived.
     serve(req, res, { routerPath: stripped, clientUrl: `/oidc${stripped}` });
   });

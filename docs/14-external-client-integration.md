@@ -183,8 +183,37 @@ when the corresponding scopes were requested (`profile`, `email`). Use the ID
 token for display identity at login; use the access token for authorization on
 every request.
 
-### 1.5 Claims in the token
+### 1.4.1 UserInfo
 
+`GET /oidc/me` with `Authorization: Bearer <access_token>` returns the
+user's identity as JSON — the same call a standard OIDC library makes after
+the code exchange.
+
+| Scope requested | Claims returned |
+| --- | --- |
+| `openid` | `sub` |
+| + `profile` | `preferred_username`, `name`, `auth_source` |
+| + `email` | `email` (omitted when the user has none) |
+
+Any access token from this IdP works here, including the normal
+resource-indicator tokens whose `aud` names your service. (The provider's
+built-in UserInfo would reject those — it requires an audience-less token —
+so this endpoint is served by the IdP directly.)
+
+Errors follow RFC 6750: `401` + `WWW-Authenticate` for a missing, invalid,
+expired, or revoked token; `403 insufficient_scope` when the token lacks
+`openid`. A revoked session invalidates its tokens immediately.
+
+Prefer the `id_token` for login-time identity and this endpoint for a
+server-side refresh of profile data; do not poll it per request — `claims[]`
+in the access token is what authorization should read.
+
+Both demo portals implement the call (`src/oidc.ts` → `userinfo`) and expose
+it on their home page as **fetch GET /oidc/me**, which prints the IdP's status
+and JSON body verbatim — handy for confirming what your own client should
+receive.
+
+### 1.5 Claims in the token
 The `claims` array carries what this user was granted, **already filtered to
 your namespace**. Example:
 
@@ -530,6 +559,7 @@ repo as fixtures — read them for patterns:
 | --- | --- |
 | §1.2–1.3 authorization + code exchange | `apps/sales-portal/src/oidc.ts`, `apps/hr-portal-next/src/oidc.ts` |
 | §1.4–1.5 token verification + claim matching | `src/session.ts` (`verifyAccessToken`, `hasClaim`) in either portal |
+| §1.4.1 UserInfo | `src/oidc.ts` (`userinfo`) and `src/app/api/auth/userinfo/route.ts` — "fetch GET /oidc/me" on either portal's home page |
 | §1.6 refresh (and its serialization caveat) | `src/app/api/auth/refresh/route.ts` |
 | §1.6 deny-cache | not implemented in the demo portals — see §2.3 |
 | §2.4 catalog publish | `scripts/claims-sync.mjs`; the IdP side is `broker.contracts.ts` |

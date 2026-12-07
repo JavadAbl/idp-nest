@@ -15,10 +15,19 @@ interface Me {
   sid?: string;
 }
 
+/** The wire response of GET /oidc/me, echoed by /api/auth/userinfo. */
+interface UserinfoView {
+  endpoint: string;
+  status: number;
+  body: Record<string, unknown>;
+  wwwAuthenticate: string | null;
+}
+
 export default function Home() {
   const [me, setMe] = useState<Me | null>(null);
   const [loading, setLoading] = useState(true);
   const [result, setResult] = useState<string | null>(null);
+  const [userinfoView, setUserinfoView] = useState<UserinfoView | null>(null);
 
   const loadMe = useCallback(async () => {
     const res = await fetch('/api/auth/me');
@@ -38,6 +47,23 @@ export default function Home() {
     } else {
       setResult(`refresh failed: ${res.status}`);
     }
+  }
+
+  /**
+   * UserInfo (docs/14 §1.4.1) — the profile call a standard OIDC library
+   * makes after the code exchange. Unlike claims[] above, this is read live
+   * from the IdP: it reflects the user record now, not at token-issue time.
+   */
+  async function loadUserinfo() {
+    const res = await fetch('/api/auth/userinfo');
+    const view = (await res.json().catch(() => null)) as UserinfoView | null;
+    if (!res.ok || !view) {
+      setUserinfoView(null);
+      setResult(`UserInfo: ${res.status} — session expired, click refresh first`);
+      return;
+    }
+    setUserinfoView(view);
+    setResult(`GET ${new URL(view.endpoint).pathname} → ${view.status}`);
   }
 
   async function tryAction(path: string, label: string) {
@@ -90,6 +116,25 @@ export default function Home() {
                 </li>
               ))}
             </ul>
+          )}
+
+          <h3>Profile (OIDC UserInfo)</h3>
+          <p>
+            <button onClick={() => void loadUserinfo()}>fetch GET /oidc/me</button>{' '}
+            <small>the call a standard OIDC library makes after code exchange</small>
+          </p>
+          {userinfoView && (
+            <>
+              <p style={{ fontSize: '0.85em', color: '#555' }}>
+                <code>{userinfoView.endpoint}</code> → <strong>{userinfoView.status}</strong>
+                {userinfoView.wwwAuthenticate && (
+                  <>{' · '}<code>WWW-Authenticate: {userinfoView.wwwAuthenticate}</code></>
+                )}
+              </p>
+              <pre style={{ background: '#f4f5f7', padding: '0.75rem', borderRadius: 8, whiteSpace: 'pre-wrap' }}>
+                {JSON.stringify(userinfoView.body, null, 2)}
+              </pre>
+            </>
           )}
 
           <h3>Claim-guarded actions</h3>
