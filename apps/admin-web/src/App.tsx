@@ -1,7 +1,6 @@
-import { NavLink, Route, Routes, useLocation } from 'react-router-dom';
+import { NavLink, Route, Routes } from 'react-router-dom';
 import { useAuth } from './auth/AuthContext.js';
 import { LoginPage } from './pages/Login.js';
-import { OidcCallbackPage } from './pages/OidcCallback.js';
 import { UsersPage } from './pages/Users.js';
 import { ClientsPage } from './pages/Clients.js';
 import { SessionsPage } from './pages/Sessions.js';
@@ -15,19 +14,8 @@ import { SecurityPage } from './pages/Security.js';
  */
 export function App() {
   const { token, sub, claims, logout } = useAuth();
-  const { pathname } = useLocation();
 
-  // /callback must render while signed OUT — that is exactly when the OIDC
-  // redirect lands here. Gating it behind `token` sent the code to the login
-  // form, killing the SSO sign-in flow.
   if (!token) {
-    if (pathname === '/callback') {
-      return (
-        <Routes>
-          <Route path="/callback" element={<OidcCallbackPage />} />
-        </Routes>
-      );
-    }
     return <LoginPage />;
   }
 
@@ -69,7 +57,6 @@ export function App() {
         </div>
         <main className="flex-1 p-4 lg:p-6 min-w-0">
           <Routes>
-            <Route path="/callback" element={<OidcCallbackPage />} />
             <Route path="/users" element={<UsersPage />} />
             <Route path="/clients" element={<ClientsPage />} />
             <Route path="/sessions" element={<SessionsPage />} />

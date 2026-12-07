@@ -77,9 +77,9 @@ What the seed gives you — the credentials every doc and test assumes:
 
 | Credential | Value | Used for |
 | --- | --- | --- |
-| Local admin | `admin` / `admin` | console login, admin API |
+| Env admin (IdP) | `admin` / `admin` (IDP_ADMIN_USERNAME/_PASSWORD) | console login, admin API — env-defined, no DB row |
 | Fixture AD user | `jdoe` / `domain-password-123` | dev identity source (IDENTITY_DEV_MODE=true) |
-| OIDC clients | `demo-service`, `hr-portal`, `admin-console` | client services + console login |
+| OIDC clients | `sales-portal`, `hr-portal` | test client services (portals) |
 
 `apps/idp-api/.env` dev defaults that matter: `IDENTITY_DEV_MODE=true`
 (fixture AD user, no real LDAP), `DATABASE_URL=file:./dev.db`, memory
@@ -105,15 +105,14 @@ curl http://localhost:3000/jwks.json     # ES256 public key
 Admin API bootstrap in dev (no browser needed — 30-min admin JWT):
 
 ```bash
-curl -X POST http://localhost:3000/api/auth/dev-admin-token \
+curl -X POST http://localhost:3000/api/auth/admin-token \
   -H 'content-type: application/json' \
   -d '{"username":"admin","password":"admin"}'
 ```
 
-That endpoint exists **whenever `NODE_ENV` is not production** — deliberately
-not tied to `IDENTITY_DEV_MODE`, because a developer who points the IdP at a
-real DC still needs a way into the console. In prod the console logs in via
-OIDC (`admin-console` client, "Sign in with SSO").
+That endpoint (`POST /api/auth/admin-token`) is the console's **only** login
+in every environment: the IdP admin is an env-defined identity, independent
+of local and AD users — no DB row, no OIDC login.
 
 ### 2. Frontend — admin-web
 
@@ -285,10 +284,10 @@ Prod differences from dev, in one table:
 
 | Concern | Dev | Prod |
 | --- | --- | --- |
-| Identity | fixture `jdoe` (IDENTITY_DEV_MODE) | real LDAP (`LDAP_*` env; dev-admin-token endpoint gone) |
+| Identity | fixture `jdoe` (IDENTITY_DEV_MODE) | real LDAP (`LDAP_*` env; console admin is always the env-defined IDP_ADMIN_* identity) |
 | Broker | in-memory driver (transport only) | RabbitMQ (BROKER_URL required — boot fails without it) |
 | OIDC runtime state | Redis (`REDIS_URL`) | Redis (`REDIS_URL` — required, shared by replicas) |
-| Console auth | direct login or dev token | OIDC only (admin-console client) |
+| Console auth | env admin (`/api/auth/admin-token`) | env admin (`/api/auth/admin-token`) |
 | Issuer | http://localhost:3000 | https://sso.corp.local (edge TLS) |
 | SPA API base | vite proxy :3000 | same-origin `/api` via edge |
 

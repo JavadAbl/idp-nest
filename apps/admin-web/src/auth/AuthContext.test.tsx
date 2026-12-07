@@ -114,7 +114,7 @@ describe('request() 401 handling', () => {
 
     // anonymous 401 (e.g. bad credentials on the login form)
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(fakeResponse(401, { message: 'invalid credentials' })));
-    await expect(api.devLogin('admin', 'wrong')).rejects.toThrow('invalid credentials');
+    await expect(api.adminLogin('admin', 'wrong')).rejects.toThrow('invalid credentials');
     expect(onUnauthorized).not.toHaveBeenCalled();
 
     // authenticated 401 — the token is dead, the console must log out

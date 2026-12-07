@@ -193,7 +193,7 @@ describe('Directory import + bulk grant (e2e)', () => {
     prisma = app.get(PrismaProvider);
 
     const tokenRes = await request(app.getHttpServer())
-      .post('/api/auth/dev-admin-token')
+      .post('/api/auth/admin-token')
       .send({ username: 'admin', password: ADMIN_PASSWORD });
     adminToken = tokenRes.body.token as string;
 

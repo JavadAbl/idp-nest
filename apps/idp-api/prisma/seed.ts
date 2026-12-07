@@ -1,10 +1,11 @@
 // seed.ts — Phase 1 dev seed (docs/09 Phase 0 exit criteria).
-// Creates: bootstrap admin (local), the OIDC test clients (hr-portal,
-// sales-portal, admin-console), and the claim catalog the demo services
-// publish (Phase 2 replaces this with broker catalog sync).
+// Creates: the OIDC test clients (hr-portal, sales-portal) and the claim
+// catalog the demo services publish (Phase 2 replaces this with broker
+// catalog sync). The IdP admin is NOT seeded — it is an env-defined
+// identity (IDP_ADMIN_USERNAME/_PASSWORD) validated by /api/auth/admin-token,
+// with no User row in the DB.
 import { PrismaBetterSqlite3 } from '@prisma/adapter-better-sqlite3';
 import { PrismaClient } from '../src/common/infrastructure/database/generated/prisma/client.js';
-import * as argon2 from 'argon2';
 
 const adapter = new PrismaBetterSqlite3({ url: process.env.DATABASE_URL ?? 'file:./dev.db' });
 const prisma = new PrismaClient({ adapter });
@@ -17,29 +18,6 @@ const DEMO_CATALOG = [
   { key: 'hr.employees.list', title: 'View employee directory' },
   { key: 'hr.employees.update', title: 'Update employee records' },
 ];
-
-async function seedAdmin() {
-  const username = process.env.IDP_ADMIN_USERNAME ?? 'admin';
-  const password = process.env.IDP_ADMIN_PASSWORD ?? 'admin';
-
-  const existing = await prisma.user.findUnique({ where: { username } });
-  if (existing) {
-    console.log(`✅ admin '${username}' already exists (id: ${existing.id})`);
-    return existing;
-  }
-
-  const admin = await prisma.user.create({
-    data: {
-      source: 'local',
-      username,
-      displayName: 'IdP Admin',
-      status: 'active',
-      localCredential: { create: { passwordHash: await argon2.hash(password), mustChangePw: false } },
-    },
-  });
-  console.log(`✅ bootstrap admin created: '${username}' / '${password}' (id: ${admin.id})`);
-  return admin;
-}
 
 async function seedSalesClient() {
   const clientId = 'sales-portal';
@@ -72,32 +50,6 @@ async function seedSalesClient() {
     },
   });
   console.log(`✅ sales OIDC client: '${clientId}' (namespace: sales, callbacks: ${redirectUris})`);
-}
-
-/** Admin console OIDC client (docs/10 Phase 2: console login via the code
- * flow). Confidential client — the secret stays server-side; the SPA only
- * ever holds { code, verifier } and calls POST /api/auth/exchange. */
-async function seedAdminConsoleClient() {
-  const clientId = 'admin-console';
-  const clientSecret = process.env.ADMIN_CONSOLE_CLIENT_SECRET ?? 'admin-console-secret';
-
-  const existing = await prisma.oidcClient.findUnique({ where: { clientId } });
-  if (existing) {
-    console.log(`✅ admin-console client already exists`);
-    return;
-  }
-
-  await prisma.oidcClient.create({
-    data: {
-      clientId,
-      clientName: 'IdP Admin Console',
-      clientSecret,
-      redirectUris: JSON.stringify(['http://localhost:5173/callback']),
-      postLogoutRedirectUris: JSON.stringify(['http://localhost:5173/']),
-      serviceNamespace: 'idp',
-    },
-  });
-  console.log(`✅ admin-console OIDC client: '${clientId}' (namespace: idp — idp.admin.* claims)`);
 }
 
 /** Second demo client (docs/09 DoD: "seed data for a second demo client") —
@@ -161,32 +113,11 @@ async function seedCatalog() {
   console.log(`✅ claim catalog seeded: ${DEMO_CATALOG.length} entries`);
 }
 
-async function seedGrants(adminId: string) {
-  // The admin gets the full sales namespace (service-level grant).
-  await prisma.grant.upsert({
-    where: { userId_claimKey: { userId: adminId, claimKey: 'sales' } },
-    update: {},
-    create: { userId: adminId, claimKey: 'sales', grantedBy: 'seed' },
-  });
-  console.log(`✅ admin granted 'sales' (service level)`);
-
-  // Full admin surface for the IdP's own guarded API (Phase 2 AdminGuard).
-  await prisma.grant.upsert({
-    where: { userId_claimKey: { userId: adminId, claimKey: 'idp.admin' } },
-    update: {},
-    create: { userId: adminId, claimKey: 'idp.admin', grantedBy: 'seed' },
-  });
-  console.log(`✅ admin granted 'idp.admin' (admin API surface)`);
-}
-
 async function main() {
   try {
-    const admin = await seedAdmin();
     await seedSalesClient();
     await seedHrClient();
-    await seedAdminConsoleClient();
     await seedCatalog();
-    await seedGrants(admin.id);
   } catch (error) {
     console.error('❌ Seed failed:', error);
     process.exit(1);

@@ -12,6 +12,7 @@
 import request from 'supertest';
 import { INestApplication } from '@nestjs/common';
 import { createHash } from 'node:crypto';
+import { hashPassword } from '#common/utils/password.js';
 import { decodeJwt } from 'jose';
 import { beforeAll, afterAll, describe, expect, it } from 'vitest';
 import 'reflect-metadata';
@@ -24,9 +25,12 @@ const IDP = 'http://localhost:3000';
 const REDIRECT = 'http://localhost:4200/api/auth/callback';
 const RESOURCE = 'http://localhost:3000/rs/sales';
 
-// The seeded admin credential (apps/idp-api/.env IDP_ADMIN_PASSWORD). These
-// suites run against the shared dev.db, so they must track the seed's default.
+// The env-defined IdP admin (IDP_ADMIN_PASSWORD). The admin has no DB row —
+// /api/auth/admin-token validates env credentials directly — so tests that
+// need an OIDC LOGIN subject use a dedicated local user created below.
 const ADMIN_PASSWORD = process.env.IDP_ADMIN_PASSWORD ?? 'admin';
+const LOGIN_USER = 'phase4-local';
+const LOGIN_PASS = 'phase4-pass-123';
 
 /** Deterministic PKCE pair so the code exchange actually succeeds. */
 function pkcePair(): { verifier: string; challenge: string } {
@@ -39,7 +43,7 @@ describe('IdP Phase 4 (e2e)', () => {
   let app: INestApplication;
   let prisma: PrismaProvider;
   let adminToken: string;
-  let adminId: string;
+  let loginUserId: string;
   let jdoeId: string;
 
   /** Full interaction login with a real PKCE pair; returns the token set. */
@@ -117,8 +121,22 @@ describe('IdP Phase 4 (e2e)', () => {
 
     prisma = app.get(PrismaProvider);
 
-    const admin = await prisma.user.findUnique({ where: { username: 'admin' } });
-    adminId = admin!.id;
+    // The env admin has no User row (env-only identity) — tests reference
+    // sessions by the local login user instead.
+    // Dedicated local login subject: the throttle/lockout suite locks it,
+    // which must never bleed into other suites' users.
+    await prisma.user.upsert({
+      where: { username: LOGIN_USER },
+      update: {},
+      create: {
+        source: 'local',
+        username: LOGIN_USER,
+        displayName: 'Phase 4 Local',
+        status: 'active',
+        localCredential: { create: { passwordHash: await hashPassword(LOGIN_PASS), mustChangePw: false } },
+      },
+    });
+    loginUserId = (await prisma.user.findUniqueOrThrow({ where: { username: LOGIN_USER } })).id;
 
     // jdoe is the dev AD fixture user — created on first AD login, so
     // trigger it here (also proves the resolver path works before tests).
@@ -128,7 +146,7 @@ describe('IdP Phase 4 (e2e)', () => {
     jdoeId = jdoe!.id;
 
     const res = await request(app.getHttpServer())
-      .post('/api/auth/dev-admin-token')
+      .post('/api/auth/admin-token')
       .send({ username: 'admin', password: ADMIN_PASSWORD });
     adminToken = res.body.token as string;
 
@@ -224,7 +242,7 @@ describe('IdP Phase 4 (e2e)', () => {
   // ── 2) Revoke sweeps refresh tokens (docs/05 failed refresh) ──
 
   it('session revoke: grant sweep means the refresh token dies with it', async () => {
-    const login = await interactionLogin('admin', ADMIN_PASSWORD, { offline: true });
+    const login = await interactionLogin(LOGIN_USER, LOGIN_PASS, { offline: true });
     expect(login.status).toBe(200);
     expect(login.tokens?.refresh_token).toBeTruthy();
     const refreshToken = login.tokens!.refresh_token!;
@@ -247,7 +265,7 @@ describe('IdP Phase 4 (e2e)', () => {
       .get('/api/sessions')
       .set('authorization', `Bearer ${adminToken}`);
     const mine = (sessions.body as Array<{ id: string; userId: string }>).find(
-      (s) => s.userId === adminId && s.status === 'active',
+      (s) => s.userId === loginUserId && s.status === 'active',
     );
     expect(mine).toBeTruthy();
     await request(app.getHttpServer())
@@ -264,7 +282,7 @@ describe('IdP Phase 4 (e2e)', () => {
   // ── 2b) Refresh-token replay detection (docs/08) ──────────
 
   it('replaying a rotated refresh token revokes the family and is audited + alerted', async () => {
-    const login = await interactionLogin('admin', ADMIN_PASSWORD, { offline: true });
+    const login = await interactionLogin(LOGIN_USER, LOGIN_PASS, { offline: true });
     expect(login.status).toBe(200);
     const original = login.tokens!.refresh_token!;
 
@@ -303,7 +321,7 @@ describe('IdP Phase 4 (e2e)', () => {
 
   it('security events recorded: login_failed, session_revoked, group_rules_applied', async () => {
     // Some failure noise for the audit (not enough to lock).
-    await interactionLogin('admin', 'definitely-wrong');
+    await interactionLogin(LOGIN_USER, 'definitely-wrong');
 
     const events = await request(app.getHttpServer())
       .get('/api/security/events')
@@ -327,7 +345,7 @@ describe('IdP Phase 4 (e2e)', () => {
   // ── 4) Session views: enriched + who's online ──────────────
 
   it('session list is enriched (user + device) and /online groups by user', async () => {
-    const login = await interactionLogin('admin', ADMIN_PASSWORD, {
+    const login = await interactionLogin(LOGIN_USER, LOGIN_PASS, {
       userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
     });
     expect(login.status).toBe(200);
@@ -339,7 +357,7 @@ describe('IdP Phase 4 (e2e)', () => {
     const enriched = (list.body as Array<{
       user: { username: string } | null;
       device: { browser: string; os: string } | null;
-    }>).find((s) => s.user?.username === 'admin');
+    }>).find((s) => s.user?.username === LOGIN_USER);
     expect(enriched).toBeTruthy();
     expect(enriched!.device).toEqual({ browser: 'Chrome', os: 'macOS' });
 
@@ -350,7 +368,7 @@ describe('IdP Phase 4 (e2e)', () => {
     const adminRow = (online.body as Array<{
       username: string | null;
       sessionCount: number;
-    }>).find((r) => r.username === 'admin');
+    }>).find((r) => r.username === LOGIN_USER);
     expect(adminRow?.sessionCount).toBeGreaterThan(0);
   });
 
@@ -370,7 +388,7 @@ describe('IdP Phase 4 (e2e)', () => {
     await agent.get(interactionUrl.pathname + interactionUrl.search);
     const submit = await agent
       .post(interactionUrl.pathname + interactionUrl.search)
-      .send({ username: 'admin', password: ADMIN_PASSWORD });
+      .send({ username: LOGIN_USER, password: LOGIN_PASS });
     expect(submit.status).toBe(303);
     const resumeUrl = new URL(submit.headers.location, IDP);
     const resume = await agent.get(resumeUrl.pathname + resumeUrl.search);
@@ -408,12 +426,12 @@ describe('IdP Phase 4 (e2e)', () => {
   it('lockout: 5 wrong passwords lock username+source; correct password rejected too', async () => {
     // 5 failures → 200 with the error page until the lock trips.
     for (let i = 0; i < 5; i++) {
-      const status = await interactionLogin('admin', 'wrong-password').then((r) => r.status);
+      const status = await interactionLogin(LOGIN_USER, 'wrong-password').then((r) => r.status);
       expect([200, 401, 423]).toContain(status); // lock may trip on the 5th
     }
 
     // Locked: even the CORRECT password is rejected (423 Locked).
-    const locked = await interactionLogin('admin', ADMIN_PASSWORD);
+    const locked = await interactionLogin(LOGIN_USER, LOGIN_PASS);
     expect(locked.status).toBe(423);
 
     // A different username from the same ip is unaffected.
@@ -427,7 +445,7 @@ describe('IdP Phase 4 (e2e)', () => {
     expect(events.status).toBe(200);
     const lockedEvents = events.body as Array<{ type: string; username?: string; detail: string }>;
     expect(
-      lockedEvents.some((e) => e.type === 'login_locked' && e.username === 'admin'),
+      lockedEvents.some((e) => e.type === 'login_locked' && e.username === LOGIN_USER),
     ).toBe(true);
   });
 });

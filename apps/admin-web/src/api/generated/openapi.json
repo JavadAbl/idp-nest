@@ -637,31 +637,16 @@
         ]
       }
     },
-    "/api/auth/dev-admin-token": {
+    "/api/auth/admin-token": {
       "post": {
-        "operationId": "DevAdminTokenController_devAdminToken",
+        "operationId": "AdminTokenController_adminToken",
         "parameters": [],
         "responses": {
           "201": {
             "description": ""
           }
         },
-        "summary": "DEV ONLY: credentials → idp.admin JWT (bootstrap)",
-        "tags": [
-          "Auth"
-        ]
-      }
-    },
-    "/api/auth/exchange": {
-      "post": {
-        "operationId": "OidcExchangeController_exchange",
-        "parameters": [],
-        "responses": {
-          "201": {
-            "description": ""
-          }
-        },
-        "summary": "Admin console OIDC callback: code + PKCE verifier → access token",
+        "summary": "IdP admin (.env credentials) → idp.admin JWT",
         "tags": [
           "Auth"
         ]

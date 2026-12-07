@@ -101,7 +101,7 @@ Run through this in order — each step proves one docs/09 exit criterion:
 | Secret | How |
 | --- | --- |
 | `OIDC_COOKIE_KEYS` | prepend new key, keep old as fallback, remove old next deploy |
-| `ADMIN_CONSOLE_CLIENT_SECRET` | set env + re-seed the client row (delete + seed), deploy both together |
+| `IDP_ADMIN_USERNAME` / `IDP_ADMIN_PASSWORD` | the env-admin identity (no DB row) — restart the IdP after changing |
 | `BROKER_IDP_KEY` | coordinate with every service's SDK config (docs/04 rule 2) — bump and deploy together |
 | TLS cert | drop new files in `deploy/certs`, `docker compose restart edge` |
 

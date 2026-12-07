@@ -13,6 +13,7 @@ import {
 import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.js';
 import { MemoryBrokerDriver } from '#common/infrastructure/broker/memory-broker.driver.js';
 import { BrokerDriverToken } from '#common/infrastructure/broker/broker.driver.js';
+import { hashPassword } from '#common/utils/password.js';
 
 // The seeded admin credential (apps/idp-api/.env IDP_ADMIN_PASSWORD). These
 // suites run against the shared dev.db, so they must track the seed's default.
@@ -52,13 +53,25 @@ describe('IdP (e2e)', () => {
       published.push(env);
     });
 
-    // Dev bootstrap: the seeded admin exchanges credentials for a JWT.
-    const admin = await prisma.user.findUnique({ where: { username: 'admin' } });
-    adminId = admin!.id;
+    // Env-admin bootstrap: the admin is env-defined (no DB row), so the
+    // token comes from /api/auth/admin-token; grant targets below use a
+    // dedicated local test user.
     const res = await request(app.getHttpServer())
-      .post('/api/auth/dev-admin-token')
+      .post('/api/auth/admin-token')
       .send({ username: 'admin', password: ADMIN_PASSWORD });
     adminToken = res.body.token as string;
+    const subject = await prisma.user.upsert({
+      where: { username: 'e2e-subject' },
+      update: {},
+      create: {
+        source: 'local',
+        username: 'e2e-subject',
+        displayName: 'E2E Subject',
+        status: 'active',
+        localCredential: { create: { passwordHash: await hashPassword('e2e-pass-123'), mustChangePw: false } },
+      },
+    });
+    adminId = subject.id;
 
     // Give the demo client a broker key so the REJECTION tests can present a
     // correctly-signed envelope (an unknown/unkeyed client would fail earlier,
@@ -87,9 +100,9 @@ describe('IdP (e2e)', () => {
       .expect(401);
   });
 
-  it('dev token endpoint rejects wrong credentials', () => {
+  it('admin token endpoint rejects wrong credentials', () => {
     return request(app.getHttpServer())
-      .post('/api/auth/dev-admin-token')
+      .post('/api/auth/admin-token')
       .send({ username: 'admin', password: 'wrong' })
       .expect(401);
   });
@@ -487,7 +500,7 @@ describe('IdP (e2e)', () => {
       data: { id: sid, userId: adminId, expiresAt: new Date(Date.now() + 3600_000) },
     });
     const res = await request(app.getHttpServer())
-      .post('/api/auth/dev-admin-token')
+      .post('/api/auth/admin-token')
       .send({ username: 'admin', password: ADMIN_PASSWORD });
     // Token without sid still works (dev tokens carry none); with sid minted
     // via the OIDC flow the revoke kills it. Here we revoke and assert the

@@ -6,9 +6,8 @@ import { ToastProvider } from './components/Toasts.js';
 import { App } from './App.js';
 
 /**
- * Routing guard: signed out means the login form — EXCEPT on /callback,
- * where the OIDC redirect lands. Gating /callback behind a token swallowed
- * the authorization code and broke SSO sign-in.
+ * Routing guard: signed out always means the login form. (The OIDC /callback
+ * route was removed with SSO login — the env admin is the only login.)
  */
 
 function renderAt(path: string) {
@@ -39,10 +38,8 @@ describe('App routing while signed out', () => {
     expect(screen.getByRole('heading', { name: /IdP Admin Console/i })).toBeInTheDocument();
   });
 
-  it('renders the OIDC callback so the code is not lost', () => {
+  it('/callback (removed SSO route) falls back to the login form', () => {
     renderAt('/callback');
-    // no code in this URL → the callback reports it instead of signing in
-    expect(screen.getByRole('heading', { name: /Signing in/i })).toBeInTheDocument();
-    expect(screen.getByRole('alert')).toHaveTextContent(/missing code\/verifier/i);
+    expect(screen.getByRole('heading', { name: /IdP Admin Console/i })).toBeInTheDocument();
   });
 });

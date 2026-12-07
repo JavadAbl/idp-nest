@@ -112,11 +112,8 @@ export const generatedApi = {
   ClientController_clientUpdate: async (params: { id: string }, body?: unknown) => {    
     return request(`PATCH`, `/Clients/${encodeURIComponent(params.id)}`, body);
   },
-  DevAdminTokenController_devAdminToken: async () => {    
-    return request(`POST`, `/auth/dev-admin-token`);
-  },
-  OidcExchangeController_exchange: async () => {    
-    return request(`POST`, `/auth/exchange`);
+  AdminTokenController_adminToken: async () => {    
+    return request(`POST`, `/auth/admin-token`);
   },
   AdSyncController_sync: async () => {    
     return request(`POST`, `/ad/sync`);

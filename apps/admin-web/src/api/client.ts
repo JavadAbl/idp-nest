@@ -235,14 +235,10 @@ export interface GroupRule {
 // ── API surface — maps 1:1 to the IdP controllers ──
 
 export const api = {
-  // auth (dev bootstrap; production swaps in OIDC code flow)
-  devLogin: (username: string, password: string) =>
-    request<{ token: string }>('POST', '/auth/dev-admin-token', { username, password }),
-
-  // OIDC callback exchange (confidential client — the secret stays on the
-  // IdP side; the SPA only ever holds code + verifier)
-  exchangeCode: (code: string, codeVerifier: string, redirectUri: string, resource?: string) =>
-    request<{ accessToken: string }>('POST', '/auth/exchange', { code, codeVerifier, redirectUri, resource }),
+  // auth — the env-admin's ONLY login (IDP_ADMIN_USERNAME/_PASSWORD on the
+  // IdP; the admin is not a DB user, so this is the single auth path)
+  adminLogin: (username: string, password: string) =>
+    request<{ token: string }>('POST', '/auth/admin-token', { username, password }),
 
   // users (AdminGuard: idp.admin.users) — paged envelope
   users: (opts: { page?: number; pageSize?: number; search?: string; source?: 'ad' | 'local'; status?: 'active' | 'disabled' } = {}) => {

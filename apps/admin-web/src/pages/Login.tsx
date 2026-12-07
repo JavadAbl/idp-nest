@@ -1,11 +1,11 @@
 import { useState, type FormEvent } from 'react';
 import { useAuth } from '../auth/AuthContext.js';
-import { startOidcLogin } from './OidcCallback.js';
 
 /**
- * Dev-mode login: credentials → POST /api/auth/dev-admin-token → Bearer.
- * The IdP gates that endpoint on IDENTITY_DEV_MODE=true. Production will
- * replace the submit handler with an OIDC redirect — same context shape.
+ * The IdP admin console login — credentials → POST /api/auth/admin-token →
+ * Bearer. The admin is an env-defined identity on the IdP
+ * (IDP_ADMIN_USERNAME / IDP_ADMIN_PASSWORD), independent of local and AD
+ * users: no SSO/OIDC login, no DB user row, works in every environment.
  */
 export function LoginPage() {
   const { login } = useAuth();
@@ -55,14 +55,10 @@ export function LoginPage() {
             />
           </label>
           <button className="btn btn-primary" disabled={busy}>
-            {busy ? <span className="loading loading-spinner loading-sm" /> : 'Sign in (dev)'}
-          </button>
-          <div className="divider my-0">or</div>
-          <button type="button" className="btn btn-outline" onClick={startOidcLogin}>
-            Sign in with SSO (OIDC)
+            {busy ? <span className="loading loading-spinner loading-sm" /> : 'Sign in'}
           </button>
           <p className="hint text-center">
-            dev form requires IDENTITY_DEV_MODE=true · OIDC works everywhere
+            the IdP admin is configured in the IdP's .env — not a local or AD user
           </p>
         </div>
       </form>

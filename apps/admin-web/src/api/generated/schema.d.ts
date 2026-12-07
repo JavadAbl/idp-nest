@@ -293,7 +293,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/auth/dev-admin-token": {
+    "/api/auth/admin-token": {
         parameters: {
             query?: never;
             header?: never;
@@ -302,25 +302,8 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** DEV ONLY: credentials → idp.admin JWT (bootstrap) */
-        post: operations["DevAdminTokenController_devAdminToken"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/auth/exchange": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Admin console OIDC callback: code + PKCE verifier → access token */
-        post: operations["OidcExchangeController_exchange"];
+        /** IdP admin (.env credentials) → idp.admin JWT */
+        post: operations["AdminTokenController_adminToken"];
         delete?: never;
         options?: never;
         head?: never;
@@ -996,24 +979,7 @@ export interface operations {
             };
         };
     };
-    DevAdminTokenController_devAdminToken: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    OidcExchangeController_exchange: {
+    AdminTokenController_adminToken: {
         parameters: {
             query?: never;
             header?: never;

@@ -4,8 +4,9 @@ import { api, setBearer, setUnauthorizedHandler } from '../api/client.js';
 /**
  * Auth context: holds the admin token + decoded claims (no crypto — the
  * IdP's AdminGuard is the verifier, the UI just reads the payload for
- * display). Dev mode logs in via /auth/dev-admin-token; production will
- * swap devLogin for the OIDC authorization-code flow — the shape stays.
+ * display). The single login path is /auth/admin-token: the IdP admin is
+ * an env-defined identity (IDP_ADMIN_USERNAME/_PASSWORD), independent of
+ * local and AD users — the console never authenticates via OIDC.
  */
 
 interface AuthState {
@@ -13,7 +14,6 @@ interface AuthState {
   sub: string | null;
   claims: string[];
   login: (username: string, password: string) => Promise<void>;
-  loginWithToken: (token: string) => void;
   logout: () => void;
 }
 
@@ -88,14 +88,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     claims: initial?.decoded.claims ?? [],
   });
 
-  const loginWithToken = useCallback((t: string) => {
-    setBearer(t); // the OIDC callback exchanges the code, then hands the token here
-    setToken(t);
-    setIdentity(decodeClaims(t));
-  }, []);
-
   const login = useCallback(async (username: string, password: string) => {
-    const { token: t } = await api.devLogin(username, password);
+    const { token: t } = await api.adminLogin(username, password);
     setBearer(t);
     setToken(t);
     setIdentity(decodeClaims(t));
@@ -117,8 +111,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [logout]);
 
   const value = useMemo(
-    () => ({ token, sub: identity.sub, claims: identity.claims, login, loginWithToken, logout }),
-    [token, identity, login, loginWithToken, logout],
+    () => ({ token, sub: identity.sub, claims: identity.claims, login, logout }),
+    [token, identity, login, logout],
   );
 
   return <AuthCtx.Provider value={value}>{children}</AuthCtx.Provider>;

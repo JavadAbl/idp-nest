@@ -18,7 +18,7 @@ Status as of 2026-11-29 (final). Branch `dev`. **Phase 4 COMPLETE incl. exit cri
 | **Broker publishers: `iam.session.revoked` (revoke flow), `iam.user.claims.updated` (grant changes)** | session-registry / claims services | ✅ Phase 2 |
 | **`session.saved` hook → Session registry rows (who's online now has database truth)** | `oidc-provider.factory.ts` `registerSessionRegistryHook` | ✅ Phase 2 |
 | **AdminGuard: jose JWT verify (IdP's own ES256 keys) + `hasClaim('idp.admin.*')` + sid deny-cache via Session table** | `src/common/guards/admin.guard.ts` | ✅ Phase 2 |
-| **Dev admin token endpoint (bootstrap before first OIDC login; dev-mode gated)** | `dev-admin-token.controller.ts` | ✅ Phase 2 |
+| **Admin token endpoint (env-defined admin, no DB row — the console's only login)** | `admin-token.controller.ts` | ✅ (SSO login + seeded admin user removed 2026-12-07) |
 | **Catalog admin surface: tree (with per-entry source), manual register, retire. No approval queue — entries are grantable on arrival** | `claim-catalog.controller.ts` | ✅ Phase 2.5 |
 | ~~Shared SDK: `@RequireClaim()` + `IamGuard` + `DenyCacheService`~~ | `libs/iam-sdk` — **removed**, see "Client integration surface" below | ❌ deleted |
 | ~~SDK broker client / catalog scanner / OIDC client / `IamSdkModule`~~ | `libs/iam-sdk` — **removed** | ❌ deleted |
@@ -97,7 +97,7 @@ Every envelope: `{ event, service, emittedAt, payload, signature }` — HMAC-SHA
 
 ### Admin claim tree
 
-`idp.admin` (full surface, what the seed grants) → `idp.admin.users` / `idp.admin.claims` / `idp.admin.sessions`. Matching is the same `hasClaim()` dot-boundary algorithm services use — the IdP eats its own dog food. Dev bootstrap: `POST /api/auth/dev-admin-token` (dev-mode only) exchanges seeded credentials for a 30-minute admin JWT.
+`idp.admin` (full surface, what the seed grants) → `idp.admin.users` / `idp.admin.claims` / `idp.admin.sessions`. Matching is the same `hasClaim()` dot-boundary algorithm services use — the IdP eats its own dog food. Admin login: `POST /api/auth/admin-token` exchanges the env-defined credentials (IDP_ADMIN_USERNAME/_PASSWORD — no DB user) for a 30-minute admin JWT; the console's SSO login and the seeded admin user were removed 2026-12-07.
 
 Still unimplemented (planned, by design, later phases): horizontal packaging
 (the IdP process is now stateless — Redis holds all ephemeral state — but
@@ -268,7 +268,7 @@ SPA — pure API client, zero server-side UI in the IdP (which stays API +
 Swagger only, per architecture decision). Vite + React 19 + react-router, no
 UI kit.
 
-- **Auth**: dev bootstrap via `/api/auth/dev-admin-token` (IDENTITY_DEV_MODE)
+- **Auth**: admin login via `/api/auth/admin-token` (env-defined credentials)
   → Bearer in localStorage; nav sections gated on the token's `idp.admin.*`
   claims. Production login = same context shape, OIDC code flow (future).
 - **CORS**: IdP `enableCors` on `ADMIN_WEB_ORIGIN` (default Vite's 5173);
@@ -347,12 +347,18 @@ full keys; namespace grants marked n/a). The Users drawer renders it with
 provenance badges and a wildcard hint for <3-segment grants; grant/revoke
 actions refresh it in place.
 
-**OIDC login for the console** — the console is a confidential client
+**OIDC login for the console — REMOVED 2026-12-07.** The IdP admin is an
+env-defined identity (IDP_ADMIN_USERNAME/_PASSWORD) validated by
+`POST /api/auth/admin-token`; it is independent of local and AD users and
+has no DB row. The SSO login (admin-console client, PKCE exchange) and the
+seeded admin user were removed. Historical description follows.
+
+*(historical)* The console was a confidential client
 (`admin-console`, namespace `idp`, seeded; secret server-side only). The
-SPA runs authorization-code + PKCE with `resource=<issuer>/rs/idp`, so
-`extraTokenClaims` puts the user's `idp.admin.*` grants into the token's
-`claims[]` — the same shape the dev bootstrap mints. The browser only
-ever holds `{ code, verifier }`: `POST /api/auth/exchange` performs the
+SPA ran authorization-code + PKCE with `resource=<issuer>/rs/idp`, so
+`extraTokenClaims` put the user's `idp.admin.*` grants into the token's
+`claims[]` — the same shape the dev bootstrap minted. The browser only
+ever held `{ code, verifier }`: `POST /api/auth/exchange` performed the
 token exchange with the client secret and returns the access token.
 Note the RFC 8707 detail: the token endpoint needs the `resource`
 re-stated, or you get an opaque token instead of the JWT (the guard
