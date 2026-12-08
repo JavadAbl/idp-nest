@@ -106,7 +106,7 @@ export function ClientsPage() {
       await api.updateClient(editing.id, {
         clientName: editForm.clientName.trim(),
         redirectUris: uris,
-        // '' = unbound (fail-closed: no claims) — send the explicit null
+        // '' = unassigned (own-namespace claims only, the default)
         scopeId: editForm.scopeId || null,
       });
       toast(`client '${editing.clientId}' updated`, 'ok');
@@ -197,14 +197,14 @@ export function ClientsPage() {
             <label className="form-control w-full">
               <div className="label pb-1">
                 <span className="label-text">Claim scope</span>
-                <span className="label-text-alt hint">which services' claims may travel in this client's tokens</span>
+                <span className="label-text-alt hint">optional widening — the client may request this scope to also carry its services' claims</span>
               </div>
               <select
                 className="select select-bordered select-sm w-full"
                 value={form.scopeId}
                 onChange={(e) => setForm({ ...form, scopeId: e.target.value })}
               >
-                <option value="">no scope — no claims (fail-closed)</option>
+                <option value="">no scope — own namespace only (default)</option>
                 {scopes.map((s) => (
                   <option key={s.id} value={s.id}>{s.name} ({s.services.join(', ')})</option>
                 ))}
@@ -246,7 +246,7 @@ export function ClientsPage() {
                 <td>
                   {c.scopeName
                     ? <span className="badge badge-success badge-sm" title={scopes.find((s) => s.id === c.scopeId)?.services.join(', ')}>{c.scopeName}</span>
-                    : <span className="badge badge-ghost badge-sm" title="tokens carry no claims">none</span>}
+                    : <span className="badge badge-ghost badge-sm" title="no widening — own namespace claims only">none</span>}
                 </td>
                 <td className="max-w-64"><span className="hint break-all">{c.redirectUris.join(', ')}</span></td>
                 <td><span className="hint">{new Date(c.createdAt).toLocaleDateString()}</span></td>
@@ -281,14 +281,14 @@ export function ClientsPage() {
             <label className="form-control w-full">
               <div className="label pb-1">
                 <span className="label-text">Claim scope</span>
-                <span className="label-text-alt hint">unbind = tokens carry no claims (fail-closed)</span>
+                <span className="label-text-alt hint">optional widening — the client must request this scope by name to use it</span>
               </div>
               <select
                 className="select select-bordered select-sm w-full"
                 value={editForm.scopeId}
                 onChange={(e) => setEditForm({ ...editForm, scopeId: e.target.value })}
               >
-                <option value="">no scope — no claims (fail-closed)</option>
+                <option value="">no scope — own namespace only (default)</option>
                 {scopes.map((s) => (
                   <option key={s.id} value={s.id}>{s.name} ({s.services.join(', ')})</option>
                 ))}

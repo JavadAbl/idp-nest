@@ -131,11 +131,12 @@ model Grant {
 // OIDC clients & session registry (docs/05)
 // ─────────────────────────────────────────────────────────────
 
-/// Admin-defined claim scope: a named bundle of service namespaces that
-/// gates which catalog claims may travel in a client's tokens (docs/06).
-/// 'hr' scope → services ['hr'] → hr-portal tokens carry hr.* claims only,
-/// whatever else the user is granted. Fail-closed: a client with no scope
-/// gets NO claims in its tokens.
+/// Admin-defined claim scope: a named bundle of service namespaces a client
+/// may REQUEST to widen its token claims beyond its own namespace (docs/06).
+/// 'combined' scope → services ['hr','sales'] → a client assigned 'combined'
+/// gets hr.*+sales.* claims when it asks scope=...combined, and only its own
+/// namespace's claims otherwise. Unassigned clients cannot request it
+/// (invalid_scope at the authorization endpoint).
 model Scope {
   id          String         @id @default(uuid())
   name        String         @unique // 'hr' — shown in the console, used in seed
@@ -169,9 +170,10 @@ model OidcClient {
   redirectUris           String // JSON array of strings
   postLogoutRedirectUris String   @default("[]") // JSON array of strings
   serviceNamespace       String   @unique // 'inventory' — claims audience & namespace
-  /// The claim scope gating this client's tokens: only grants inside the
-  /// scope's services are released (claims.service.ts). Null = no claims
-  /// ever (fail-closed) — set a scope when registering the client.
+  /// The claim scope ASSIGNED to this client (docs/06): its service
+  /// namespaces are ADDED to the client's own namespace when the client
+  /// requests this scope by name. Null = own-namespace claims only (the
+  /// default for every client).
   scopeId                String?
   scope                  Scope?   @relation(fields: [scopeId], references: [id])
   /// HMAC-SHA256 key for signing broker events published by this service

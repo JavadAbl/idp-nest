@@ -213,30 +213,40 @@ export class ClaimsGuard implements CanActivate {
 Admin edits grants → the user's **next token refresh** (≤ access-token TTL, 5–10 min) picks up the new claims; the `iam.user.claims.updated` event lets services flush cached profiles within seconds. Revocation semantics (immediate kill) are covered in [05](./05-sessions-tokens-and-revocation.md).
 
 
-## Scope gate (client token claims)
+## Scope widening (client token claims)
 
-A claim's journey into an access token now passes TWO gates (implemented
-2026-12-07, docs/06 models `Scope` / `ScopeService` / `OidcClient.scopeId`):
+A client's tokens carry its **own namespace's** grants by default — no admin
+action, no scope request needed. An admin-defined **claim scope** (docs/06
+models `Scope` / `ScopeService` / `OidcClient.scopeId`) can only WIDEN that
+set, and only when the client exercises it (implemented 2026-12-08):
 
-1. **Resource namespace** (existing): the token's `aud` (`<issuer>/rs/<ns>`)
-   only ever carries grants inside `<ns>.*` — the audience filter in
-   `claims.service.ts claimsGetForUser`.
-2. **Client scope** (new): the CLIENT that requested the token must be bound
-   to a scope whose `services` include that namespace. Fail-closed on both
-   ends: no scope bound ⇒ no claims at all; a scope without the namespace ⇒
-   no claims for it, whatever the user holds.
+1. **Default (own namespace)**: an hr-portal token for `/rs/hr` carries
+   `['hr', …hr.* grants]` — every client gets this for free.
+2. **Widening (assigned + requested)**: the admin assigns a scope to the
+   client (e.g. `combined`, services `['hr','sales']`). The client then
+   sends the scope's NAME in the authorization request's `scope` parameter
+   (`scope=openid profile email combined`). The token's allowed namespaces
+   become `own ∪ scope.services`, and the token's `scope` claim carries the
+   scope name so the widening survives refresh.
+3. **Unassigned scope requested**: rejected at the authorization endpoint
+   with `400 invalid_scope` — an unassigned scope is not silently ignored,
+   because the issued token's `scope` would omit a name the client asked
+   for (a hard error in standards-based libraries).
 
-Worked example — the seeded dev data:
+Worked example — an admin defines scope `combined` (services `hr`, `sales`)
+and assigns it to client `hr-portal`; user `jdoe` holds grants `hr`,
+`sales`:
 
-- scope `hr` (services: `hr`) ⇐ bound to client `hr-portal`
-- scope `sales` (services: `sales`) ⇐ bound to client `sales-portal`
-- user `jdoe` holds grants `hr`, `sales` (both namespaces)
+- `hr-portal`, `scope=openid`, resource `/rs/hr` → claims `['hr', …]` (own
+  namespace — the default).
+- `hr-portal`, `scope=openid combined`, resource `/rs/hr` → claims
+  `['hr', 'sales', …]` (widened; the token is still aud-bound to `/rs/hr`).
+- `hr-portal`, `scope=openid sales` (not assigned) → `400 invalid_scope`.
+- `sales-portal`, `scope=openid sales` (assigned, own namespace) → claims
+  `['sales', …]` — an own-namespace scope is a no-op by construction.
 
-Then: an hr-portal token for `/rs/hr` carries `['hr', …hr.* grants]`; an
-hr-portal token for `/rs/sales` carries NOTHING (scope gate); a
-sales-portal token for `/rs/sales` carries `['sales', …]`. Removing a
-service from a scope (or rebinding the client) applies to the NEXT token —
-issued tokens die with their exp/sid as before.
+Unassigning a scope (or removing a service from it) applies to the NEXT
+token — issued tokens die with their exp/sid as before.
 
 Admin surface: `GET/POST/PATCH/DELETE /api/Scopes` (guarded by
 `idp.admin.clients`) + `scopeId` on client create/update; the console has a
@@ -244,4 +254,4 @@ Scopes page and a scope picker on the Clients page. `GET /api/Scopes/namespaces`
 returns every known service namespace (clients' serviceNamespace ∪ the claim
 catalog's services, tagged with origin) — the Scopes page's multi-select
 picks from it, with free-text add for namespaces nothing has registered yet
-(fail-closed still holds: an unknown namespace releases no claims).
+(an unknown namespace releases no claims — grants must exist to travel).

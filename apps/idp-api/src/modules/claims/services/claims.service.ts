@@ -9,9 +9,11 @@ import { ClaimNotFoundError, ClaimValidationError } from './claim-errors.js';
 /**
  * Central authorization logic (docs/04):
  * - Grants are stored RAW ('inventory' | 'inventory.products' | 'inventory.products.delete')
- * - JWT claims = the user's grants whose namespace matches the token's resource
- *   AND whose service is inside the CLIENT's scope (docs/06 scopes: a client
- *   only ever sees claims its scope allows — fail-closed, no scope ⇒ no claims)
+ * - JWT claims = the user's grants whose namespace is in the token's allowed
+ *   namespaces: the RESOURCE namespace (the token is aud-bound to it) ∪ the
+ *   widening from claim scopes the client requested AND is assigned
+ *   (docs/06). The default is the client's own namespace only — no admin
+ *   action needed; scopes only ever WIDEN, never narrow.
  * - The client-side guard does dot-boundary prefix matching (hasClaim in the SDK)
  * - Every grant/revoke publishes iam.user.claims.updated so services flush
  *   cached profiles within seconds instead of waiting out the access-token TTL
@@ -34,24 +36,52 @@ export class ClaimsService extends ClaimsServiceContract {
       .catch((err) => this.logger.warn(`iam.user.claims.updated publish failed: ${err}`));
   }
 
-  async claimsGetForUser(userId: string, namespace: string, clientId?: string): Promise<string[]> {
-    // Scope gate (fail-closed): the CLIENT's scope decides which services'
-    // claims may travel in its tokens. No client / no scope ⇒ nothing.
-    let allowedServices: string[] | null = null;
-    if (clientId) {
-      const client = await this.prisma.oidcClient.findUnique({
-        where: { clientId },
-        select: { scope: { select: { services: { select: { service: true } } } } },
-      });
-      allowedServices = client?.scope?.services.map((s) => s.service) ?? [];
-    }
-    if (allowedServices !== null && !allowedServices.includes(namespace)) return [];
+  /**
+   * The service namespaces whose grants may travel in a client's token:
+   * the resource namespace (what the token is FOR) plus, for every
+   * requestedScope the client is ASSIGNED, that scope's services. An
+   * assigned-but-unrequested scope contributes nothing — widening is the
+   * client's choice at request time; an unassigned scope never reaches here
+   * (getResourceServerInfo rejects it with invalid_scope).
+   */
+  async allowedNamespacesFor(namespace: string, clientId: string, requestedScopes: string[]): Promise<Set<string>> {
+    const allowed = new Set([namespace]);
+    if (requestedScopes.length === 0) return allowed;
+
+    const client = await this.prisma.oidcClient.findUnique({
+      where: { clientId },
+      select: { scope: { select: { name: true, services: { select: { service: true } } } } },
+    });
+    const assigned = client?.scope;
+    if (!assigned || !requestedScopes.includes(assigned.name)) return allowed;
+
+    for (const { service } of assigned.services) allowed.add(service);
+    return allowed;
+  }
+
+  async claimsGetForUser(
+    userId: string,
+    namespace: string,
+    clientId?: string,
+    requestedScopes: string[] = [],
+  ): Promise<string[]> {
+    // Scope gate: own namespace by default; assigned scopes widen — but only
+    // the ones this token actually requested (docs/06).
+    const allowed =
+      clientId !== undefined
+        ? await this.allowedNamespacesFor(namespace, clientId, requestedScopes)
+        : new Set([namespace]);
 
     const grants = await this.prisma.grant.findMany({ where: { userId }, select: { claimKey: true } });
-    // Only claims inside the requesting service's namespace travel in its token.
+    // Only claims in the token's allowed namespaces travel — the token is
+    // aud-bound to `namespace`, so cross-namespace claims are additive
+    // widening the client asked for, never a replacement audience.
     return grants
       .map((g) => g.claimKey)
-      .filter((key) => key === namespace || key.startsWith(`${namespace}.`));
+      .filter((key) => {
+        const service = key.split('.')[0];
+        return allowed.has(service);
+      });
   }
 
   async claimsListForUser(userId: string): Promise<string[]> {

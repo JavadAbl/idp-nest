@@ -1,16 +1,22 @@
 /**
- * Scope isolation e2e (docs/06 scopes).
+ * Scope widening e2e (docs/06 scopes).
  *
- * A scope is a named bundle of service namespaces bound to a client; the
- * client's tokens must then carry ONLY claims from those services — no
- * matter what else the user is granted, and no matter which resource the
- * token is for. This suite proves:
+ * A client's own namespace is its DEFAULT claim set — no admin action, no
+ * scope request needed. An admin-assigned scope is a WIDENING permission the
+ * client exercises by requesting the scope's NAME (scope=...<name>). This
+ * suite proves:
  *
- * 1. an hr-scoped client never mints sales.* claims (user has both)
- * 2. fail-closed: a client with NO scope gets no claims at all
- * 3. the gate follows live edits: removing a service from the scope strips
- *    the next token; adding one releases it
- * 4. scope CRUD + binding rules (delete refuses while clients are bound)
+ * 1. default: hr-portal tokens carry hr.* claims only, even with no scope
+ *    request and sales grants held by the user
+ * 2. widening: an assigned scope's services are ADDED when requested —
+ *    scope 'combined' (hr,sales) assigned to hr-portal ⇒ scope=...combined
+ *    carries hr.* AND sales.* (token still aud-bound to /rs/hr)
+ * 3. assignment is required: requesting a scope the client is NOT assigned
+ *    fails the authorization request with invalid_scope
+ * 4. widening survives refresh (the RT carries the scope; the refreshed AT
+ *    re-derives claims from it)
+ * 5. unassignment applies to the next token
+ * 6. scope CRUD + binding rules (delete refuses while clients are bound)
  *
  * Everything real except nothing: Prisma, the admin API, the OIDC
  * interaction login and the token endpoint all run in-process.
@@ -44,19 +50,33 @@ describe('Claim scopes (e2e)', () => {
   let prisma: PrismaProvider;
   let adminToken: string;
 
-  /** Full interaction login; returns the access token JWT for the resource. */
+  /**
+   * Full interaction login with an explicit scope request; returns the token
+   * response (status + body) so tests can assert both failure (invalid_scope
+   * on the authorize leg) and the granted scope on success.
+   */
   async function login(
     username: string,
     password: string,
     resource: string,
-  ): Promise<{ status: number; accessToken?: string }> {
+    scope = 'openid',
+  ): Promise<{ status: number; accessToken?: string; refreshToken?: string; tokenBody?: Record<string, unknown> }> {
     const { verifier, challenge } = pkcePair();
     const agent = request.agent(app.getHttpServer());
     const auth = await agent.get(
-      `/oidc/auth?client_id=hr-portal&response_type=code&scope=openid` +
+      `/oidc/auth?client_id=hr-portal&response_type=code&scope=${encodeURIComponent(scope)}` +
         `&redirect_uri=${encodeURIComponent(REDIRECT)}&resource=${encodeURIComponent(resource)}` +
-        `&code_challenge=${challenge}&code_challenge_method=S256&state=scope&nonce=scope-nonce`,
+        `&code_challenge=${challenge}&code_challenge_method=S256&state=scope&nonce=scope-nonce&prompt=consent`,
     );
+    // invalid_scope is served as a DIRECT 400 on the authorize leg (not a
+    // redirect — oidc-provider renders its error page before the interaction
+    // starts). That IS the observable contract surface for an unassigned
+    // claim-scope request.
+    if (auth.status === 400) {
+      // the default error page renders <pre><strong>error</strong>: NAME<pre>…
+      const error = String(auth.text).match(/<strong>error<\/strong>:\s*([^<\s]+)/)?.[1] ?? auth.body?.error;
+      return { status: 400, tokenBody: { error } };
+    }
     if (auth.status !== 303) return { status: auth.status };
     const interactionUrl = new URL(auth.headers.location, IDP);
     await agent.get(interactionUrl.pathname + interactionUrl.search);
@@ -83,14 +103,18 @@ describe('Claim scopes (e2e)', () => {
         code_verifier: verifier,
         resource,
       });
-    if (token.status !== 200) return { status: token.status };
-    return { status: 200, accessToken: (token.body as { access_token: string }).access_token };
+    if (token.status !== 200) return { status: token.status, tokenBody: token.body as Record<string, unknown> };
+    const body = token.body as { access_token: string; refresh_token?: string };
+    return { status: 200, accessToken: body.access_token, refreshToken: body.refresh_token, tokenBody: body };
   }
 
   const admin = (method: 'get' | 'post' | 'patch' | 'delete', path: string, body?: unknown) =>
     body !== undefined
-      ? request(app.getHttpServer())[method](`/api${path}`).set('authorization', `Bearer ${adminToken}`).send(body)
-      : request(app.getHttpServer())[method](`/api${path}`).set('authorization', `Bearer ${adminToken}`);
+      ? request(app.getHttpServer())[method](path).set('authorization', `Bearer ${adminToken}`).send(body)
+      : request(app.getHttpServer())[method](path).set('authorization', `Bearer ${adminToken}`);
+
+  /** claims[] from a JWT access token (empty array when absent). */
+  const claimsOf = (jwt?: string) => (decodeJwt(jwt!) as { claims?: string[] }).claims ?? [];
 
   beforeAll(async () => {
     app = await createIdpTestApp();
@@ -108,11 +132,23 @@ describe('Claim scopes (e2e)', () => {
     // shares dev.db with every other spec). ScopeService rows reference the
     // scope, so delete them first or the FK rejects the scope delete.
     await prisma.oidcClient.deleteMany({ where: { clientId: 'e2e-scoped-client' } });
-    await prisma.scopeService.deleteMany({ where: { scope: { name: 'e2e-combined' } } });
-    await prisma.scope.deleteMany({ where: { name: 'e2e-combined' } });
+    for (const name of ['e2e-combined', 'e2e-crud']) {
+      await prisma.scopeService.deleteMany({ where: { scope: { name } } });
+      await prisma.scope.deleteMany({ where: { name } });
+    }
 
-    // Local login subject carrying BOTH hr.* and sales.* grants — the scope
-    // must drop sales.* from hr-portal tokens.
+    // The widening fixture: hr-portal gets this scope ASSIGNED by the tests
+    // below. Created here (not in a test) so `-t` filtered runs see it too.
+    await prisma.scope.create({
+      data: {
+        name: 'e2e-combined',
+        description: 'hr + sales bundle',
+        services: { create: [{ service: 'hr' }, { service: 'sales' }] },
+      },
+    });
+
+    // Local login subject carrying BOTH hr.* and sales.* grants — hr-portal
+    // must default to hr.* only and only widen by request.
     await prisma.user.upsert({
       where: { username: LOGIN_USER },
       update: {},
@@ -142,7 +178,7 @@ describe('Claim scopes (e2e)', () => {
     const create = await request(app.getHttpServer())
       .post('/api/Scopes')
       .set('authorization', `Bearer ${adminToken}`)
-      .send({ name: 'e2e-combined', description: 'hr + sales bundle', services: ['hr', 'sales'] });
+      .send({ name: 'e2e-crud', description: 'CRUD lifecycle', services: ['hr', 'sales'] });
     expect(create.status).toBe(201);
     const scope = create.body as { id: string; services: string[] };
     expect(scope.services).toEqual(['hr', 'sales']);
@@ -151,7 +187,7 @@ describe('Claim scopes (e2e)', () => {
       .get('/api/Scopes')
       .set('authorization', `Bearer ${adminToken}`);
     expect(list.status).toBe(200);
-    expect((list.body as Array<{ name: string }>).some((s) => s.name === 'e2e-combined')).toBe(true);
+    expect((list.body as Array<{ name: string }>).some((s) => s.name === 'e2e-crud')).toBe(true);
 
     // reject a non-bare namespace
     const bad = await request(app.getHttpServer())
@@ -214,72 +250,120 @@ describe('Claim scopes (e2e)', () => {
     await prisma.oidcClient.deleteMany({ where: { clientId: 'e2e-scoped-client' } });
   });
 
-  it('hr-portal (hr scope): token carries hr claims, sales grants never leak', async () => {
+  it('default: own namespace claims with no scope request — sales grants never leak', async () => {
     const res = await login(LOGIN_USER, LOGIN_PASS, RESOURCE);
     expect(res.status).toBe(200);
-    const claims = (decodeJwt(res.accessToken!) as { claims?: string[] }).claims ?? [];
+    const claims = claimsOf(res.accessToken);
     expect(claims).toContain('hr');
     expect(claims).toContain('hr.employees.list');
     expect(claims.some((c) => c.startsWith('sales'))).toBe(false);
   });
 
-  it('fail-closed: unbinding the scope strips ALL claims from the next token', async () => {
+  it('assigned but unrequested: the scope adds nothing by itself', async () => {
     const hrClient = await prisma.oidcClient.findUniqueOrThrow({ where: { clientId: 'hr-portal' } });
-    await request(app.getHttpServer())
-      .patch(`/api/Clients/${hrClient.id}`)
-      .set('authorization', `Bearer ${adminToken}`)
-      .send({ scopeId: null })
-      .expect(200);
+    const combined = await prisma.scope.findUniqueOrThrow({ where: { name: 'e2e-combined' } });
+    await admin('patch', `/api/Clients/${hrClient.id}`, { scopeId: combined.id }).expect(200);
 
-    const res = await login(LOGIN_USER, LOGIN_PASS, RESOURCE);
+    // Plain openid request: assignment alone must not widen.
+    const res = await login(LOGIN_USER, LOGIN_PASS, RESOURCE, 'openid');
     expect(res.status).toBe(200);
-    const claims = (decodeJwt(res.accessToken!) as { claims?: string[] }).claims ?? [];
-    expect(claims).toEqual([]);
+    const claims = claimsOf(res.accessToken);
+    expect(claims).toContain('hr');
+    expect(claims.some((c) => c.startsWith('sales'))).toBe(false);
 
     // restore for the next test
-    const hrScope = await prisma.scope.findUniqueOrThrow({ where: { name: 'hr' } });
-    await request(app.getHttpServer())
-      .patch(`/api/Clients/${hrClient.id}`)
-      .set('authorization', `Bearer ${adminToken}`)
-      .send({ scopeId: hrScope.id })
-      .expect(200);
+    await admin('patch', `/api/Clients/${hrClient.id}`, { scopeId: null }).expect(200);
+  });
+
+  it('widening: requesting the ASSIGNED scope adds its services — and survives refresh', async () => {
+    const hrClient = await prisma.oidcClient.findUniqueOrThrow({ where: { clientId: 'hr-portal' } });
+    const combined = await prisma.scope.findUniqueOrThrow({ where: { name: 'e2e-combined' } });
+    await admin('patch', `/api/Clients/${hrClient.id}`, { scopeId: combined.id }).expect(200);
+
+    const res = await login(LOGIN_USER, LOGIN_PASS, RESOURCE, 'openid offline_access e2e-combined');
+    expect(res.status).toBe(200);
+    const claims = claimsOf(res.accessToken);
+    // own namespace still travels…
+    expect(claims).toContain('hr');
+    expect(claims).toContain('hr.employees.list');
+    // …and the scope's services are ADDED (the widening)
+    expect(claims).toContain('sales');
+    expect(claims).toContain('sales.deals.list');
+    // the token's scope claim carries the exercised scope name
+    const scopeClaim = (decodeJwt(res.accessToken!) as { scope?: string }).scope ?? '';
+    expect(scopeClaim.split(' ')).toContain('e2e-combined');
+
+    // refresh: the RT carries the granted scope; the refreshed AT must keep
+    // the widened claim set without a new authorization request.
+    expect(res.refreshToken).toBeTruthy();
+    const basic = Buffer.from('hr-portal:hr-secret').toString('base64');
+    const refreshed = await request(app.getHttpServer())
+      .post('/oidc/token')
+      .set('authorization', `Basic ${basic}`)
+      .type('form')
+      .send({
+        grant_type: 'refresh_token',
+        refresh_token: res.refreshToken,
+        resource: RESOURCE,
+      });
+    expect(refreshed.status).toBe(200);
+    const rt = refreshed.body as { access_token: string };
+    const refreshedClaims = claimsOf(rt.access_token);
+    expect(refreshedClaims).toContain('hr');
+    expect(refreshedClaims).toContain('sales');
+    expect(refreshedClaims).toContain('sales.deals.list');
+
+    // restore: unassign for the next test
+    await admin('patch', `/api/Clients/${hrClient.id}`, { scopeId: null }).expect(200);
+  });
+
+  it('unassigned scope requested: rejected with invalid_scope on the authorize leg', async () => {
+    // hr-portal has NO scope assigned now (restored above) — 'e2e-combined'
+    // must not be requestable. Also proves a bogus name fails the same way.
+    for (const bogus of ['e2e-combined', 'no-such-scope']) {
+      const res = await login(LOGIN_USER, LOGIN_PASS, RESOURCE, `openid ${bogus}`);
+      expect(res.status).toBe(400);
+      expect((res.tokenBody as { error?: string }).error).toBe('invalid_scope');
+    }
+  });
+
+  it('unassignment applies to the NEXT token: the same scope request now fails', async () => {
+    const hrClient = await prisma.oidcClient.findUniqueOrThrow({ where: { clientId: 'hr-portal' } });
+    const combined = await prisma.scope.findUniqueOrThrow({ where: { name: 'e2e-combined' } });
+    await admin('patch', `/api/Clients/${hrClient.id}`, { scopeId: combined.id }).expect(200);
+
+    // works while assigned…
+    const ok = await login(LOGIN_USER, LOGIN_PASS, RESOURCE, 'openid e2e-combined');
+    expect(ok.status).toBe(200);
+    expect(claimsOf(ok.accessToken)).toContain('sales');
+
+    // …unassign, and the very same request is rejected
+    await admin('patch', `/api/Clients/${hrClient.id}`, { scopeId: null }).expect(200);
+    const rejected = await login(LOGIN_USER, LOGIN_PASS, RESOURCE, 'openid e2e-combined');
+    expect(rejected.status).toBe(400);
+    expect((rejected.tokenBody as { error?: string }).error).toBe('invalid_scope');
   });
 
   it('live edit: adding a service to the scope releases its claims on the next token', async () => {
-    const SALES_RESOURCE = 'http://localhost:3000/rs/sales';
+    const hrClient = await prisma.oidcClient.findUniqueOrThrow({ where: { clientId: 'hr-portal' } });
+    const combined = await prisma.scope.findUniqueOrThrow({ where: { name: 'e2e-combined' } });
+    await admin('patch', `/api/Clients/${hrClient.id}`, { scopeId: combined.id }).expect(200);
 
-    // Baseline: hr scope has no 'sales' — a SALES-resource token from this
-    // client gets NO claims even though the user holds sales grants.
-    const before = await login(LOGIN_USER, LOGIN_PASS, SALES_RESOURCE);
+    // Baseline: combined = (hr, sales) — widened token carries both.
+    const before = await login(LOGIN_USER, LOGIN_PASS, RESOURCE, 'openid e2e-combined');
     expect(before.status).toBe(200);
-    expect(((decodeJwt(before.accessToken!) as { claims?: string[] }).claims ?? [])).toEqual([]);
+    expect(claimsOf(before.accessToken)).toContain('sales');
 
-    const hrScope = await prisma.scope.findUniqueOrThrow({ where: { name: 'hr' } });
-    await request(app.getHttpServer())
-      .patch(`/api/Scopes/${hrScope.id}`)
-      .set('authorization', `Bearer ${adminToken}`)
-      .send({ services: ['hr', 'sales'] })
-      .expect(200);
-
-    // Now the same request releases the sales grants.
-    const after = await login(LOGIN_USER, LOGIN_PASS, SALES_RESOURCE);
+    // Drop sales from the bundle: the SAME request must stop carrying it.
+    await admin('patch', `/api/Scopes/${combined.id}`, { services: ['hr'] }).expect(200);
+    const after = await login(LOGIN_USER, LOGIN_PASS, RESOURCE, 'openid e2e-combined');
     expect(after.status).toBe(200);
-    const claims = (decodeJwt(after.accessToken!) as { claims?: string[] }).claims ?? [];
-    expect(claims).toContain('sales');
-    expect(claims).toContain('sales.deals.list');
+    const claims = claimsOf(after.accessToken);
+    expect(claims).toContain('hr');
+    expect(claims.some((c) => c.startsWith('sales'))).toBe(false);
 
-    // And the hr-resource token is unchanged (aud-bound to hr).
-    const hrToken = await login(LOGIN_USER, LOGIN_PASS, RESOURCE);
-    expect(hrToken.status).toBe(200);
-    const hrClaims = (decodeJwt(hrToken.accessToken!) as { claims?: string[] }).claims ?? [];
-    expect(hrClaims.some((c) => c.startsWith('sales'))).toBe(false);
-    expect(hrClaims).toContain('hr');
-
-    // restore the seed state: hr only
-    await request(app.getHttpServer())
-      .patch(`/api/Scopes/${hrScope.id}`)
-      .set('authorization', `Bearer ${adminToken}`)
-      .send({ services: ['hr'] })
-      .expect(200);
+    // restore seed state: hr-portal unassigned, combined back to (hr, sales)
+    await admin('patch', `/api/Scopes/${combined.id}`, { services: ['hr', 'sales'] }).expect(200);
+    await admin('patch', `/api/Clients/${hrClient.id}`, { scopeId: null }).expect(200);
   });
 });

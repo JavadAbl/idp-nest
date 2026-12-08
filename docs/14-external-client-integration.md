@@ -118,8 +118,23 @@ Scopes:
 | `profile` | releases `preferred_username`, `name`, `auth_source` into the ID token |
 | `email` | releases `email` into the ID token |
 | `offline_access` | required for a refresh token |
+| `<claim-scope>` | **optional widening** — see below; only if the IdP admin assigned this scope to your client |
 
-Discovery advertises exactly these four (`scopes_supported`).
+Discovery advertises the four protocol scopes (`scopes_supported`). Claim
+scopes are per-client assignments, not protocol scopes — request one by
+adding its name to `scope` (e.g. `scope=openid profile email offline_access
+combined`).
+
+**Claim-scope widening (optional).** By default your access tokens carry
+claims from YOUR service namespace only (`claims[]` filtered to `<ns>.*`).
+If the admin assigned your client a claim scope (a named bundle of service
+namespaces), you may request that scope's name to also receive those
+namespaces' claims: `allowed = your-namespace ∪ scope.services`, for that
+token only. The granted scope name appears in the token response's `scope`
+and the access token's `scope` claim, and widening survives token refresh.
+Requesting a scope NOT assigned to your client fails the authorization
+request with `400 invalid_scope` — fix your configuration or ask the admin
+for the assignment.
 
 **PKCE is mandatory for every client.** `S256` only; `plain` is rejected.
 

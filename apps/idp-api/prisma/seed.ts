@@ -5,8 +5,13 @@
 // identity (IDP_ADMIN_USERNAME/_PASSWORD) validated by /api/auth/admin-token,
 // with no User row in the DB.
 //
-// Scopes: each demo client gets a same-named scope bound to its service
-// namespace, so its tokens carry exactly that namespace's claims.
+// Scopes: a client's own namespace is its default claim set (no admin action
+// needed). A scope is the WIDENING mechanism: assign one to a client and it
+// may request that scope's name to also carry the scope's services' claims.
+// The seed assigns each demo client a same-named scope containing its own
+// namespace — no widening by default, but the plumbing is exercised (an
+// admin can rebind hr-portal to the 'sales' scope or a combined one to see
+// widening in action).
 import { PrismaBetterSqlite3 } from '@prisma/adapter-better-sqlite3';
 import { PrismaClient } from '../src/common/infrastructure/database/generated/prisma/client.js';
 
@@ -40,10 +45,23 @@ async function seedScope(name: string, description: string, services: string[]) 
   return scope;
 }
 
+/** Reconcile a client's scope MEMBERSHIPS to exactly `services` (docs/06) —
+ *  widening scopes are additive over time, so stale rows from an older seed
+ *  must be dropped, not just new ones added. */
+async function reconcileScopeServices(scopeId: string, services: string[]) {
+  await prisma.scopeService.deleteMany({
+    where: { scopeId, service: { notIn: services } },
+  });
+}
+
 async function seedSalesClient() {
   const clientId = 'sales-portal';
   const clientSecret = process.env.SALES_CLIENT_SECRET ?? 'sales-secret';
+  // Own-namespace scope: assigning it changes nothing by default (own
+  // namespace already travels), but lets the portal exercise the request
+  // path — and lets an admin grow this scope to widen sales-portal.
   const scope = await seedScope('sales', 'Sales portal claims (sales.* only)', ['sales']);
+  await reconcileScopeServices(scope.id, ['sales']);
 
   // Upsert rather than skip-if-exists: redirect URIs drift between releases,
   // and a stale row rejects logins with invalid_redirect_uri even though this
@@ -81,7 +99,9 @@ async function seedSalesClient() {
 async function seedHrClient() {
   const clientId = 'hr-portal';
   const clientSecret = process.env.HR_CLIENT_SECRET ?? 'hr-secret';
+  // See seedSalesClient: own-namespace scope, no widening by default.
   const scope = await seedScope('hr', 'HR portal claims (hr.* only)', ['hr']);
+  await reconcileScopeServices(scope.id, ['hr']);
 
   // two callbacks: the plain hr-portal landing route and the Next.js
   // dummy client (apps/hr-portal-next) — same client, two app shells

@@ -20,6 +20,20 @@ export interface ProviderDeps {
   redis: RedisLike;
 }
 
+/** OIDC protocol scopes the provider itself manages (discovery,
+ * claims mapping). Everything else in a scope request is a claim-scope. */
+const STATIC_SCOPES = new Set(['openid', 'profile', 'email', 'offline_access']);
+
+/** The claim-scope names assigned to a client (at most one today — the
+ * schema's OidcClient.scopeId is M:1). Empty when none is assigned. */
+async function assignedScopeNames(prisma: PrismaProvider, clientId: string): Promise<string[]> {
+  const client = await prisma.oidcClient.findUnique({
+    where: { clientId },
+    select: { scope: { select: { name: true } } },
+  });
+  return client?.scope ? [client.scope.name] : [];
+}
+
 /**
  * oidc-provider 9.x factory (docs/02, docs/04, docs/05).
  *
@@ -84,14 +98,64 @@ export function createOidcProvider(deps: ProviderDeps): Provider {
       resourceIndicators: {
         enabled: true,
         defaultResource: (_ctx, _client, oneOf) => oneOf?.[0], // pick the (single) requested resource
-        getResourceServerInfo: (ctx, resourceIndicator) => {
+        getResourceServerInfo: async (ctx, resourceIndicator) => {
           // Resource identifiers are service namespaces: https://sso.corp.local/rs/inventory
           const namespace = resourceIndicator.split('/rs/')[1];
           if (!namespace) {
             ctx.throw(400, 'invalid_target', { error_description: 'unknown resource server' });
           }
+
+          // Claim-scope widening (docs/06): a client's tokens carry its own
+          // namespace's claims by default. Admin-assigned scopes may WIDEN
+          // that set — but only when the client exercises them, by sending
+          // the scope name in the authorization request's scope parameter.
+          // Validation happens HERE, the single choke point both the
+          // authorization and the token endpoints call (resolveRequested
+          // Resources → getResourceServerInfo).
+          //
+          // Requested scope names split into statics (openid profile email
+          // offline_access — provider-managed) and claim-scopes. A requested
+          // claim-scope the client is NOT assigned is rejected with
+          // invalid_scope — silently ignoring it would hand the client an
+          // access token whose scope claim omits a name it asked for, which
+          // standards libraries (correctly) treat as a hard error.
+          const clientId = ctx.oidc?.client?.clientId as string | undefined;
+          if (clientId && ctx.oidc?.params) {
+            const requested = ctx.oidc.params.scope;
+            const requestedScopes =
+              requested instanceof Set ? [...requested] : typeof requested === 'string' ? requested.split(' ') : [];
+            const statics = STATIC_SCOPES;
+            const claimScopes = requestedScopes.filter((s) => !statics.has(s));
+
+            if (claimScopes.length > 0) {
+              const client = await prisma.oidcClient.findUnique({
+                where: { clientId },
+                select: { scope: { select: { name: true } } },
+              });
+              const assigned = client?.scope?.name;
+              for (const name of claimScopes) {
+                if (name !== assigned) {
+                  ctx.oidc.params.scope = undefined; // checkScope already ran; stop the grant from saving the bogus name
+                  ctx.throw(
+                    400,
+                    'invalid_scope',
+                    { error_description: `scope '${name}' is not assigned to client '${clientId}'` },
+                  );
+                }
+              }
+            }
+          }
+
           return {
-            scope: 'openid profile email offline_access',
+            // The resource server ADVERTISES the assigned claim-scope name so
+            // it survives protocol filtering: the AT's scope claim is the
+            // grant's resource scope filtered by this list
+            // (grant_authorization.js getResourceScopeFiltered). Riding the
+            // scope claim is what makes widening survive refresh (the RT
+            // carries scope; the refreshed AT re-derives claims from it) and
+            // tells standards clients what was granted without a custom
+            // endpoint. With no assigned scope the list is just the statics.
+            scope: [...STATIC_SCOPES, ...(clientId ? await assignedScopeNames(prisma, clientId) : [])].join(' '),
             accessTokenTTL: config.ttlAccess,
             accessTokenFormat: 'jwt',
             // jwt omitted → default ES256 from provider keystore
@@ -148,6 +212,7 @@ export function createOidcProvider(deps: ProviderDeps): Provider {
         accountId?: string;
         sessionUid?: string;
         clientId?: string;
+        scope?: string;
         resourceServer?: { identifier?: () => string };
       };
       if (!at.accountId) return undefined;
@@ -156,14 +221,19 @@ export function createOidcProvider(deps: ProviderDeps): Provider {
       // sid — services key their deny-cache on it (docs/05 revocation flow)
       if (at.sessionUid) extra.sid = at.sessionUid;
 
-      // claims[] — the user's grants filtered to this token's resource
-      // namespace AND the client's scope (docs/06: a client whose scope has
-      // no such service gets nothing — fail-closed). With no resource
-      // indicator there is no service namespace, so no claims.
+      // claims[] — the user's grants inside the token's allowed namespaces:
+      // the resource namespace by default, widened by claim scopes the client
+      // REQUESTED and is assigned (docs/06). The AT's scope claim (set by the
+      // provider from the grant, filtered by the resource server's advertised
+      // scopes) is the transport: it carries the exercised claim-scope names
+      // through refresh, where there is no authorization request to consult.
+      // claimsGetForUser re-checks assignment against the live DB, so a scope
+      // unassigned after issuance stops widening on the next token.
       const resource = at.resourceServer?.identifier?.();
       const namespace = resource?.split('/rs/')[1];
       if (namespace && at.accountId) {
-        const claims = await claimsService.claimsGetForUser(at.accountId, namespace, at.clientId);
+        const requestedScopes = (at.scope ?? '').split(' ').filter((s) => !STATIC_SCOPES.has(s));
+        const claims = await claimsService.claimsGetForUser(at.accountId, namespace, at.clientId, requestedScopes);
         if (claims.length > 0) extra.claims = claims;
       }
 

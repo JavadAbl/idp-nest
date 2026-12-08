@@ -4,10 +4,11 @@ import { NamespacePicker } from '../components/NamespacePicker.js';
 import { useToast } from '../components/Toasts.js';
 
 /**
- * Scopes: named bundles of service namespaces that gate client tokens
- * (docs/06). A client bound to a scope only ever receives claims from the
- * scope's services — e.g. an 'hr' scope bound to the hr client keeps
- * sales.* grants out of its tokens even when the user has them.
+ * Scopes: named bundles of service namespaces a client may REQUEST to widen
+ * its token claims (docs/06). A client's own namespace is its default claim
+ * set; an assigned scope only adds its services when the client exercises
+ * it — e.g. scope 'combined' (hr, sales) assigned to the hr client lets it
+ * ask scope=...combined to also carry sales.* claims for that token.
  */
 export function ScopesPage() {
   const [scopes, setScopes] = useState<ScopeView[]>([]);
@@ -121,7 +122,7 @@ export function ScopesPage() {
         <form className="card bg-base-100 shadow-sm" onSubmit={(e) => { e.preventDefault(); void createScope(); }} aria-label="create scope">
           <div className="card-body p-4 gap-3">
             <h3 className="font-semibold">Create a scope</h3>
-            <p className="hint">a named bundle of service namespaces — a client bound to it only receives claims from these services</p>
+            <p className="hint">a named bundle of service namespaces — a client assigned it may request this scope to carry these services' claims in addition to its own</p>
             <div className="grid sm:grid-cols-2 gap-3">
               <label className="form-control w-full">
                 <div className="label pb-1"><span className="label-text">Name *</span></div>
@@ -184,7 +185,7 @@ export function ScopesPage() {
           </tbody>
         </table>
       </div>
-      {scopes.length === 0 && <p className="meta">no scopes — create one, then bind clients to it on the Clients page</p>}
+      {scopes.length === 0 && <p className="meta">no scopes — create one, then assign it to clients on the Clients page</p>}
 
       {editing && (
         <div className="card bg-base-100 shadow-sm">

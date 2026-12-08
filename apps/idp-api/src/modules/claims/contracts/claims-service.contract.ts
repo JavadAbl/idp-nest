@@ -1,10 +1,21 @@
 export abstract class ClaimsServiceContract {
   /**
-   * Claims (raw grants filtered to the namespace) for a user's JWT — docs/04.
-   * clientId, when present, applies the client's scope gate (docs/06): only
-   * services inside the scope release claims; no scope ⇒ no claims.
+   * Claims (raw grants filtered to the allowed namespaces) for a user's JWT —
+   * docs/04. The default allowed set is the token's resource namespace;
+   * requestedScopes the client is ASSIGNED widen it with their services
+   * (docs/06) — the client's own namespace always travels, scopes only add.
    */
-  abstract claimsGetForUser(userId: string, namespace: string, clientId?: string): Promise<string[]>;
+  abstract claimsGetForUser(
+    userId: string,
+    namespace: string,
+    clientId?: string,
+    requestedScopes?: string[],
+  ): Promise<string[]>;
+
+  /** Service namespaces a token for `namespace` from `clientId` may carry:
+   * the resource namespace ∪ the services of every requested ASSIGNED scope.
+   * Exposed for the OIDC layer (advertising a resource server's scopes). */
+  abstract allowedNamespacesFor(namespace: string, clientId: string, requestedScopes: string[]): Promise<Set<string>>;
 
   /** All raw grants of a user (admin effective-permissions view). */
   abstract claimsListForUser(userId: string): Promise<string[]>;

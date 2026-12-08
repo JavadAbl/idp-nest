@@ -91,9 +91,11 @@ model Grant {
 // OIDC clients & sessions
 // ─────────────────────────────────────────────────────────────
 
-/// Admin-defined claim scope: a named bundle of service namespaces that
-/// gates which catalog claims may travel in a bound client's tokens.
-/// Fail-closed: a client with no scope gets NO claims in its tokens.
+/// Admin-defined claim scope: a named bundle of service namespaces a client
+/// may REQUEST to widen its token claims beyond its own namespace.
+/// 'combined' scope → services ['hr','sales'] → a client assigned 'combined'
+/// gets hr.*+sales.* claims when it asks scope=...combined; without the
+/// request it gets only its own namespace's claims (the default).
 model Scope {
   id          String   @id @default(uuid())
   name        String   @unique    // 'hr' — shown in the console, used in seed
@@ -120,7 +122,7 @@ model OidcClient {
   backchannelLogoutUri String?
   serviceNamespace   String   @unique       // 'inventory' — for broker auth & audience
   brokerKeyHash      String?                // per-service HMAC key for broker events
-  scopeId            String?                // claim scope gating this client's tokens (null = none, fail-closed)
+  scopeId            String?                // assigned claim scope (null = own-namespace claims only, the default)
   createdAt          DateTime @default(now())
 }
 
