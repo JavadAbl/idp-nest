@@ -8,17 +8,21 @@ import { GroupClaimService } from './services/group-claim.service.js';
 import { BackchannelLogoutService } from './services/backchannel-logout.service.js';
 import { AlertDispatcherService } from './services/alert-dispatcher.service.js';
 import { SharedDenyListService } from './services/shared-deny-list.service.js';
+import { TokenSettingsService } from './services/token-settings.service.js';
 import { SecurityController } from './controllers/security.controller.js';
+import { TokenSettingsController } from './controllers/token-settings.controller.js';
 
 /**
  * Security module (docs/09 Phase 4): login throttling, the security audit
- * trail, AD group→claim mapping rules, back-channel logout delivery.
- * Global — the throttle and event services are hot-path dependencies of
- * the interaction and session flows.
+ * trail, AD group→claim mapping rules, back-channel logout delivery, and
+ * the runtime token-lifetime settings (admin console → Tokens). Global —
+ * the throttle and event services are hot-path dependencies of the
+ * interaction and session flows; TokenSettingsService is a hot-path
+ * dependency of the oidc-provider's ttl functions (per-issuance reads).
  */
 @Global()
 @Module({
-  controllers: [SecurityController],
+  controllers: [SecurityController, TokenSettingsController],
   providers: [
     AlertDispatcherService,
     SecurityEventService,
@@ -34,7 +38,8 @@ import { SecurityController } from './controllers/security.controller.js';
       useFactory: (redis: RedisLike): RedisThrottleStore => new RedisThrottleStore(redis),
     },
     LoginThrottleService,
+    TokenSettingsService,
   ],
-  exports: [SecurityEventService, LoginThrottleService, GroupClaimService, BackchannelLogoutService, SharedDenyListService],
+  exports: [SecurityEventService, LoginThrottleService, GroupClaimService, BackchannelLogoutService, SharedDenyListService, TokenSettingsService],
 })
 export class SecurityModule {}

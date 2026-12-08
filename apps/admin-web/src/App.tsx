@@ -7,6 +7,7 @@ import { ScopesPage } from './pages/Scopes.js';
 import { SessionsPage } from './pages/Sessions.js';
 import { CatalogPage } from './pages/catalog/Catalog.js';
 import { SecurityPage } from './pages/Security.js';
+import { TokensPage } from './pages/Tokens.js';
 
 /**
  * Shell + routing. The nav doubles as the claim-availability map: sections
@@ -64,6 +65,7 @@ export function App() {
             <Route path="/sessions" element={<SessionsPage />} />
             <Route path="/catalog" element={<CatalogPage />} />
             <Route path="/security" element={<SecurityPage />} />
+            <Route path="/tokens" element={<TokensPage />} />
             <Route path="*" element={<UsersPage />} />
           </Routes>
         </main>
@@ -80,6 +82,7 @@ export function App() {
             {has('idp.admin.sessions') && nav('/sessions', 'Sessions')}
             {has('idp.admin.claims') && nav('/catalog', 'Claim catalog')}
             {nav('/security', 'Security')}
+            {nav('/tokens', 'Tokens')}
           </nav>
           <button className="btn btn-sm btn-outline opacity-90" onClick={logout}>
             Sign out

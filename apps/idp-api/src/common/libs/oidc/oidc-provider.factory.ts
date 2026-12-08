@@ -9,6 +9,7 @@ import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.
 import { OidcConfigs } from '#common/config/configs/oidc.config.js';
 import { ClaimsServiceContract } from '#modules/claims/contracts/claims-service.contract.js';
 import { UsersServiceContract } from '#modules/user/contracts/user-service.contract.js';
+import type { TokenSettingsService } from '#modules/security/services/token-settings.service.js';
 
 export interface ProviderDeps {
   config: OidcConfigs;
@@ -18,6 +19,10 @@ export interface ProviderDeps {
   /** The shared Redis connection — ALL runtime protocol state lives there
    * (docs/05) so every replica can serve any request. */
   redis: RedisLike;
+  /** Runtime-editable token lifetimes (admin console → Tokens section).
+   *  Optional only so non-DI callers (none today) keep compiling; the
+   *  OidcModule always passes the real service. */
+  tokenSettings?: Pick<TokenSettingsService, 'ttlFor'>;
 }
 
 /** OIDC protocol scopes the provider itself manages (discovery,
@@ -48,9 +53,21 @@ async function assignedScopeNames(prisma: PrismaProvider, clientId: string): Pro
  * - Clients come from Prisma (OidcClient table) via the adapter's Client model
  */
 export function createOidcProvider(deps: ProviderDeps): Provider {
-  const { config, prisma, claimsService, usersService } = deps;
+  const { config, prisma, claimsService, usersService, tokenSettings } = deps;
 
   const jwks = JSON.parse(fs.readFileSync(config.jwksPath, 'utf-8'));
+
+  // Token lifetimes are admin-editable at runtime (admin console → Tokens,
+  // persisted in AppSetting). oidc-provider validates its configuration ONCE
+  // at construction, but TTL entries may be plain functions
+  // (configuration.js checkTTL) — so the provider is built with closures that
+  // read the LIVE value on every issuance. A console save therefore takes
+  // effect on the next issued token with no restart and no provider rebuild;
+  // already-issued tokens keep their original exp (JWTs are immutable).
+  // Without the service (should not happen via OidcModule) the env boot
+  // defaults apply — identical to the previous static behavior.
+  const liveTtl = (kind: 'access' | 'refresh' | 'session', fallback: number) => () =>
+    tokenSettings ? tokenSettings.ttlFor(kind) : fallback;
 
   // Internal IdP — no consent screen, but the consent PROMPT must stay
   // registered: oidc-provider drops `offline_access` from the requested scope
@@ -85,11 +102,11 @@ export function createOidcProvider(deps: ProviderDeps): Provider {
     },
 
     ttl: {
-      AccessToken: config.ttlAccess,
-      RefreshToken: config.ttlRefresh,
-      Session: config.ttlSession,
-      IdToken: config.ttlAccess,
-      Grant: config.ttlRefresh,
+      AccessToken: liveTtl('access', config.ttlAccess),
+      RefreshToken: liveTtl('refresh', config.ttlRefresh),
+      Session: liveTtl('session', config.ttlSession),
+      IdToken: liveTtl('access', config.ttlAccess),
+      Grant: liveTtl('refresh', config.ttlRefresh),
       Interaction: 10 * 60, // login page gets 10 minutes
     },
 
@@ -153,7 +170,7 @@ export function createOidcProvider(deps: ProviderDeps): Provider {
             // tells standards clients what was granted without a custom
             // endpoint. With no assigned scopes the list is just the statics.
             scope: [...STATIC_SCOPES, ...(clientId ? await assignedScopeNames(prisma, clientId) : [])].join(' '),
-            accessTokenTTL: config.ttlAccess,
+            accessTokenTTL: tokenSettings ? tokenSettings.ttlFor('access') : config.ttlAccess,
             accessTokenFormat: 'jwt',
             // jwt omitted → default ES256 from provider keystore
           };

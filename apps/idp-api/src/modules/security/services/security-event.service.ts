@@ -11,7 +11,9 @@ export type SecurityEventType =
   | 'group_rules_applied'
   | 'token_family_revoked'
   | 'ad_sync_completed'
-  | 'ad_sync_failed';
+  | 'ad_sync_failed'
+  | 'token_settings_updated'
+  | 'token_settings_reset';
 
 export interface RecordSecurityEventInput {
   type: SecurityEventType;

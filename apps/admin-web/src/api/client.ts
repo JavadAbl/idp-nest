@@ -255,6 +255,17 @@ export interface GroupRule {
   createdAt: string;
 }
 
+/** Effective token lifetimes in SECONDS (GET/PUT /tokens/settings).
+ *  source: 'env' = boot defaults in effect, 'db' = console override. */
+export interface TokenSettingsView {
+  accessTtl: number;
+  refreshTtl: number;
+  sessionTtl: number;
+  source: 'env' | 'db';
+  updatedAt: string | null;
+  updatedBy: string | null;
+}
+
 // ── API surface — maps 1:1 to the IdP controllers ──
 
 export const api = {
@@ -333,6 +344,13 @@ export const api = {
   createGroupRule: (groupName: string, claimKey: string) =>
     request<GroupRule>('POST', '/security/group-rules', { groupName, claimKey }),
   deleteGroupRule: (id: string) => request<void>('DELETE', `/security/group-rules/${id}`),
+
+  // tokens (idp.admin — full-admin token, like the security rules) —
+  // runtime-editable token lifetimes; saves apply to the NEXT issued token
+  tokenSettings: () => request<TokenSettingsView>('GET', '/tokens/settings'),
+  updateTokenSettings: (payload: { accessTtl?: number; refreshTtl?: number; sessionTtl?: number }) =>
+    request<TokenSettingsView>('PUT', '/tokens/settings', payload),
+  resetTokenSettings: () => request<void>('POST', '/tokens/settings/reset'),
 };
 
 /** The IdP's claim-key grammar: 2–3 dot-separated lowercase segments. */

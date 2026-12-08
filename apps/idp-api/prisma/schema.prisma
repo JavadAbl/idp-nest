@@ -258,10 +258,24 @@ model SecurityEvent {
 /// at login: auto-grants that no longer match are removed.
 model GroupClaimRule {
   id         String   @id @default(cuid())
-  groupName  String // AD group name (CN) — matched case-insensitively
+  groupName  String // AD group name (CN), matched case-insensitively
   claimKey   String // full catalog key, e.g. inventory.products.list
   approvedBy String
   createdAt  DateTime @default(now())
 
   @@unique([groupName, claimKey])
+}
+
+/// Runtime-editable settings (admin console → token lifetimes). Generic KV:
+/// key = setting name (e.g. 'token.ttl.access'), value = JSON-encoded. The
+/// .env OIDC_TTL_* values are the BOOT defaults; a row here OVERRIDES the
+/// env default until deleted. Replicas pick changes up via the 5s cache in
+/// TokenSettingsService (no restart, no provider rebuild — ttl functions
+/// read the live value per issuance).
+model AppSetting {
+  key       String   @id
+  value     String // JSON-encoded value
+  updatedBy String // 'admin-api' | 'seed' | 'migrate'
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 }
