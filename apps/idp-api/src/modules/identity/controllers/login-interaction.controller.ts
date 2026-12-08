@@ -79,7 +79,7 @@ export class LoginInteractionController {
     const ip = req.ip;
 
     if (!username || !password) {
-      res.status(200).send(renderLoginPage({ uid, error: 'Username and password are required.', step: null }));
+      res.status(200).send(renderLoginPage({ uid, error: 'نام کاربری و رمز عبور الزامی است.', step: null }));
       return;
     }
 
@@ -88,8 +88,14 @@ export class LoginInteractionController {
     try {
       await this.throttle.assertAllowed(username, ip);
     } catch (err) {
+      // The throttle throws English messages with a seconds countdown; the
+      // login page is Persian, so re-render the same fact for the user.
+      const seconds = /(\d+)\s*s\b/.exec(String((err as { message?: string }).message))?.[1];
+      const faError = seconds
+        ? `تلاش‌های ناموفق زیاد بود؛ ${seconds} ثانیه دیگر دوباره امتحان کنید.`
+        : 'تلاش‌های ناموفق زیاد بود؛ کمی صبر کنید و دوباره امتحان کنید.';
       res.status((err as { status: number }).status ?? 423).send(
-        renderLoginPage({ uid, error: (err as { message?: string }).message ?? 'Too many attempts.', step: null }),
+        renderLoginPage({ uid, error: faError, step: null }),
       );
       return;
     }
@@ -101,7 +107,7 @@ export class LoginInteractionController {
       this.logger.error(`login failed for ${username}: ${String(err)}`);
       // Wrong credentials / disabled account — same message for both (docs/08).
       await this.throttle.recordFailure(username, ip);
-      res.status(200).send(renderLoginPage({ uid, error: 'Invalid username or password.', step: null }));
+      res.status(200).send(renderLoginPage({ uid, error: 'نام کاربری یا رمز عبور اشتباه است.', step: null }));
       return;
     }
 
@@ -127,11 +133,11 @@ export class LoginInteractionController {
     const { userId, password, confirm } = body;
 
     if (!userId || !password || password !== confirm) {
-      res.status(200).send(renderLoginPage({ uid, error: 'Passwords do not match.', step: null }));
+      res.status(200).send(renderLoginPage({ uid, error: 'تکرار رمز عبور با رمز جدید یکسان نیست.', step: null }));
       return;
     }
     if (password.length < 10) {
-      res.status(200).send(renderLoginPage({ uid, error: 'New password must be at least 10 characters.', step: null }));
+      res.status(200).send(renderLoginPage({ uid, error: 'رمز عبور جدید باید حداقل ۱۰ کاراکتر باشد.', step: null }));
       return;
     }
 
