@@ -18,6 +18,8 @@
  *   the HTML attribute. Login works with JS fully disabled.
  */
 
+import { brandingUrl } from '../branding-assets.js';
+
 /** Brand palette — sampled from the logo asset. */
 const BRAND = {
   teal: '#00b7bd',
@@ -96,7 +98,7 @@ export function renderLoginPage(opts: {
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <meta name="color-scheme" content="light" />
 <title>ورود — آتیه‌سازان امید نسل امروز</title>
-<link rel="icon" type="image/png" href="/branding/logo.png" />
+<link rel="icon" type="image/png" href="${brandingUrl('logo')}" />
 <style>
   :root {
     --teal: ${BRAND.teal};
@@ -111,17 +113,19 @@ export function renderLoginPage(opts: {
     --card: #ffffff;
   }
   /* Self-hosted Vazirmatn (OFL, v33.003) — served by /branding/*.woff2 so the
-     page renders Persian correctly even on an isolated network (no CDN). */
+     page renders Persian correctly even on an isolated network (no CDN).
+     URLs carry a content hash (branding-assets.ts): the routes are cached
+     immutable for a year, so an unversioned URL would pin old font bytes. */
   @font-face {
     font-family: "Vazirmatn";
-    src: url("/branding/Vazirmatn-Regular.woff2") format("woff2");
+    src: url("${brandingUrl('vazirRegular')}") format("woff2");
     font-weight: 400;
     font-style: normal;
     font-display: swap;
   }
   @font-face {
     font-family: "Vazirmatn";
-    src: url("/branding/Vazirmatn-Bold.woff2") format("woff2");
+    src: url("${brandingUrl('vazirBold')}") format("woff2");
     font-weight: 700 800;
     font-style: normal;
     font-display: swap;
@@ -417,7 +421,7 @@ export function renderLoginPage(opts: {
 
     <section class="panel">
       <div class="logo-line">
-        <img src="/branding/logo.png" alt="آتیه‌سازان امید نسل امروز" width="540" height="175" />
+        <img src="${brandingUrl('logo')}" alt="آتیه‌سازان امید نسل امروز" width="540" height="175" />
         <span class="sep" aria-hidden="true"></span>
         <span class="org">سامانه ورود یکپارچه<br/>Single Sign-On</span>
       </div>
