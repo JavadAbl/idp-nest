@@ -19,6 +19,7 @@ import { IdentityResolverService } from '../services/identity-resolver.service.j
 import { LoginThrottleService } from '#modules/security/services/login-throttle.service.js';
 import { SecurityEventService } from '#modules/security/services/security-event.service.js';
 import { UsersServiceContract } from '#modules/user/contracts/user-service.contract.js';
+import { renderLoginPage } from '../views/login-page.js';
 
 /**
  * The single login page (docs/02 flow steps 3–5).
@@ -62,7 +63,7 @@ export class LoginInteractionController {
       return;
     }
 
-    res.type('html').status(200).send(this.page(uid, null, null));
+    res.type('html').status(200).send(renderLoginPage({ uid, error: null, step: null }));
   }
 
   @Post(':uid')
@@ -78,7 +79,7 @@ export class LoginInteractionController {
     const ip = req.ip;
 
     if (!username || !password) {
-      res.status(200).send(this.page(uid, 'Username and password are required.', null));
+      res.status(200).send(renderLoginPage({ uid, error: 'Username and password are required.', step: null }));
       return;
     }
 
@@ -88,7 +89,7 @@ export class LoginInteractionController {
       await this.throttle.assertAllowed(username, ip);
     } catch (err) {
       res.status((err as { status: number }).status ?? 423).send(
-        this.page(uid, (err as { message?: string }).message ?? 'Too many attempts.', null),
+        renderLoginPage({ uid, error: (err as { message?: string }).message ?? 'Too many attempts.', step: null }),
       );
       return;
     }
@@ -100,7 +101,7 @@ export class LoginInteractionController {
       this.logger.error(`login failed for ${username}: ${String(err)}`);
       // Wrong credentials / disabled account — same message for both (docs/08).
       await this.throttle.recordFailure(username, ip);
-      res.status(200).send(this.page(uid, 'Invalid username or password.', null));
+      res.status(200).send(renderLoginPage({ uid, error: 'Invalid username or password.', step: null }));
       return;
     }
 
@@ -108,7 +109,7 @@ export class LoginInteractionController {
 
     if (login.mustChangePassword) {
       // Forced first-login change (local users only).
-      res.status(200).send(this.page(uid, null, { userId: login.user.id }));
+      res.status(200).send(renderLoginPage({ uid, error: null, step: { userId: login.user.id } }));
       return;
     }
 
@@ -126,11 +127,11 @@ export class LoginInteractionController {
     const { userId, password, confirm } = body;
 
     if (!userId || !password || password !== confirm) {
-      res.status(200).send(this.page(uid, 'Passwords do not match.', null));
+      res.status(200).send(renderLoginPage({ uid, error: 'Passwords do not match.', step: null }));
       return;
     }
     if (password.length < 10) {
-      res.status(200).send(this.page(uid, 'New password must be at least 10 characters.', null));
+      res.status(200).send(renderLoginPage({ uid, error: 'New password must be at least 10 characters.', step: null }));
       return;
     }
 
@@ -244,55 +245,5 @@ export class LoginInteractionController {
       { login: { accountId }, consent: { grantId: grant.jti } },
       { mergeWithLastSubmission: false },
     );
-  }
-
-  /** Minimal login page. `step` present ⇒ the must-change-password form. */
-  private page(uid: string, error: string | null, step: { userId: string } | null): string {
-    const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    const action = step ? `/interaction/${encodeURIComponent(uid)}/password` : `/interaction/${encodeURIComponent(uid)}`;
-
-    const form = step
-      ? `
-        <input type="hidden" name="userId" value="${esc(step.userId)}" />
-        <label>New password<input type="password" name="password" autocomplete="new-password" required minlength="10" /></label>
-        <label>Confirm password<input type="password" name="confirm" autocomplete="new-password" required minlength="10" /></label>`
-      : `
-        <label>Username<input type="text" name="username" autocomplete="username" autofocus required /></label>
-        <label>Password<input type="password" name="password" autocomplete="current-password" required /></label>`;
-
-    const heading = step ? 'Choose a new password' : 'Sign in';
-    const notice = step ? '<p class="notice">First sign-in with an admin-created password. Set your own password to continue.</p>' : '';
-
-    return `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Sign in — SSO</title>
-<style>
-  :root { color-scheme: light dark; }
-  body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; display: grid; place-items: center; min-height: 100vh; margin: 0; background: #f4f5f7; }
-  .card { background: #fff; border: 1px solid #e2e4e9; border-radius: 12px; padding: 2rem; width: min(92vw, 380px); box-shadow: 0 8px 30px rgba(20,24,40,.08); }
-  h1 { font-size: 1.3rem; margin: 0 0 1rem; }
-  label { display: block; font-size: .85rem; margin: .8rem 0 .25rem; color: #3c4049; }
-  input { width: 100%; box-sizing: border-box; padding: .55rem .7rem; border: 1px solid #c9ccd4; border-radius: 8px; font-size: 1rem; }
-  button { margin-top: 1.2rem; width: 100%; padding: .65rem; border: 0; border-radius: 8px; background: #1f6feb; color: #fff; font-size: 1rem; cursor: pointer; }
-  button:hover { background: #1a5fd0; }
-  .error { color: #b42318; background: #fef3f2; border: 1px solid #fecdca; border-radius: 8px; padding: .6rem .8rem; font-size: .9rem; }
-  .notice { color: #175cd3; background: #eff8ff; border: 1px solid #b2ddff; border-radius: 8px; padding: .6rem .8rem; font-size: .9rem; }
-  @media (prefers-color-scheme: dark) { body { background:#14161a; } .card { background:#1c1f26; border-color:#2a2e38; } label { color:#a8adb8; } input { background:#14161a; color:#e6e8ec; border-color:#3a3f4c; } }
-</style>
-</head>
-<body>
-  <main class="card">
-    <h1>${heading}</h1>
-    ${notice}
-    ${error ? `<p class="error">${esc(error)}</p>` : ''}
-    <form method="post" action="${esc(action)}">${form}
-      <button type="submit">${step ? 'Save and continue' : 'Sign in'}</button>
-    </form>
-  </main>
-</body>
-</html>`;
   }
 }

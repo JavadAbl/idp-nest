@@ -37,8 +37,13 @@ describe('IdP (e2e)', () => {
     ).compile();
 
     app = moduleFixture.createNestApplication();
-    // Mirror main.ts: the admin API lives under the global 'api' prefix...
-    app.setGlobalPrefix('api');
+    // Mirror main.ts: the admin API lives under the global 'api' prefix
+    // (branding assets excluded — they're referenced root-level by the login
+    // page), and the global ValidationPipe (DTO checks like UserCreateLocalDto
+    // / ClientCreateDto) — without it, invalid payloads would NOT 400 here.
+    app.setGlobalPrefix('api', {
+      exclude: ['interaction/:uid', 'interaction/:uid/password', 'branding/logo.png', 'branding/Vazirmatn-Regular.woff2', 'branding/Vazirmatn-Bold.woff2'],
+    });
     // ...and the global ValidationPipe (DTO checks like UserCreateLocalDto /
     // ClientCreateDto) — without it, invalid payloads would NOT 400 here.
     const { ValidationPipe } = await import('@nestjs/common');
@@ -112,6 +117,29 @@ describe('IdP (e2e)', () => {
       .get('/api/Users')
       .set('authorization', `Bearer ${adminToken}`)
       .expect(200);
+  });
+
+  // ── Branding assets (login page) ──────────────────────────
+
+  it('branding: logo is served root-level with image/png + cache headers', async () => {
+    const res = await request(app.getHttpServer()).get('/branding/logo.png').expect(200);
+    expect(res.headers['content-type']).toMatch(/^image\/png/);
+    expect(res.headers['cache-control']).toMatch(/max-age/);
+    // PNG magic bytes
+    expect((res.body as Buffer).subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47]))).toBe(true);
+  });
+
+  it('branding: Vazirmatn fonts are served as woff2', async () => {
+    for (const font of ['Vazirmatn-Regular.woff2', 'Vazirmatn-Bold.woff2']) {
+      const res = await request(app.getHttpServer()).get(`/branding/${font}`).expect(200);
+      expect(res.headers['content-type']).toBe('font/woff2');
+      // woff2 magic "wOF2"
+      expect((res.body as Buffer).subarray(0, 4).toString('ascii')).toBe('wOF2');
+    }
+  });
+
+  it('branding: unknown asset 404s (no directory listing, no fallback)', () => {
+    return request(app.getHttpServer()).get('/branding/nope.png').expect(404);
   });
 
   it('claims catalog tree is served to an authorized admin', () => {

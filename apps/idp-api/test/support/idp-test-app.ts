@@ -36,7 +36,7 @@ export function mountIdpRoutes(app: INestApplication): void {
   mountOidcProvider(app, provider, undefined, { userinfo: userinfo.handle });
 
   app.setGlobalPrefix('api', {
-    exclude: ['interaction/:uid', 'interaction/:uid/password'],
+    exclude: ['interaction/:uid', 'interaction/:uid/password', 'branding/logo.png', 'branding/Vazirmatn-Regular.woff2', 'branding/Vazirmatn-Bold.woff2'],
   });
 }
 

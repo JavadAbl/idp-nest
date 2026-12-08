@@ -150,6 +150,12 @@ describe('SSO across clients', () => {
     const form = await agent.get(interactionUrl.pathname + interactionUrl.search);
     expect(form.status).toBe(200);
     expect(form.text).toMatch(/name="password"/);
+    // The branded page (آتیه‌سازان امید نسل امروز): RTL Persian, the logo,
+    // and the form contract must all be present on the same render.
+    expect(form.text).toMatch(/dir="rtl"/);
+    expect(form.text).toMatch(/آتیه‌سازان امید نسل امروز/);
+    expect(form.text).toMatch(/\/branding\/logo\.png/);
+    expect(form.text).toMatch(/name="username"/);
 
     const submit = await agent
       .post(interactionUrl.pathname + interactionUrl.search)

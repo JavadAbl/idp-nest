@@ -187,7 +187,7 @@ describe('Directory import + bulk grant (e2e)', () => {
       req.url = req.url.replace(/^\/oidc/, '') || '/';
       providerHandler(req, res);
     });
-    app.setGlobalPrefix('api', { exclude: ['interaction/:uid', 'interaction/:uid/password'] });
+    app.setGlobalPrefix('api', { exclude: ['interaction/:uid', 'interaction/:uid/password', 'branding/logo.png', 'branding/Vazirmatn-Regular.woff2', 'branding/Vazirmatn-Bold.woff2'] });
     await app.init();
 
     prisma = app.get(PrismaProvider);

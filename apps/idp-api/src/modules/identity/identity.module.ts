@@ -5,6 +5,7 @@ import { IdentityResolverService } from './services/identity-resolver.service.js
 import { AdSyncService } from './services/ad-sync.service.js';
 import { OidcUserinfoService } from './services/oidc-userinfo.service.js';
 import { LoginInteractionController } from './controllers/login-interaction.controller.js';
+import { BrandingController } from './controllers/branding.controller.js';
 import { AdminTokenController } from './controllers/admin-token.controller.js';
 
 import { AdSyncController } from './controllers/ad-sync.controller.js';
@@ -13,7 +14,7 @@ import { OidcModule } from '#common/libs/oidc/oidc.module.js';
 
 @Module({
   imports: [UserModule, OidcModule],
-  controllers: [LoginInteractionController, AdminTokenController, AdSyncController],
+  controllers: [LoginInteractionController, BrandingController, AdminTokenController, AdSyncController],
   providers: [AdIdentitySource, LocalIdentitySource, IdentityResolverService, AdSyncService, OidcUserinfoService],
   // Exported so main.ts / the e2e bootstrap can mount it at /oidc/me, ahead
   // of the provider's own (aud-strict) userinfo route.
