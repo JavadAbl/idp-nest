@@ -92,7 +92,9 @@ model Grant {
 // ─────────────────────────────────────────────────────────────
 
 /// Admin-defined claim scope: a named bundle of service namespaces a client
-/// may REQUEST to widen its token claims beyond its own namespace.
+/// may REQUEST to widen its token claims beyond its own namespace. A client
+/// may hold MANY scopes (ClientScope); their namespaces UNION when more
+/// than one is requested in the same token.
 /// 'combined' scope → services ['hr','sales'] → a client assigned 'combined'
 /// gets hr.*+sales.* claims when it asks scope=...combined; without the
 /// request it gets only its own namespace's claims (the default).
@@ -101,7 +103,7 @@ model Scope {
   name        String   @unique    // 'hr' — shown in the console, used in seed
   description String?
   services    ScopeService[]
-  clients     OidcClient[]
+  clients     ClientScope[]
   createdAt   DateTime @default(now())
 }
 
@@ -122,8 +124,22 @@ model OidcClient {
   backchannelLogoutUri String?
   serviceNamespace   String   @unique       // 'inventory' — for broker auth & audience
   brokerKeyHash      String?                // per-service HMAC key for broker events
-  scopeId            String?                // assigned claim scope (null = own-namespace claims only, the default)
+  scopes             ClientScope[]          // assigned claim scopes (M:N) — zero or many
   createdAt          DateTime @default(now())
+}
+
+/// Client ↔ scope assignment (M:N). Each requested assigned scope widens the
+/// token's allowed namespaces by that scope's services (union across all
+/// requested scopes).
+model ClientScope {
+  id        String     @id @default(uuid())
+  clientId  String
+  client    OidcClient @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  scopeId   String
+  scope     Scope      @relation(fields: [scopeId], references: [id])
+  createdAt DateTime   @default(now())
+
+  @@unique([clientId, scopeId])
 }
 
 /// The "who's logged in" registry (see docs/05).

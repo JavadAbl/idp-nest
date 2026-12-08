@@ -2,8 +2,9 @@ export abstract class ClaimsServiceContract {
   /**
    * Claims (raw grants filtered to the allowed namespaces) for a user's JWT —
    * docs/04. The default allowed set is the token's resource namespace;
-   * requestedScopes the client is ASSIGNED widen it with their services
-   * (docs/06) — the client's own namespace always travels, scopes only add.
+   * every requestedScope the client is ASSIGNED widens it with that scope's
+   * services (docs/06, M:N assignments — the namespaces UNION across all
+   * requested scopes). The client's own namespace always travels.
    */
   abstract claimsGetForUser(
     userId: string,

@@ -13,11 +13,12 @@ export interface ScopeDto {
 
 /**
  * Claim-scope administration (docs/06): a scope is a named bundle of service
- * namespaces. A client bound to a scope only ever receives claims from those
- * services in its tokens — the gate is applied at issuance
- * (claims.service.ts claimsGetForUser), fail-closed on both sides: a client
- * with no scope gets NO claims, and removing a service from a scope takes
- * effect on the next token (existing tokens die with their exp/sid).
+ * namespaces a client may REQUEST to widen its token claims beyond its own
+ * namespace. Assignments are M:N (ClientScope) — a client holds zero or many
+ * scopes, and the namespaces of every REQUESTED assigned scope UNION with
+ * the client's own namespace (claims.service.ts allowedNamespacesFor).
+ * Unassigning (or editing a scope's services) applies to the NEXT token;
+ * existing tokens die with their exp/sid.
  */
 @Injectable()
 export class ScopesService {
@@ -30,7 +31,7 @@ export class ScopesService {
       orderBy: { createdAt: 'asc' },
       include: {
         services: { orderBy: { service: 'asc' } },
-        clients: { select: { clientId: true } },
+        clients: { select: { client: { select: { clientId: true } } }, orderBy: { createdAt: 'asc' } },
       },
     });
     return scopes.map((s) => ({
@@ -38,7 +39,7 @@ export class ScopesService {
       name: s.name,
       description: s.description,
       services: s.services.map((x) => x.service),
-      clientIds: s.clients.map((c) => c.clientId),
+      clientIds: s.clients.map((c) => c.client.clientId),
       createdAt: s.createdAt,
     }));
   }
@@ -74,9 +75,13 @@ export class ScopesService {
     return [...byService.values()].sort((a, b) => a.service.localeCompare(b.service));
   }
 
-  async scopeGetOne(id: string): Promise<ScopeDto> {    const s = await this.prisma.scope.findUnique({
+  async scopeGetOne(id: string): Promise<ScopeDto> {
+    const s = await this.prisma.scope.findUnique({
       where: { id },
-      include: { services: true, clients: { select: { clientId: true } } },
+      include: {
+        services: { orderBy: { service: 'asc' } },
+        clients: { select: { client: { select: { clientId: true } } }, orderBy: { createdAt: 'asc' } },
+      },
     });
     if (!s) throw new NotFoundException(`scope ${id} not found`);
     return {
@@ -84,7 +89,7 @@ export class ScopesService {
       name: s.name,
       description: s.description,
       services: s.services.map((x) => x.service),
-      clientIds: s.clients.map((c) => c.clientId),
+      clientIds: s.clients.map((c) => c.client.clientId),
       createdAt: s.createdAt,
     };
   }
@@ -100,7 +105,7 @@ export class ScopesService {
         description: payload.description,
         services: { create: payload.services.map((service) => ({ service })) },
       },
-      include: { services: true, clients: { select: { clientId: true } } },
+      include: { services: { orderBy: { service: 'asc' } }, clients: { select: { client: { select: { clientId: true } } }, orderBy: { createdAt: 'asc' } } },
     });
     this.logger.log(`scope '${scope.name}' created (services: ${payload.services.join(', ')})`);
     return this.toDto(scope);
@@ -130,17 +135,17 @@ export class ScopesService {
           },
         }),
       },
-      include: { services: true, clients: { select: { clientId: true } } },
+      include: { services: { orderBy: { service: 'asc' } }, clients: { select: { client: { select: { clientId: true } } }, orderBy: { createdAt: 'asc' } } },
     });
     this.logger.log(`scope '${scope.name}' updated`);
     return this.toDto(scope);
   }
 
   async scopeDelete(id: string): Promise<void> {
-    const inUse = await this.prisma.oidcClient.count({ where: { scopeId: id } });
+    const inUse = await this.prisma.clientScope.count({ where: { scopeId: id } });
     if (inUse > 0) {
       throw new BadRequestException(
-        `scope is bound to ${inUse} client(s) — unbind them first (deleting it would silently strip their claims)`,
+        `scope is assigned to ${inUse} client(s) — unassign them first (deleting it would silently strip their widening)`,
       );
     }
     // ScopeService rows reference the scope (no cascade in the schema), so
@@ -170,13 +175,20 @@ export class ScopesService {
     }
   }
 
-  private toDto(s: { id: string; name: string; description: string | null; createdAt: Date; services: Array<{ service: string }>; clients: Array<{ clientId: string }> }): ScopeDto {
+  private toDto(s: {
+    id: string;
+    name: string;
+    description: string | null;
+    createdAt: Date;
+    services: Array<{ service: string }>;
+    clients: Array<{ client: { clientId: string } }>;
+  }): ScopeDto {
     return {
       id: s.id,
       name: s.name,
       description: s.description,
       services: s.services.map((x) => x.service),
-      clientIds: s.clients.map((c) => c.clientId),
+      clientIds: s.clients.map((c) => c.client.clientId),
       createdAt: s.createdAt,
     };
   }

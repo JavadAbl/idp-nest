@@ -8,10 +8,10 @@
 // Scopes: a client's own namespace is its default claim set (no admin action
 // needed). A scope is the WIDENING mechanism: assign one to a client and it
 // may request that scope's name to also carry the scope's services' claims.
-// The seed assigns each demo client a same-named scope containing its own
-// namespace — no widening by default, but the plumbing is exercised (an
-// admin can rebind hr-portal to the 'sales' scope or a combined one to see
-// widening in action).
+// Assignments are M:N — a client may hold many scopes; their namespaces
+// UNION when more than one is requested. The seed assigns each demo client a
+// same-named scope containing its own namespace — no widening by default,
+// but the plumbing is exercised.
 import { PrismaBetterSqlite3 } from '@prisma/adapter-better-sqlite3';
 import { PrismaClient } from '../src/common/infrastructure/database/generated/prisma/client.js';
 
@@ -54,6 +54,16 @@ async function reconcileScopeServices(scopeId: string, services: string[]) {
   });
 }
 
+/** Assign a scope to a client (M:N via ClientScope), idempotently. */
+async function assignScope(clientId: string, scopeId: string) {
+  const client = await prisma.oidcClient.findUniqueOrThrow({ where: { clientId }, select: { id: true } });
+  await prisma.clientScope.upsert({
+    where: { clientId_scopeId: { clientId: client.id, scopeId } },
+    update: {},
+    create: { clientId: client.id, scopeId },
+  });
+}
+
 async function seedSalesClient() {
   const clientId = 'sales-portal';
   const clientSecret = process.env.SALES_CLIENT_SECRET ?? 'sales-secret';
@@ -87,10 +97,9 @@ async function seedSalesClient() {
       redirectUris,
       postLogoutRedirectUris,
       serviceNamespace: 'sales',
-      scopeId: scope.id,
     },
   });
-  await prisma.oidcClient.updateMany({ where: { clientId }, data: { scopeId: scope.id } });
+  await assignScope(clientId, scope.id);
   console.log(`✅ sales OIDC client: '${clientId}' (namespace: sales, scope: sales, callbacks: ${redirectUris})`);
 }
 
@@ -126,10 +135,9 @@ async function seedHrClient() {
       redirectUris,
       postLogoutRedirectUris,
       serviceNamespace: 'hr',
-      scopeId: scope.id,
     },
   });
-  await prisma.oidcClient.updateMany({ where: { clientId }, data: { scopeId: scope.id } });
+  await assignScope(clientId, scope.id);
   console.log(`✅ hr OIDC client: '${clientId}' (namespace: hr, scope: hr, callbacks: ${redirectUris})`);
 }
 

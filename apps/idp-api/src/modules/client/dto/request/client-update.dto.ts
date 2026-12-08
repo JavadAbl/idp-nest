@@ -29,8 +29,11 @@ export class ClientUpdateDto {
   @IsNotEmpty()
   notes?: string;
 
-  /** Rebind the claim scope. Explicit null unbinds (fail-closed: no claims). */
+  /** Reassign the claim scopes. Present = REPLACE the whole set ([] clears
+   *  all — own-namespace claims only); absent = unchanged. */
   @IsOptional()
-  @IsUUID()
-  scopeId?: string | null;
+  @IsArray()
+  @ArrayMaxSize(20)
+  @IsUUID(undefined, { each: true })
+  scopeIds?: string[];
 }

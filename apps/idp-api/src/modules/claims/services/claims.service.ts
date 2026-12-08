@@ -11,9 +11,10 @@ import { ClaimNotFoundError, ClaimValidationError } from './claim-errors.js';
  * - Grants are stored RAW ('inventory' | 'inventory.products' | 'inventory.products.delete')
  * - JWT claims = the user's grants whose namespace is in the token's allowed
  *   namespaces: the RESOURCE namespace (the token is aud-bound to it) ∪ the
- *   widening from claim scopes the client requested AND is assigned
- *   (docs/06). The default is the client's own namespace only — no admin
- *   action needed; scopes only ever WIDEN, never narrow.
+ *   widening from EVERY claim scope the client requested AND is assigned
+ *   (docs/06 — assignments are M:N, so a token requesting scopes A and B
+ *   widens by A.services ∪ B.services). The default is the client's own
+ *   namespace only — no admin action needed; scopes only ever WIDEN.
  * - The client-side guard does dot-boundary prefix matching (hasClaim in the SDK)
  * - Every grant/revoke publishes iam.user.claims.updated so services flush
  *   cached profiles within seconds instead of waiting out the access-token TTL
@@ -38,11 +39,12 @@ export class ClaimsService extends ClaimsServiceContract {
 
   /**
    * The service namespaces whose grants may travel in a client's token:
-   * the resource namespace (what the token is FOR) plus, for every
-   * requestedScope the client is ASSIGNED, that scope's services. An
-   * assigned-but-unrequested scope contributes nothing — widening is the
-   * client's choice at request time; an unassigned scope never reaches here
-   * (getResourceServerInfo rejects it with invalid_scope).
+   * the resource namespace (what the token is FOR) plus the UNION of the
+   * services of every requestedScope the client is ASSIGNED. Assigned-but-
+   * unrequested scopes contribute nothing — widening is the client's choice
+   * at request time (and it may request any subset of its assignments); an
+   * unassigned scope never reaches here (getResourceServerInfo rejects it
+   * with invalid_scope).
    */
   async allowedNamespacesFor(namespace: string, clientId: string, requestedScopes: string[]): Promise<Set<string>> {
     const allowed = new Set([namespace]);
@@ -50,12 +52,16 @@ export class ClaimsService extends ClaimsServiceContract {
 
     const client = await this.prisma.oidcClient.findUnique({
       where: { clientId },
-      select: { scope: { select: { name: true, services: { select: { service: true } } } } },
+      select: {
+        scopes: {
+          where: { scope: { name: { in: requestedScopes } } },
+          select: { scope: { select: { services: { select: { service: true } } } } },
+        },
+      },
     });
-    const assigned = client?.scope;
-    if (!assigned || !requestedScopes.includes(assigned.name)) return allowed;
-
-    for (const { service } of assigned.services) allowed.add(service);
+    for (const { scope } of client?.scopes ?? []) {
+      for (const { service } of scope.services) allowed.add(service);
+    }
     return allowed;
   }
 

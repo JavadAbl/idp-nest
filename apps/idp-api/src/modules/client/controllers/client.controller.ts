@@ -31,7 +31,8 @@ export class ClientController {
         ClientDto,
         {
           ...c,
-          scopeName: c.scope?.name ?? null,
+          scopeIds: c.scopes.map((s) => s.scope.id),
+          scopeNames: c.scopes.map((s) => s.scope.name),
           redirectUris: JSON.parse(c.redirectUris),
           postLogoutRedirectUris: JSON.parse(c.postLogoutRedirectUris),
         },

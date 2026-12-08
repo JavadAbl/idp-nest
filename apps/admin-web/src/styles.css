@@ -21,6 +21,33 @@
 .error { @apply alert alert-error py-2 px-3 text-sm; }
 .ok { @apply alert alert-success py-2 px-3 text-sm; }
 
+/* ── Form styling (shared) ──────────────────────────────────────────────
+   daisyUI field parts assembled consistently: label ABOVE input with a
+   consistent 4px gap, help/error BELOW, inputs full-width at a comfortable
+   size (input-md — input-sm everywhere made dense admin forms tiring). */
+.field { @apply flex w-full flex-col gap-1; }
+.field > .label-text { @apply text-sm font-medium text-base-content/80; }
+.field-input { @apply input w-full; }
+.field-select { @apply select w-full; }
+.field-textarea { @apply textarea w-full font-mono text-sm leading-6; }
+.field-help { @apply text-xs text-base-content/50; }
+.field-error { @apply text-xs text-error; }
+
+/* Form grid: 2-up on sm+, 3-up on lg+ — the create forms are wide, and a
+   single column of md inputs wastes most of the card. */
+.form-grid { @apply grid gap-4 sm:grid-cols-2 lg:grid-cols-3; }
+.form-grid .col-span-2 { @apply sm:col-span-2; }
+
+/* Card-hosted forms: roomier padding + a divider above the actions. */
+.form-card { @apply card bg-base-100 shadow-sm; }
+.form-card .card-body { @apply gap-4 p-5; }
+.form-actions { @apply flex flex-wrap items-center gap-2 border-t border-base-200 pt-4; }
+
+/* Checkbox row for multi-select scope assignment: name + service hint on
+   one line, hover feedback, tighter than daisyUI's default label spacing. */
+.check-row { @apply flex cursor-pointer items-center gap-3 rounded-lg border border-base-200 bg-base-200/40 px-3 py-2 transition-colors hover:border-primary/40 hover:bg-primary/5; }
+.check-row.selected { @apply border-primary/60 bg-primary/10; }
+
 /* Security audit rows worth immediate attention (lockout / token-family
    revocation / backchannel logout) — kept as a class because
    Security.test.tsx asserts on it. */

@@ -22,19 +22,29 @@ const CLIENT: OidcClientView = {
   redirectUris: ['http://localhost:4100/callback'],
   postLogoutRedirectUris: [],
   serviceNamespace: 'hr',
-  scopeId: 'scope-1',
-  scopeName: 'hr',
+  scopeIds: ['scope-1'],
+  scopeNames: ['hr'],
   createdAt: '2026-12-01T00:00:00Z',
 };
 
-const SCOPE = {
-  id: 'scope-1',
-  name: 'hr',
-  description: 'HR portal claims (hr.* only)',
-  services: ['hr'],
-  clientIds: ['hr-portal'],
-  createdAt: '2026-12-01T00:00:00Z',
-};
+const SCOPES = [
+  {
+    id: 'scope-1',
+    name: 'hr',
+    description: 'HR portal claims (hr.* only)',
+    services: ['hr'],
+    clientIds: ['hr-portal'],
+    createdAt: '2026-12-01T00:00:00Z',
+  },
+  {
+    id: 'scope-2',
+    name: 'hr-sales',
+    description: 'Widening bundle',
+    services: ['hr', 'sales'],
+    clientIds: [],
+    createdAt: '2026-12-02T00:00:00Z',
+  },
+];
 
 function renderPage() {
   render(
@@ -47,7 +57,7 @@ function renderPage() {
 beforeEach(() => {
   vi.clearAllMocks();
   apiMock.clients.mockResolvedValue([CLIENT]);
-  apiMock.scopes.mockResolvedValue([SCOPE]);
+  apiMock.scopes.mockResolvedValue(SCOPES);
 });
 
 describe('ClientsPage', () => {
@@ -91,6 +101,31 @@ describe('ClientsPage', () => {
     expect(screen.getByRole('button', { name: 'Copy' })).toBeInTheDocument();
     // list refreshed
     expect(apiMock.clients.mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('registers a client with MULTIPLE scopes assigned (M:N checkboxes)', async () => {
+    apiMock.createClient.mockResolvedValue({ id: 'client-2', clientId: 'billing-portal', clientSecret: 'x' });
+    renderPage();
+
+    await userEvent.click(await screen.findByRole('button', { name: '+ Register client' }));
+    await userEvent.type(screen.getByLabelText(/Client id/), 'billing-portal');
+    await userEvent.type(screen.getByLabelText(/Display name \*/), 'Billing Portal');
+    await userEvent.type(screen.getByLabelText(/Service namespace/), 'billing');
+    await userEvent.type(screen.getByLabelText(/Redirect URIs/), 'http://localhost:5000/callback');
+    // assign both scopes via the checkbox card list
+    await userEvent.click(screen.getByRole('checkbox', { name: 'assign scope hr' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'assign scope hr-sales' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Register client' }));
+
+    await waitFor(() =>
+      expect(apiMock.createClient).toHaveBeenCalledWith({
+        clientId: 'billing-portal',
+        clientName: 'Billing Portal',
+        serviceNamespace: 'billing',
+        redirectUris: ['http://localhost:5000/callback'],
+        scopeIds: ['scope-1', 'scope-2'],
+      }),
+    );
   });
 
   it('rejects a non-http(s) redirect URI client-side without calling the API', async () => {
@@ -146,7 +181,7 @@ describe('ClientsPage', () => {
     expect(apiMock.rotateClientSecret).not.toHaveBeenCalled();
   });
 
-  it('edits a client: name + redirect URIs saved through the PATCH endpoint', async () => {
+  it('edits a client: name + redirect URIs + scope set saved through the PATCH endpoint', async () => {
     apiMock.updateClient.mockResolvedValue(undefined);
     renderPage();
 
@@ -156,16 +191,35 @@ describe('ClientsPage', () => {
     await userEvent.type(nameInput, 'HR Portal v2');
     const uriBox = screen.getByDisplayValue('http://localhost:4100/callback');
     await userEvent.type(uriBox, '\nhttp://localhost:4101/callback');
+    // add a second scope to the assignment (M:N)
+    await userEvent.click(screen.getByRole('checkbox', { name: 'assign scope hr-sales' }));
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     await waitFor(() =>
       expect(apiMock.updateClient).toHaveBeenCalledWith('client-1', {
         clientName: 'HR Portal v2',
         redirectUris: ['http://localhost:4100/callback', 'http://localhost:4101/callback'],
-        // the fixture's scope-1 stays selected through the edit
-        scopeId: 'scope-1',
+        scopeIds: ['scope-1', 'scope-2'],
       }),
     );
     expect(await screen.findByRole('status')).toHaveTextContent("client 'hr-portal' updated");
+  });
+
+  it('clears ALL scope assignments when every checkbox is unchecked', async () => {
+    apiMock.updateClient.mockResolvedValue(undefined);
+    renderPage();
+
+    await userEvent.click(await screen.findByRole('button', { name: 'edit' }));
+    // the client's own assignment is pre-checked — uncheck it (own namespace only)
+    await userEvent.click(screen.getByRole('checkbox', { name: 'assign scope hr' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() =>
+      expect(apiMock.updateClient).toHaveBeenCalledWith('client-1', {
+        clientName: 'HR Portal',
+        redirectUris: ['http://localhost:4100/callback'],
+        scopeIds: [],
+      }),
+    );
   });
 });

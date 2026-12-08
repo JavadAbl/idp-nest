@@ -9,6 +9,10 @@ import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.
  * base64url) and returned exactly once — same UX as GitHub PATs. The
  * stored value is the plain secret (oidc-provider compares plaintext on
  * client_secret_basic), so GET endpoints must never expose the column.
+ *
+ * Scope assignments are M:N (ClientScope — docs/06): a client holds zero
+ * or many claim scopes; each one it REQUESTS widens its token's allowed
+ * namespaces by that scope's services (union across the requested set).
  */
 @Injectable()
 export class ClientsService {
@@ -18,19 +22,23 @@ export class ClientsService {
   ) {}
 
   async clientGetMany() {
-    // scope joined for the console's scope picker (name next to the FK)
+    // scopes joined for the console's scope picker (names next to the rows)
     return this.prisma.oidcClient.findMany({
       orderBy: { createdAt: 'asc' },
-      include: { scope: { select: { name: true } } },
+      include: { scopes: { select: { scope: { select: { id: true, name: true } } }, orderBy: { createdAt: 'asc' } } },
     });
   }
 
-  /** A scope binding must reference an existing scope row (BadRequest, not
+  /** Every scope id must reference an existing scope row (BadRequest, not
    *  500, when the console sends a stale/typo'd id). */
-  private async assertScopeExists(scopeId: string | null | undefined): Promise<void> {
-    if (scopeId === undefined || scopeId === null) return;
-    const scope = await this.prisma.scope.findUnique({ where: { id: scopeId }, select: { id: true } });
-    if (!scope) throw new BadRequestException(`scope ${scopeId} not found`);
+  private async assertScopesExist(scopeIds: string[] | undefined): Promise<void> {
+    if (!scopeIds || scopeIds.length === 0) return;
+    const found = await this.prisma.scope.findMany({ where: { id: { in: scopeIds } }, select: { id: true } });
+    if (found.length !== new Set(scopeIds).size) {
+      const known = new Set(found.map((s) => s.id));
+      const missing = [...new Set(scopeIds)].filter((id) => !known.has(id));
+      throw new BadRequestException(`scope(s) not found: ${missing.join(', ')}`);
+    }
   }
 
   async clientCreate(payload: {
@@ -39,9 +47,9 @@ export class ClientsService {
     serviceNamespace: string;
     redirectUris: string[];
     postLogoutRedirectUris?: string[];
-    scopeId?: string | null;
+    scopeIds?: string[];
   }) {
-    await this.assertScopeExists(payload.scopeId);
+    await this.assertScopesExist(payload.scopeIds);
     await this.clientRep.checkDuplicateBy({ where: { clientId: payload.clientId } }, 'clientId', payload.clientId);
     await this.clientRep.checkDuplicateBy(
       { where: { serviceNamespace: payload.serviceNamespace } },
@@ -57,7 +65,9 @@ export class ClientsService {
         redirectUris: JSON.stringify(payload.redirectUris),
         postLogoutRedirectUris: JSON.stringify(payload.postLogoutRedirectUris ?? []),
         serviceNamespace: payload.serviceNamespace,
-        scopeId: payload.scopeId ?? null,
+        ...(payload.scopeIds && {
+          scopes: { create: [...new Set(payload.scopeIds)].map((scopeId) => ({ scopeId })) },
+        }),
       },
     });
   }
@@ -77,10 +87,10 @@ export class ClientsService {
       clientName?: string;
       redirectUris?: string[];
       postLogoutRedirectUris?: string[];
-      scopeId?: string | null;
+      scopeIds?: string[];
     },
   ) {
-    await this.assertScopeExists(payload.scopeId);
+    await this.assertScopesExist(payload.scopeIds);
     const client = await this.clientRep.findUnique({ where: { id } });
     if (!client) throw new NotFoundException(`client ${id} not found`);
     return this.clientRep.update({
@@ -91,8 +101,14 @@ export class ClientsService {
         ...(payload.postLogoutRedirectUris && {
           postLogoutRedirectUris: JSON.stringify(payload.postLogoutRedirectUris),
         }),
-        // scopeId may be explicitly null (unbind) — spread only when the key exists
-        ...(payload.scopeId !== undefined && { scopeId: payload.scopeId }),
+        // scopeIds, when present, REPLACES the whole assignment set ([] clears
+        // all — absent leaves unchanged)
+        ...(payload.scopeIds && {
+          scopes: {
+            deleteMany: {},
+            create: [...new Set(payload.scopeIds)].map((scopeId) => ({ scopeId })),
+          },
+        }),
       },
     });
   }

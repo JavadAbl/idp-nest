@@ -108,8 +108,10 @@ export interface OidcClientView {
   redirectUris: string[];
   postLogoutRedirectUris: string[];
   serviceNamespace: string;
-  scopeId: string | null;
-  scopeName: string | null;
+  /** Assigned claim scopes (M:N): each one the client REQUESTS widens its
+   *  token claims by that scope's services (union across requested scopes). */
+  scopeIds: string[];
+  scopeNames: string[];
   createdAt: string;
 }
 
@@ -120,7 +122,9 @@ export interface NamespaceView {
   inCatalog: boolean;
 }
 
-/** Claim scope: a named bundle of service namespaces gating a client's tokens. */
+/** Claim scope: a named bundle of service namespaces. Assigned to zero or
+ * many clients (M:N); a client may request any assigned scope by name to
+ * widen its token claims by that scope's services. */
 export interface ScopeView {
   id: string;
   name: string;
@@ -283,14 +287,14 @@ export const api = {
   // oidc clients (AdminGuard: idp.admin.clients) — the secret appears ONLY
   // in the create / rotate responses (GitHub-PAT style); list never has it
   clients: () => request<OidcClientView[]>('GET', '/Clients'),
-  createClient: (payload: { clientId: string; clientName: string; serviceNamespace: string; redirectUris: string[]; postLogoutRedirectUris?: string[]; scopeId?: string | null }) =>
+  createClient: (payload: { clientId: string; clientName: string; serviceNamespace: string; redirectUris: string[]; postLogoutRedirectUris?: string[]; scopeIds?: string[] }) =>
     request<ClientSecretView>('POST', '/Clients', payload),
   rotateClientSecret: (id: string) => request<ClientSecretView>('POST', `/Clients/${id}/rotate-secret`),
-  updateClient: (id: string, payload: { clientName?: string; redirectUris?: string[]; postLogoutRedirectUris?: string[]; scopeId?: string | null }) =>
+  updateClient: (id: string, payload: { clientName?: string; redirectUris?: string[]; postLogoutRedirectUris?: string[]; scopeIds?: string[] }) =>
     request<void>('PATCH', `/Clients/${id}`, payload),
 
   // claim scopes (AdminGuard: idp.admin.clients) — a scope bundles service
-  // namespaces and gates which claims travel in a bound client's tokens
+  // namespaces a client may REQUEST to widen its token claims (M:N)
   scopes: () => request<ScopeView[]>('GET', '/Scopes'),
   scopeNamespaces: () => request<NamespaceView[]>('GET', '/Scopes/namespaces'),
   createScope: (payload: { name: string; description?: string; services: string[] }) =>

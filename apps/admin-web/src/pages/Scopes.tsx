@@ -119,16 +119,25 @@ export function ScopesPage() {
       </div>
 
       {showCreate && (
-        <form className="card bg-base-100 shadow-sm" onSubmit={(e) => { e.preventDefault(); void createScope(); }} aria-label="create scope">
-          <div className="card-body p-4 gap-3">
-            <h3 className="font-semibold">Create a scope</h3>
-            <p className="hint">a named bundle of service namespaces — a client assigned it may request this scope to carry these services' claims in addition to its own</p>
-            <div className="grid sm:grid-cols-2 gap-3">
-              <label className="form-control w-full">
-                <div className="label pb-1"><span className="label-text">Name *</span></div>
-                <input className="input input-bordered input-sm w-full" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="hr" autoComplete="off" />
+        <form className="form-card" onSubmit={(e) => { e.preventDefault(); void createScope(); }} aria-label="create scope">
+          <div className="card-body">
+            <div>
+              <h3 className="font-semibold">Create a scope</h3>
+              <p className="hint">a named bundle of service namespaces — a client assigned it may request this scope to carry these services' claims in addition to its own. Assign it to clients on the Clients page (a client may hold many scopes; their namespaces union when more than one is requested).</p>
+            </div>
+
+            <div className="form-grid">
+              <label className="field">
+                <span className="label-text">Name *</span>
+                <input className="field-input" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="hr-sales" autoComplete="off" />
+                <span className="field-help">the string clients put in their scope= parameter</span>
+              </label>
+              <label className="field">
+                <span className="label-text">Description</span>
+                <input className="field-input" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder="HR and Sales claims bundle" autoComplete="off" />
               </label>
             </div>
+
             <NamespacePicker
               namespaces={namespaces}
               selected={form.services}
@@ -136,14 +145,15 @@ export function ScopesPage() {
               label="Service namespaces *"
               invalid={!!formError && form.services.length === 0}
             />
-            <label className="form-control w-full">
-              <div className="label pb-1"><span className="label-text">Description</span></div>
-              <input className="input input-bordered input-sm w-full" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder="HR portal claims (hr.* only)" autoComplete="off" />
-            </label>
+
             {formError && <p className="error" role="alert">{formError}</p>}
-            <div>
+
+            <div className="form-actions">
               <button type="submit" className="btn btn-primary btn-sm" disabled={busy || !form.name.trim() || form.services.length === 0}>
                 Create scope
+              </button>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setShowCreate(false); setFormError(null); }}>
+                cancel
               </button>
             </div>
           </div>
@@ -156,7 +166,7 @@ export function ScopesPage() {
             <tr>
               <th>Scope</th>
               <th>Services</th>
-              <th>Bound clients</th>
+              <th>Assigned clients</th>
               <th>Description</th>
               <th></th>
             </tr>
@@ -185,31 +195,40 @@ export function ScopesPage() {
           </tbody>
         </table>
       </div>
-      {scopes.length === 0 && <p className="meta">no scopes — create one, then assign it to clients on the Clients page</p>}
+      {scopes.length === 0 && <p className="meta">no scopes — create one, then assign it to clients on the Clients page (a client may hold many)</p>}
 
       {editing && (
-        <div className="card bg-base-100 shadow-sm">
-          <div className="card-body p-4 gap-3">
-            <h3 className="font-semibold flex items-center gap-2">
-              <code className="kbd kbd-sm">{editing.name}</code>
+        <div className="form-card">
+          <div className="card-body">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="font-semibold flex items-center gap-2">
+                Edit <code className="kbd kbd-sm">{editing.name}</code>
+              </h3>
               <button className="btn btn-ghost btn-xs" onClick={() => setEditing(null)}>close</button>
-            </h3>
-            <label className="form-control w-full">
-              <div className="label pb-1"><span className="label-text">Name</span></div>
-              <input className="input input-bordered input-sm w-full" value={editForm.name} onChange={(e) => setEditForm({ ...editForm, name: e.target.value })} />
-            </label>
+            </div>
+
+            <div className="form-grid">
+              <label className="field">
+                <span className="label-text">Name</span>
+                <input className="field-input" value={editForm.name} onChange={(e) => setEditForm({ ...editForm, name: e.target.value })} />
+                <span className="field-help">clients already requesting the old name break on rename</span>
+              </label>
+              <label className="field">
+                <span className="label-text">Description</span>
+                <input className="field-input" value={editForm.description} onChange={(e) => setEditForm({ ...editForm, description: e.target.value })} />
+              </label>
+            </div>
+
             <NamespacePicker
               namespaces={namespaces}
               selected={editForm.services}
               onChange={(services) => setEditForm({ ...editForm, services })}
               label="Service namespaces"
             />
-            <label className="form-control w-full">
-              <div className="label pb-1"><span className="label-text">Description</span></div>
-              <input className="input input-bordered input-sm w-full" value={editForm.description} onChange={(e) => setEditForm({ ...editForm, description: e.target.value })} />
-            </label>
+
             <p className="hint">edits apply to the next token — already-issued tokens die with their exp/sid</p>
-            <div className="flex gap-2">
+
+            <div className="form-actions">
               <button className="btn btn-primary btn-sm" disabled={busy} onClick={() => void saveEdit()}>Save</button>
               <button className="btn btn-ghost btn-sm" onClick={() => setEditing(null)}>cancel</button>
             </div>

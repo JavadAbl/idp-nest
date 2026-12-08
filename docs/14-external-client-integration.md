@@ -127,14 +127,15 @@ combined`).
 
 **Claim-scope widening (optional).** By default your access tokens carry
 claims from YOUR service namespace only (`claims[]` filtered to `<ns>.*`).
-If the admin assigned your client a claim scope (a named bundle of service
-namespaces), you may request that scope's name to also receive those
-namespaces' claims: `allowed = your-namespace ∪ scope.services`, for that
-token only. The granted scope name appears in the token response's `scope`
-and the access token's `scope` claim, and widening survives token refresh.
-Requesting a scope NOT assigned to your client fails the authorization
-request with `400 invalid_scope` — fix your configuration or ask the admin
-for the assignment.
+If the admin assigned your client claim scopes (named bundles of service
+namespaces — zero or many), you may request any subset of them by name to
+also receive those namespaces' claims:
+`allowed = your-namespace ∪ ⋃ scope.services` — the namespaces UNION across
+every scope you request, for that token only. The granted names appear in
+the token response's `scope` and the access token's `scope` claim, and
+widening survives token refresh. Requesting a scope NOT assigned to your
+client fails the authorization request with `400 invalid_scope` — fix your
+configuration or ask the admin for the assignment.
 
 **PKCE is mandatory for every client.** `S256` only; `plain` is rejected.
 

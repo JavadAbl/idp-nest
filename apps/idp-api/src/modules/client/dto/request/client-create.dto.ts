@@ -39,9 +39,12 @@ export class ClientCreateDto {
   @IsHttpUrlAllowingLocalhost({ each: true })
   postLogoutRedirectUris?: string[];
 
-  /** Claim scope gating this client's tokens (docs/06). Null = no claims
-   *  ever released (fail-closed) — create one via /api/Scopes first. */
+  /** Claim scopes to ASSIGN (docs/06, M:N): each one the client later
+   *  REQUESTS widens its token claims by that scope's services. Empty /
+   *  omitted = own-namespace claims only (the default). */
   @IsOptional()
-  @IsUUID()
-  scopeId?: string | null;
+  @IsArray()
+  @ArrayMaxSize(20)
+  @IsUUID(undefined, { each: true })
+  scopeIds?: string[];
 }

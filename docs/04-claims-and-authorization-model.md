@@ -216,32 +216,40 @@ Admin edits grants → the user's **next token refresh** (≤ access-token TTL, 
 ## Scope widening (client token claims)
 
 A client's tokens carry its **own namespace's** grants by default — no admin
-action, no scope request needed. An admin-defined **claim scope** (docs/06
-models `Scope` / `ScopeService` / `OidcClient.scopeId`) can only WIDEN that
-set, and only when the client exercises it (implemented 2026-12-08):
+action, no scope request needed. Admin-defined **claim scopes** (docs/06
+models `Scope` / `ScopeService` / `ClientScope` — assignments are **M:N**)
+can only WIDEN that set, and only when the client exercises them
+(implemented 2026-12-08):
 
 1. **Default (own namespace)**: an hr-portal token for `/rs/hr` carries
    `['hr', …hr.* grants]` — every client gets this for free.
-2. **Widening (assigned + requested)**: the admin assigns a scope to the
-   client (e.g. `combined`, services `['hr','sales']`). The client then
-   sends the scope's NAME in the authorization request's `scope` parameter
-   (`scope=openid profile email combined`). The token's allowed namespaces
-   become `own ∪ scope.services`, and the token's `scope` claim carries the
-   scope name so the widening survives refresh.
+2. **Widening (assigned + requested)**: the admin assigns zero or many
+   scopes to the client (e.g. `hr-sales` → services `['hr','sales']` and
+   `reports` → services `['reports']`). The client then sends the scopes'
+   NAMES in the authorization request's `scope` parameter
+   (`scope=openid profile email hr-sales reports`) — any subset of its
+   assignments. The token's allowed namespaces become
+   `own ∪ ⋃ scope.services` (the namespaces UNION across every requested
+   scope), and the token's `scope` claim carries the exercised names so the
+   widening survives refresh.
 3. **Unassigned scope requested**: rejected at the authorization endpoint
    with `400 invalid_scope` — an unassigned scope is not silently ignored,
    because the issued token's `scope` would omit a name the client asked
    for (a hard error in standards-based libraries).
 
-Worked example — an admin defines scope `combined` (services `hr`, `sales`)
-and assigns it to client `hr-portal`; user `jdoe` holds grants `hr`,
-`sales`:
+Worked example — an admin defines scopes `hr-sales` (services `hr`,
+`sales`) and `reports` (services `reports`), and assigns BOTH to client
+`hr-portal`; user `jdoe` holds grants `hr`, `sales`, `reports`:
 
 - `hr-portal`, `scope=openid`, resource `/rs/hr` → claims `['hr', …]` (own
-  namespace — the default).
-- `hr-portal`, `scope=openid combined`, resource `/rs/hr` → claims
+  namespace — the default; assignments alone add nothing).
+- `hr-portal`, `scope=openid hr-sales`, resource `/rs/hr` → claims
   `['hr', 'sales', …]` (widened; the token is still aud-bound to `/rs/hr`).
-- `hr-portal`, `scope=openid sales` (not assigned) → `400 invalid_scope`.
+- `hr-portal`, `scope=openid hr-sales reports`, resource `/rs/hr` → claims
+  `['hr', 'sales', 'reports', …]` (UNION across both requested scopes).
+- `hr-portal`, `scope=openid hr-sales sales` (`sales` is not a scope name,
+  and `hr-sales` alone does not cover it) → `400 invalid_scope` unless a
+  scope with that exact name is assigned.
 - `sales-portal`, `scope=openid sales` (assigned, own namespace) → claims
   `['sales', …]` — an own-namespace scope is a no-op by construction.
 
@@ -249,8 +257,9 @@ Unassigning a scope (or removing a service from it) applies to the NEXT
 token — issued tokens die with their exp/sid as before.
 
 Admin surface: `GET/POST/PATCH/DELETE /api/Scopes` (guarded by
-`idp.admin.clients`) + `scopeId` on client create/update; the console has a
-Scopes page and a scope picker on the Clients page. `GET /api/Scopes/namespaces`
+`idp.admin.clients`) + `scopeIds: string[]` on client create/update ([] =
+clears all assignments; absent = unchanged); the console has a Scopes page
+and a multi-select scope picker on the Clients page. `GET /api/Scopes/namespaces`
 returns every known service namespace (clients' serviceNamespace ∪ the claim
 catalog's services, tagged with origin) — the Scopes page's multi-select
 picks from it, with free-text add for namespaces nothing has registered yet

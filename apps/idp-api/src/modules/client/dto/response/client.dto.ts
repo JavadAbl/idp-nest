@@ -31,11 +31,13 @@ export class ClientDto {
   @Expose()
   serviceNamespace: string;
 
+  /** Assigned claim scopes (docs/06, M:N): each one the client REQUESTS
+   *  widens its token claims by that scope's services. */
   @Expose()
-  scopeId: string | null;
+  scopeIds: string[];
 
   @Expose()
-  scopeName: string | null;
+  scopeNames: string[];
 
   @Expose()
   createdAt: Date;

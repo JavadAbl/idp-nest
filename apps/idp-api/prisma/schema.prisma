@@ -136,14 +136,15 @@ model Grant {
 /// 'combined' scope → services ['hr','sales'] → a client assigned 'combined'
 /// gets hr.*+sales.* claims when it asks scope=...combined, and only its own
 /// namespace's claims otherwise. Unassigned clients cannot request it
-/// (invalid_scope at the authorization endpoint).
+/// (invalid_scope at the authorization endpoint). A client may hold MANY
+/// scopes; their namespaces UNION when more than one is requested.
 model Scope {
-  id          String         @id @default(uuid())
-  name        String         @unique // 'hr' — shown in the console, used in seed
+  id          String          @id @default(uuid())
+  name        String          @unique // 'hr' — shown in the console, used in seed
   description String?
   services    ScopeService[]
-  clients     OidcClient[]
-  createdAt   DateTime       @default(now())
+  clients     ClientScope[]
+  createdAt   DateTime        @default(now())
 }
 
 /// Scope ↔ service namespace membership. The service side mirrors
@@ -160,6 +161,21 @@ model ScopeService {
   @@index([service])
 }
 
+/// Client ↔ scope assignment (M:N — docs/06). A client holds zero or many
+/// scopes; each requested one widens its token's allowed namespaces by that
+/// scope's services (union across all requested scopes).
+model ClientScope {
+  id        String     @id @default(uuid())
+  clientId  String
+  client    OidcClient @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  scopeId   String
+  scope     Scope      @relation(fields: [scopeId], references: [id])
+  createdAt DateTime   @default(now())
+
+  @@unique([clientId, scopeId])
+  @@index([scopeId])
+}
+
 /// Registered relying services. Pairs an OIDC client with its claims namespace.
 /// URI lists are JSON-encoded strings (SQLite dev has no scalar lists — docs/06).
 model OidcClient {
@@ -170,12 +186,11 @@ model OidcClient {
   redirectUris           String // JSON array of strings
   postLogoutRedirectUris String   @default("[]") // JSON array of strings
   serviceNamespace       String   @unique // 'inventory' — claims audience & namespace
-  /// The claim scope ASSIGNED to this client (docs/06): its service
-  /// namespaces are ADDED to the client's own namespace when the client
-  /// requests this scope by name. Null = own-namespace claims only (the
-  /// default for every client).
-  scopeId                String?
-  scope                  Scope?   @relation(fields: [scopeId], references: [id])
+  /// Claim scopes ASSIGNED to this client (M:N via ClientScope — docs/06):
+  /// a scope's service namespaces are ADDED to the client's own namespace
+  /// when the client requests that scope by name. Zero scopes = own-namespace
+  /// claims only (the default for every client).
+  scopes                 ClientScope[]
   /// HMAC-SHA256 key for signing broker events published by this service
   /// (docs/04 broker security rule 2). Null for services not on the broker yet.
   brokerKey              String?

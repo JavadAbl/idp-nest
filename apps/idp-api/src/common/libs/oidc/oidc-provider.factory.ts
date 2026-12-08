@@ -24,14 +24,14 @@ export interface ProviderDeps {
  * claims mapping). Everything else in a scope request is a claim-scope. */
 const STATIC_SCOPES = new Set(['openid', 'profile', 'email', 'offline_access']);
 
-/** The claim-scope names assigned to a client (at most one today — the
- * schema's OidcClient.scopeId is M:1). Empty when none is assigned. */
+/** The claim-scope names ASSIGNED to a client (M:N via ClientScope). Empty
+ * when none are assigned. */
 async function assignedScopeNames(prisma: PrismaProvider, clientId: string): Promise<string[]> {
   const client = await prisma.oidcClient.findUnique({
     where: { clientId },
-    select: { scope: { select: { name: true } } },
+    select: { scopes: { select: { scope: { select: { name: true } } }, orderBy: { createdAt: 'asc' } } },
   });
-  return client?.scope ? [client.scope.name] : [];
+  return (client?.scopes ?? []).map((s) => s.scope.name);
 }
 
 /**
@@ -106,9 +106,10 @@ export function createOidcProvider(deps: ProviderDeps): Provider {
           }
 
           // Claim-scope widening (docs/06): a client's tokens carry its own
-          // namespace's claims by default. Admin-assigned scopes may WIDEN
-          // that set — but only when the client exercises them, by sending
-          // the scope name in the authorization request's scope parameter.
+          // namespace's claims by default. Admin-assigned scopes (M:N) may
+          // WIDEN that set — but only when the client exercises them, by
+          // sending their names in the authorization request's scope
+          // parameter (any subset of its assignments; the namespaces UNION).
           // Validation happens HERE, the single choke point both the
           // authorization and the token endpoints call (resolveRequested
           // Resources → getResourceServerInfo).
@@ -128,13 +129,9 @@ export function createOidcProvider(deps: ProviderDeps): Provider {
             const claimScopes = requestedScopes.filter((s) => !statics.has(s));
 
             if (claimScopes.length > 0) {
-              const client = await prisma.oidcClient.findUnique({
-                where: { clientId },
-                select: { scope: { select: { name: true } } },
-              });
-              const assigned = client?.scope?.name;
+              const assigned = new Set(await assignedScopeNames(prisma, clientId));
               for (const name of claimScopes) {
-                if (name !== assigned) {
+                if (!assigned.has(name)) {
                   ctx.oidc.params.scope = undefined; // checkScope already ran; stop the grant from saving the bogus name
                   ctx.throw(
                     400,
@@ -147,14 +144,14 @@ export function createOidcProvider(deps: ProviderDeps): Provider {
           }
 
           return {
-            // The resource server ADVERTISES the assigned claim-scope name so
-            // it survives protocol filtering: the AT's scope claim is the
+            // The resource server ADVERTISES the assigned claim-scope names
+            // so they survive protocol filtering: the AT's scope claim is the
             // grant's resource scope filtered by this list
             // (grant_authorization.js getResourceScopeFiltered). Riding the
             // scope claim is what makes widening survive refresh (the RT
             // carries scope; the refreshed AT re-derives claims from it) and
             // tells standards clients what was granted without a custom
-            // endpoint. With no assigned scope the list is just the statics.
+            // endpoint. With no assigned scopes the list is just the statics.
             scope: [...STATIC_SCOPES, ...(clientId ? await assignedScopeNames(prisma, clientId) : [])].join(' '),
             accessTokenTTL: config.ttlAccess,
             accessTokenFormat: 'jwt',
@@ -222,13 +219,14 @@ export function createOidcProvider(deps: ProviderDeps): Provider {
       if (at.sessionUid) extra.sid = at.sessionUid;
 
       // claims[] — the user's grants inside the token's allowed namespaces:
-      // the resource namespace by default, widened by claim scopes the client
-      // REQUESTED and is assigned (docs/06). The AT's scope claim (set by the
-      // provider from the grant, filtered by the resource server's advertised
-      // scopes) is the transport: it carries the exercised claim-scope names
-      // through refresh, where there is no authorization request to consult.
-      // claimsGetForUser re-checks assignment against the live DB, so a scope
-      // unassigned after issuance stops widening on the next token.
+      // the resource namespace by default, widened by the UNION of every
+      // claim scope the client REQUESTED and is assigned (docs/06, M:N).
+      // The AT's scope claim (set by the provider from the grant, filtered
+      // by the resource server's advertised scopes) is the transport: it
+      // carries the exercised claim-scope names through refresh, where there
+      // is no authorization request to consult. claimsGetForUser re-checks
+      // assignment against the live DB, so a scope unassigned after issuance
+      // stops widening on the next token.
       const resource = at.resourceServer?.identifier?.();
       const namespace = resource?.split('/rs/')[1];
       if (namespace && at.accountId) {

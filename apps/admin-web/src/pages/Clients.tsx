@@ -7,6 +7,10 @@ import { useToast } from '../components/Toasts.js';
  * the "which services may authenticate" surface (docs/06). Secrets are
  * generated server-side and shown EXACTLY ONCE (create / rotate), the
  * same UX as GitHub PATs; the list never contains them.
+ *
+ * Scope assignment is M:N (checkbox card list): each assigned scope is a
+ * widening the client exercises by requesting that scope's name — zero
+ * assignments = own-namespace claims only (the default).
  */
 export function ClientsPage() {
   const [clients, setClients] = useState<OidcClientView[]>([]);
@@ -20,12 +24,12 @@ export function ClientsPage() {
 
   // create form
   const [showCreate, setShowCreate] = useState(false);
-  const [form, setForm] = useState({ clientId: '', clientName: '', serviceNamespace: '', redirectUris: '', scopeId: '' });
+  const [form, setForm] = useState({ clientId: '', clientName: '', serviceNamespace: '', redirectUris: '', scopeIds: [] as string[] });
   const [formError, setFormError] = useState<string | null>(null);
 
   // edit drawer
   const [editing, setEditing] = useState<OidcClientView | null>(null);
-  const [editForm, setEditForm] = useState({ clientName: '', redirectUris: '', scopeId: '' });
+  const [editForm, setEditForm] = useState({ clientName: '', redirectUris: '', scopeIds: [] as string[] });
 
   const load = useCallback(async () => {
     try {
@@ -64,11 +68,11 @@ export function ClientsPage() {
         clientName: form.clientName.trim(),
         serviceNamespace: form.serviceNamespace.trim(),
         redirectUris: uris,
-        ...(form.scopeId ? { scopeId: form.scopeId } : {}),
+        ...(form.scopeIds.length > 0 ? { scopeIds: form.scopeIds } : {}),
       });
       setSecret(created); // one-time reveal
       toast(`client '${created.clientId}' registered — copy the secret now, it won't be shown again`, 'ok');
-      setForm({ clientId: '', clientName: '', serviceNamespace: '', redirectUris: '', scopeId: '' });
+      setForm({ clientId: '', clientName: '', serviceNamespace: '', redirectUris: '', scopeIds: [] });
       setShowCreate(false);
       await load();
     } catch (err) {
@@ -94,7 +98,7 @@ export function ClientsPage() {
 
   function openEdit(c: OidcClientView) {
     setEditing(c);
-    setEditForm({ clientName: c.clientName, redirectUris: c.redirectUris.join('\n'), scopeId: c.scopeId ?? '' });
+    setEditForm({ clientName: c.clientName, redirectUris: c.redirectUris.join('\n'), scopeIds: [...c.scopeIds] });
   }
 
   async function saveEdit() {
@@ -106,8 +110,7 @@ export function ClientsPage() {
       await api.updateClient(editing.id, {
         clientName: editForm.clientName.trim(),
         redirectUris: uris,
-        // '' = unassigned (own-namespace claims only, the default)
-        scopeId: editForm.scopeId || null,
+        scopeIds: editForm.scopeIds, // [] clears all — own namespace only
       });
       toast(`client '${editing.clientId}' updated`, 'ok');
       setEditing(null);
@@ -127,6 +130,48 @@ export function ClientsPage() {
       toast('clipboard blocked — select the text manually', 'error');
     }
   }
+
+  /** Checkbox card list of assignable scopes (M:N). Used by both the create
+   *  form and the edit drawer — each card shows the scope's services so the
+   *  admin sees WHAT widens, not just a name. */
+  function scopeChecklist(selected: string[], onToggle: (scopeId: string) => void, testId: string) {
+    if (scopes.length === 0) {
+      return <p className="hint">no scopes defined yet — the client gets its own namespace's claims only (create scopes on the Scopes page)</p>;
+    }
+    return (
+      <div className="grid gap-2 sm:grid-cols-2" data-testid={testId} role="group" aria-label="Assigned claim scopes">
+        {scopes.map((s) => {
+          const on = selected.includes(s.id);
+          return (
+            <label key={s.id} className={`check-row ${on ? 'selected' : ''}`}>
+              <input
+                type="checkbox"
+                className="checkbox checkbox-sm checkbox-primary"
+                checked={on}
+                onChange={() => onToggle(s.id)}
+                aria-label={`assign scope ${s.name}`}
+              />
+              <span className="flex min-w-0 flex-col">
+                <span className="flex items-center gap-2">
+                  <code className="text-sm font-semibold">{s.name}</code>
+                  {s.clientIds.length > 0 && <span className="hint">{s.clientIds.length} client(s)</span>}
+                </span>
+                <span className="hint truncate" title={s.services.join(', ')}>{s.services.join(', ')}</span>
+              </span>
+            </label>
+          );
+        })}
+      </div>
+    );
+  }
+
+  const toggleFormScope = (scopeId: string) =>
+    setForm((f) => ({ ...f, scopeIds: f.scopeIds.includes(scopeId) ? f.scopeIds.filter((x) => x !== scopeId) : [...f.scopeIds, scopeId] }));
+  const toggleEditScope = (scopeId: string) =>
+    setEditForm((f) => ({ ...f, scopeIds: f.scopeIds.includes(scopeId) ? f.scopeIds.filter((x) => x !== scopeId) : [...f.scopeIds, scopeId] }));
+
+  const createIncomplete =
+    !form.clientId.trim() || form.clientId.trim().length < 3 || !form.clientName.trim() || !form.serviceNamespace.trim() || !form.redirectUris.trim();
 
   return (
     <section className="flex flex-col gap-4">
@@ -165,59 +210,57 @@ export function ClientsPage() {
       </div>
 
       {showCreate && (
-        <form className="card bg-base-100 shadow-sm" onSubmit={(e) => { e.preventDefault(); void createClient(); }} aria-label="register client">
-          <div className="card-body p-4 gap-3">
-            <h3 className="font-semibold">Register a client</h3>
-            <p className="hint">a confidential OIDC client (client_secret_basic) — the service exchanges code for token with id + secret</p>
-            <div className="grid sm:grid-cols-3 gap-3">
-              <label className="form-control w-full">
-                <div className="label pb-1"><span className="label-text">Client id *</span></div>
-                <input className="input input-bordered input-sm w-full" value={form.clientId} onChange={(e) => setForm({ ...form, clientId: e.target.value })} placeholder="billing-portal" autoComplete="off" />
+        <form className="form-card" onSubmit={(e) => { e.preventDefault(); void createClient(); }} aria-label="register client">
+          <div className="card-body">
+            <div>
+              <h3 className="font-semibold">Register a client</h3>
+              <p className="hint">a confidential OIDC client (client_secret_basic) — the service exchanges code for token with id + secret</p>
+            </div>
+
+            <div className="form-grid">
+              <label className="field">
+                <span className="label-text">Client id *</span>
+                <input className="field-input" value={form.clientId} onChange={(e) => setForm({ ...form, clientId: e.target.value })} placeholder="billing-portal" autoComplete="off" />
+                <span className="field-help">used in the authorization request (&amp; token endpoint auth)</span>
               </label>
-              <label className="form-control w-full">
-                <div className="label pb-1"><span className="label-text">Display name *</span></div>
-                <input className="input input-bordered input-sm w-full" value={form.clientName} onChange={(e) => setForm({ ...form, clientName: e.target.value })} placeholder="Billing Portal" autoComplete="off" />
+              <label className="field">
+                <span className="label-text">Display name *</span>
+                <input className="field-input" value={form.clientName} onChange={(e) => setForm({ ...form, clientName: e.target.value })} placeholder="Billing Portal" autoComplete="off" />
               </label>
-              <label className="form-control w-full">
-                <div className="label pb-1"><span className="label-text">Service namespace *</span></div>
-                <input className="input input-bordered input-sm w-full" value={form.serviceNamespace} onChange={(e) => setForm({ ...form, serviceNamespace: e.target.value })} placeholder="billing" autoComplete="off" />
+              <label className="field">
+                <span className="label-text">Service namespace *</span>
+                <input className="field-input" value={form.serviceNamespace} onChange={(e) => setForm({ ...form, serviceNamespace: e.target.value })} placeholder="billing" autoComplete="off" />
+                <span className="field-help">its claims namespace — this client's tokens carry &lt;ns&gt;.* by default</span>
               </label>
             </div>
-            <label className="form-control w-full">
-              <div className="label pb-1"><span className="label-text">Redirect URIs * (one per line)</span></div>
+
+            <label className="field">
+              <span className="label-text">Redirect URIs * <span className="field-help">(one per line)</span></span>
               <textarea
-                className="textarea textarea-bordered w-full font-mono"
+                className="field-textarea"
                 value={form.redirectUris}
                 onChange={(e) => setForm({ ...form, redirectUris: e.target.value })}
                 placeholder={'http://localhost:5000/callback'}
                 rows={2}
                 autoComplete="off"
               />
+              <span className="field-help">exact-match only — the callback(s) the service registered</span>
             </label>
-            <label className="form-control w-full">
-              <div className="label pb-1">
-                <span className="label-text">Claim scope</span>
-                <span className="label-text-alt hint">optional widening — the client may request this scope to also carry its services' claims</span>
-              </div>
-              <select
-                className="select select-bordered select-sm w-full"
-                value={form.scopeId}
-                onChange={(e) => setForm({ ...form, scopeId: e.target.value })}
-              >
-                <option value="">no scope — own namespace only (default)</option>
-                {scopes.map((s) => (
-                  <option key={s.id} value={s.id}>{s.name} ({s.services.join(', ')})</option>
-                ))}
-              </select>
-            </label>
+
+            <div className="field">
+              <span className="label-text">Claim scopes</span>
+              <span className="field-help">optional widening (M:N) — the client may request any assigned scope by name to also carry that scope's services' claims; namespaces union across requested scopes. Zero = own namespace only (the default).</span>
+              {scopeChecklist(form.scopeIds, toggleFormScope, 'create-scope-checklist')}
+            </div>
+
             {formError && <p className="error" role="alert">{formError}</p>}
-            <div>
-              <button
-                type="submit"
-                className="btn btn-primary btn-sm"
-                disabled={busy || !form.clientId.trim() || !form.clientName.trim() || !form.serviceNamespace.trim() || !form.redirectUris.trim()}
-              >
+
+            <div className="form-actions">
+              <button type="submit" className="btn btn-primary btn-sm" disabled={busy || createIncomplete}>
                 Register client
+              </button>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setShowCreate(false); setFormError(null); }}>
+                cancel
               </button>
             </div>
           </div>
@@ -231,7 +274,7 @@ export function ClientsPage() {
               <th>Client id</th>
               <th>Name</th>
               <th>Namespace</th>
-              <th>Scope</th>
+              <th>Scopes</th>
               <th>Redirect URIs</th>
               <th>Created</th>
               <th></th>
@@ -244,9 +287,19 @@ export function ClientsPage() {
                 <td>{c.clientName}</td>
                 <td><code className="kbd kbd-sm">{c.serviceNamespace}</code></td>
                 <td>
-                  {c.scopeName
-                    ? <span className="badge badge-success badge-sm" title={scopes.find((s) => s.id === c.scopeId)?.services.join(', ')}>{c.scopeName}</span>
-                    : <span className="badge badge-ghost badge-sm" title="no widening — own namespace claims only">none</span>}
+                  <div className="flex max-w-56 flex-wrap gap-1">
+                    {c.scopeNames.length > 0
+                      ? c.scopeNames.map((n) => (
+                          <span
+                            key={n}
+                            className="badge badge-success badge-sm"
+                            title={scopes.find((s) => s.name === n)?.services.join(', ') ?? ''}
+                          >
+                            {n}
+                          </span>
+                        ))
+                      : <span className="badge badge-ghost badge-sm" title="no widening — own namespace claims only">none</span>}
+                  </div>
                 </td>
                 <td className="max-w-64"><span className="hint break-all">{c.redirectUris.join(', ')}</span></td>
                 <td><span className="hint">{new Date(c.createdAt).toLocaleDateString()}</span></td>
@@ -264,37 +317,34 @@ export function ClientsPage() {
       {clients.length === 0 && <p className="meta">no clients registered — register one to let a service authenticate</p>}
 
       {editing && (
-        <div className="card bg-base-100 shadow-sm">
-          <div className="card-body p-4 gap-3">
-            <h3 className="font-semibold flex items-center gap-2">
-              <code className="kbd kbd-sm">{editing.clientId}</code>
+        <div className="form-card">
+          <div className="card-body">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="font-semibold flex items-center gap-2">
+                Edit <code className="kbd kbd-sm">{editing.clientId}</code>
+              </h3>
               <button className="btn btn-ghost btn-xs" onClick={() => setEditing(null)}>close</button>
-            </h3>
-            <label className="form-control w-full">
-              <div className="label pb-1"><span className="label-text">Display name</span></div>
-              <input className="input input-bordered input-sm w-full" value={editForm.clientName} onChange={(e) => setEditForm({ ...editForm, clientName: e.target.value })} />
+            </div>
+
+            <div className="form-grid">
+              <label className="field">
+                <span className="label-text">Display name</span>
+                <input className="field-input" value={editForm.clientName} onChange={(e) => setEditForm({ ...editForm, clientName: e.target.value })} />
+              </label>
+            </div>
+
+            <label className="field">
+              <span className="label-text">Redirect URIs <span className="field-help">(one per line)</span></span>
+              <textarea className="field-textarea" value={editForm.redirectUris} onChange={(e) => setEditForm({ ...editForm, redirectUris: e.target.value })} rows={3} />
             </label>
-            <label className="form-control w-full">
-              <div className="label pb-1"><span className="label-text">Redirect URIs (one per line)</span></div>
-              <textarea className="textarea textarea-bordered w-full font-mono" value={editForm.redirectUris} onChange={(e) => setEditForm({ ...editForm, redirectUris: e.target.value })} rows={3} />
-            </label>
-            <label className="form-control w-full">
-              <div className="label pb-1">
-                <span className="label-text">Claim scope</span>
-                <span className="label-text-alt hint">optional widening — the client must request this scope by name to use it</span>
-              </div>
-              <select
-                className="select select-bordered select-sm w-full"
-                value={editForm.scopeId}
-                onChange={(e) => setEditForm({ ...editForm, scopeId: e.target.value })}
-              >
-                <option value="">no scope — own namespace only (default)</option>
-                {scopes.map((s) => (
-                  <option key={s.id} value={s.id}>{s.name} ({s.services.join(', ')})</option>
-                ))}
-              </select>
-            </label>
-            <div className="flex gap-2">
+
+            <div className="field">
+              <span className="label-text">Claim scopes</span>
+              <span className="field-help">requestable widening — unchecking a scope takes effect on the client's next token</span>
+              {scopeChecklist(editForm.scopeIds, toggleEditScope, 'edit-scope-checklist')}
+            </div>
+
+            <div className="form-actions">
               <button className="btn btn-primary btn-sm" disabled={busy} onClick={() => void saveEdit()}>Save</button>
               <button className="btn btn-ghost btn-sm" onClick={() => setEditing(null)}>cancel</button>
             </div>
