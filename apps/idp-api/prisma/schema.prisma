@@ -38,10 +38,32 @@ model User {
   localCredential LocalCredential?
   grants          Grant[]
   sessions        Session[]
+  namespaces      UserNamespace[]
 
   @@unique([source, externalId])
   @@index([source, status])
   @@index([source, adSyncedAt])
+}
+
+/// User ↔ service namespace membership (docs/06): a user may hold ZERO or
+/// many namespaces. Membership gates two things —
+///   1. LOGIN: a user may only start an interaction on a client whose
+///      serviceNamespace they hold (enforced at submit + silent SSO).
+///   2. CLAIMS: a claim may only be granted to a user who holds the claim's
+///      namespace, and issued tokens only ever carry claims in namespaces
+///      the user holds — grants in namespaces lost later are ignored at
+///      mint time without deleting rows (audit history preserved).
+model UserNamespace {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  service   String
+  /// Who assigned it: an admin sub, 'seed', or 'group-rule'.
+  assignedBy String  @default("admin")
+  createdAt DateTime @default(now())
+
+  @@unique([userId, service])
+  @@index([service])
 }
 
 /// One directory import run (docs/03). The admin console reads the latest row

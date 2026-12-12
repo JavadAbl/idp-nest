@@ -6,6 +6,7 @@ import { decodeJwt, decodeProtectedHeader } from 'jose';
 import { createIdpTestApp } from './support/idp-test-app.js';
 import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.js';
 import { hashPassword } from '#common/utils/password.js';
+import { ensureFixtureNamespaces } from './support/fixture-namespaces.js';
 
 /**
  * The OIDC surface external clients build against (docs/14). Everything here
@@ -67,6 +68,8 @@ describe('OIDC client contract (docs/14)', () => {
         },
       });
     }
+    // Namespace login gate (docs/06): this suite logs in against hr-portal.
+    await ensureFixtureNamespaces(prisma, PROBE_USER, ['hr']);
   }, 90_000);
 
   afterAll(async () => {

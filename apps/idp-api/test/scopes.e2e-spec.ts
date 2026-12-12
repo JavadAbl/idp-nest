@@ -28,6 +28,7 @@ import { decodeJwt } from 'jose';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import 'reflect-metadata';
 import { createIdpTestApp } from './support/idp-test-app.js';
+import { ensureFixtureNamespaces } from './support/fixture-namespaces.js';
 import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.js';
 import { hashPassword } from '#common/utils/password.js';
 
@@ -168,6 +169,11 @@ describe('Claim scopes (e2e)', () => {
         localCredential: { create: { passwordHash: await hashPassword(LOGIN_PASS), mustChangePw: false } },
       },
     });
+    // Namespace login gate (docs/06): logins here are against hr-portal;
+    // the user also holds sales+reports GRANTS, which must only travel when
+    // a scope widens — grants without membership would be dropped by the
+    // mint-time filter, so give the user those namespaces too.
+    await ensureFixtureNamespaces(prisma, LOGIN_USER, ['hr', 'sales', 'reports']);
     const user = await prisma.user.findUniqueOrThrow({ where: { username: LOGIN_USER } });
     for (const key of ['hr', 'sales', 'reports', 'hr.employees.list', 'sales.deals.list', 'reports.dashboard.view']) {
       await prisma.grant.upsert({

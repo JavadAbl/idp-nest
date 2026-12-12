@@ -78,6 +78,17 @@ export class ClaimsService extends ClaimsServiceContract {
         ? await this.allowedNamespacesFor(namespace, clientId, requestedScopes)
         : new Set([namespace]);
 
+    // Namespace-membership gate: whatever the scopes say, a claim only
+    // travels if the user still HOLDS its namespace. Dropping a namespace is
+    // a hard revoke that needs no grant bookkeeping — rows survive for
+    // audit but stop appearing in tokens immediately.
+    const held = await this.prisma.userNamespace.findMany({
+      where: { userId },
+      select: { service: true },
+    });
+    const memberOf = new Set(held.map((r) => r.service));
+    if (memberOf.size === 0) return [];
+
     const grants = await this.prisma.grant.findMany({ where: { userId }, select: { claimKey: true } });
     // Only claims in the token's allowed namespaces travel — the token is
     // aud-bound to `namespace`, so cross-namespace claims are additive
@@ -86,7 +97,7 @@ export class ClaimsService extends ClaimsServiceContract {
       .map((g) => g.claimKey)
       .filter((key) => {
         const service = key.split('.')[0];
-        return allowed.has(service);
+        return memberOf.has(service) && allowed.has(service);
       });
   }
 
@@ -102,6 +113,7 @@ export class ClaimsService extends ClaimsServiceContract {
       throw new ClaimValidationError(`user '${userId}' is not active — grants require an active user`);
     }
     await this.assertGrantable(claimKey);
+    await this.assertMemberOfNamespace(userId, claimKey);
 
     await this.prisma.grant.upsert({
       where: { userId_claimKey: { userId, claimKey } },
@@ -135,6 +147,16 @@ export class ClaimsService extends ClaimsServiceContract {
     });
     const byId = new Map(users.map((u) => [u.id, u]));
 
+    // Namespace-membership gate for the batch: one query, not N. A user who
+    // does not hold the claim's namespace is SKIPPED (reported, not thrown)
+    // like the unknown/disabled cases — one bad id must not discard the batch.
+    const claimService = claimKey.split('.')[0]!;
+    const members = await this.prisma.userNamespace.findMany({
+      where: { userId: { in: unique }, service: claimService },
+      select: { userId: true },
+    });
+    const memberIds = new Set(members.map((m) => m.userId));
+
     const skipped: Array<{ userId: string; reason: string }> = [];
     const granted: string[] = [];
     for (const userId of unique) {
@@ -145,6 +167,10 @@ export class ClaimsService extends ClaimsServiceContract {
       }
       if (user.status !== 'active') {
         skipped.push({ userId, reason: 'user is not active' });
+        continue;
+      }
+      if (!memberIds.has(userId)) {
+        skipped.push({ userId, reason: `user does not hold the '${claimService}' namespace` });
         continue;
       }
       await this.prisma.grant.upsert({
@@ -201,9 +227,32 @@ export class ClaimsService extends ClaimsServiceContract {
     }
   }
 
+  /**
+   * Namespace-membership gate for grants (docs/06): the system may only set
+   * a claim on a user who HOLDS that claim's namespace. Granting beyond a
+   * user's memberships would be dead weight — claimsGetForUser filters it
+   * out at mint time anyway — so refuse it loudly instead.
+   */
+  private async assertMemberOfNamespace(userId: string, claimKey: string): Promise<void> {
+    const service = claimKey.split('.')[0]!;
+    const row = await this.prisma.userNamespace.findUnique({
+      where: { userId_service: { userId, service } },
+    });
+    if (!row) {
+      throw new ClaimValidationError(
+        `user '${userId}' does not hold the '${service}' namespace — assign the namespace first`,
+      );
+    }
+  }
+
   async claimRevoke(userId: string, claimKey: string): Promise<void> {
     await this.prisma.grant.deleteMany({ where: { userId, claimKey } });
     await this.notifyClaimsUpdated(userId);
+  }
+
+  /** Public fan-out for the /svc surface (see the contract doc). */
+  async claimsNotify(userId: string): Promise<void> {
+    return this.notifyClaimsUpdated(userId);
   }
 
   async claimCatalogGetTree(): Promise<

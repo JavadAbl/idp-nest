@@ -168,11 +168,80 @@ async function seedCatalog() {
   console.log(`✅ claim catalog seeded: ${DEMO_CATALOG.length} entries`);
 }
 
+/**
+ * Namespace memberships (docs/06). Login requires the user to hold the
+ * client's namespace, so the demo data needs some rows or nobody can log in
+ * after this lands:
+ *
+ * - a local `admin` user (mustChangePw=false) holding hr + sales — the
+ *   fixture every dev/e2e flow logs in with;
+ * - `jdoe`, the dev AD fixture, holding hr + sales as well — the AD-path
+ *   suites (phase4, ad-sync) log in as jdoe and the ad-sync suite's imported
+ *   sync-* users authenticate against the AD stub, so THEY need rows too.
+ *
+ * Idempotent upserts, never deletes: un-assigning is an admin decision, the
+ * seed must not fight it on re-run.
+ */
+async function seedNamespaceMemberships() {
+  const memberships: Array<{ username: string; services: string[] }> = [
+    { username: 'admin', services: ['hr', 'sales'] },
+    { username: 'jdoe', services: ['hr', 'sales'] },
+  ];
+  for (const { username, services } of memberships) {
+    const user = await prisma.user.findUnique({ where: { username } });
+    if (!user) {
+      console.log(`⏭ namespace memberships: user '${username}' not seeded yet — skipping (they get rows on first login via the group-rule path or by admin)`);
+      continue;
+    }
+    for (const service of services) {
+      await prisma.userNamespace.upsert({
+        where: { userId_service: { userId: user.id, service } },
+        update: {},
+        create: { userId: user.id, service, assignedBy: 'seed' },
+      });
+    }
+    console.log(`✅ namespace memberships: ${username} → ${services.join(', ')}`);
+  }
+}
+
+async function seedDemoUsers() {
+  // Local admin + dev AD jdoe rows so seedNamespaceMemberships has something
+  // to attach to. Upsert-only: an admin's later edits (password reset,
+  // status) are never clobbered by a re-seed.
+  await prisma.user.upsert({
+    where: { username: 'admin' },
+    update: {},
+    create: {
+      source: 'local',
+      username: 'admin',
+      displayName: 'Seed Admin',
+      status: 'active',
+      localCredential: { create: { passwordHash: await hashSeedPassword('admin-password-123'), mustChangePw: false } },
+    },
+  });
+  await prisma.user.upsert({
+    where: { username: 'jdoe' },
+    update: {},
+    create: {
+      source: 'ad',
+      externalId: 'S-1-5-21-3623811015-3361044348-30300820-1013',
+      username: 'jdoe',
+      email: 'jdoe@corp.local',
+      displayName: 'Jane Doe (dev AD)',
+      status: 'active',
+      adEnabled: true,
+    },
+  });
+  console.log('✅ demo users: admin (local), jdoe (ad)');
+}
+
 async function main() {
   try {
+    await seedDemoUsers();
     await seedSalesClient();
     await seedHrClient();
     await seedCatalog();
+    await seedNamespaceMemberships();
   } catch (error) {
     console.error('❌ Seed failed:', error);
     process.exit(1);
@@ -182,3 +251,9 @@ async function main() {
 }
 
 void main();
+
+/** Argon2id hash for seed credentials (same util as the app). */
+async function hashSeedPassword(password: string): Promise<string> {
+  const { hashPassword } = await import('../src/common/utils/password.js');
+  return hashPassword(password);
+}

@@ -100,6 +100,28 @@ export interface UserPage {
   items: AdminUser[];
 }
 
+/** A user's namespace memberships (docs/06): zero or many service
+ * namespaces; membership gates client login and claim grants. */
+export interface UserNamespaceRow {
+  service: string;
+  assignedBy: string;
+  assignedAt: string;
+}
+
+export interface UserNamespacesView {
+  userId: string;
+  namespaces: string[];
+  rows: UserNamespaceRow[];
+}
+
+export interface SetNamespacesResult {
+  userId: string;
+  added: string[];
+  removed: string[];
+  kept: string[];
+  namespaces: string[];
+}
+
 /** Registered OIDC client (GET /Clients — never carries the secret). */
 export interface OidcClientView {
   id: string;
@@ -286,6 +308,13 @@ export const api = {
     return request<UserPage>('GET', `/Users${q ? `?${q}` : ''}`);
   },
   user: (id: string) => request<AdminUser>('GET', `/Users/${id}`),
+  // namespace memberships (idp.admin.users) — login + claim gates (docs/06)
+  userNamespaces: (id: string) => request<UserNamespacesView>('GET', `/Users/${id}/namespaces`),
+  userSetNamespaces: (id: string, namespaces: string[]) =>
+    request<SetNamespacesResult>('PATCH', `/Users/${id}/namespaces`, { namespaces }),
+  /** All known namespaces (for the assignment UI): from the clients list. */
+  allNamespaces: () =>
+    request<OidcClientView[]>('GET', '/Clients').then((cs) => [...new Set(cs.map((c) => c.serviceNamespace))].sort()),
   // create a local (non-AD) user — password must be 10+ chars; the user
   // gets mustChangePw=true, so their first login prompts a new password
   createUser: (payload: { username: string; password: string; email?: string; displayName?: string }) =>

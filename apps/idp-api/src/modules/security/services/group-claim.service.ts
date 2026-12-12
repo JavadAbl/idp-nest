@@ -38,12 +38,28 @@ export class GroupClaimService {
       groups.some((g) => GroupClaimService.cnOf(g) === r.groupName.toLowerCase()),
     );
 
-    const matchedKeys = new Set(matched.map((r) => r.claimKey));
+    // Namespace-membership gate (docs/06): a group rule may only grant
+    // claims in namespaces the user holds. Non-member matches are skipped
+    // (and reported below) — the alternative, granting them anyway, would
+    // silently dead-end: claimsGetForUser filters non-member claims at mint
+    // time, so the row would exist but never travel.
+    const held = new Set(
+      (
+        await this.prisma.userNamespace.findMany({
+          where: { userId },
+          select: { service: true },
+        })
+      ).map((r) => r.service),
+    );
+    const applicable = matched.filter((r) => held.has(r.claimKey.split('.')[0]!));
+    const skippedForMembership = matched.filter((r) => !applicable.includes(r));
+
+    const matchedKeys = new Set(applicable.map((r) => r.claimKey));
 
     // Upsert grants for matches; drop stale auto-grants. Grants applied via
     // a rule carry provenance 'group-rule' — admin/manual grants are never
     // touched by this sync.
-    for (const rule of matched) {
+    for (const rule of applicable) {
       await this.prisma.grant.upsert({
         where: { userId_claimKey: { userId, claimKey: rule.claimKey } },
         update: {},
@@ -58,15 +74,18 @@ export class GroupClaimService {
       await this.prisma.grant.delete({ where: { id: grant.id } });
     }
 
-    if (matched.length > 0 || stale.length > 0) {
+    if (applicable.length > 0 || stale.length > 0) {
       await this.securityEvents.record({
         type: 'group_rules_applied',
         userId,
         username,
         detail: {
           groups,
-          applied: matched.map((r) => r.claimKey),
+          applied: applicable.map((r) => r.claimKey),
           removed: stale.map((g) => g.claimKey),
+          ...(skippedForMembership.length > 0
+            ? { skippedNoNamespace: skippedForMembership.map((r) => r.claimKey) }
+            : {}),
         },
       });
     }

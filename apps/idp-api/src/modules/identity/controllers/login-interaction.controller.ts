@@ -19,6 +19,8 @@ import { IdentityResolverService } from '../services/identity-resolver.service.j
 import { LoginThrottleService } from '#modules/security/services/login-throttle.service.js';
 import { SecurityEventService } from '#modules/security/services/security-event.service.js';
 import { UsersServiceContract } from '#modules/user/contracts/user-service.contract.js';
+import { NamespaceService } from '#modules/claims/services/namespace.service.js';
+import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.js';
 import { renderLoginPage } from '../views/login-page.js';
 
 /**
@@ -33,6 +35,11 @@ import { renderLoginPage } from '../views/login-page.js';
  *
  * Consent is never prompted (login-only interaction policy). Local users with
  * mustChangePw=true go through a forced password-change step first (docs/03).
+ *
+ * NAMESPACE GATE: a user may only log in to a client whose serviceNamespace
+ * they hold a membership row for (docs/06). Enforced in TWO places — the
+ * credential submit and the silent SSO approval — so removing a namespace
+ * revokes both fresh logins AND the returning-session fast path.
  */
 @Controller('interaction')
 export class LoginInteractionController {
@@ -44,7 +51,29 @@ export class LoginInteractionController {
     private readonly usersService: UsersServiceContract,
     private readonly throttle: LoginThrottleService,
     private readonly securityEvents: SecurityEventService,
+    private readonly namespaces: NamespaceService,
+    private readonly prisma: PrismaProvider,
   ) {}
+
+  /**
+   * The namespace gate: does `accountId` hold the namespace of the client
+   * this interaction is for? Null when the interaction has no client (it
+   * always does in practice — every interaction is client-initiated).
+   */
+  private async namespaceGate(
+    interaction: Interaction,
+    accountId: string,
+  ): Promise<{ ok: true } | { ok: false; reason: 'no-client' | 'not-a-member' }> {
+    const clientId = interaction.params?.client_id as string | undefined;
+    if (!clientId) return { ok: false, reason: 'no-client' };
+    const client = await this.prisma.oidcClient.findUnique({
+      where: { clientId },
+      select: { serviceNamespace: true },
+    });
+    if (!client) return { ok: false, reason: 'no-client' };
+    const member = await this.namespaces.isMember(accountId, client.serviceNamespace);
+    return member ? { ok: true } : { ok: false, reason: 'not-a-member' };
+  }
 
   @Get(':uid')
   async loginForm(@Param('uid') uid: string, @Req() req: Request, @Res() res: Response): Promise<void> {
@@ -113,6 +142,32 @@ export class LoginInteractionController {
 
     await this.throttle.recordSuccess(username, ip);
 
+    // Namespace gate (docs/06): credentials are valid, but is this user a
+    // member of THIS client's namespace? Checked AFTER verification on
+    // purpose — the error must not leak whether the account exists, and the
+    // throttle counters stay about credentials only.
+    const gate = await this.namespaceGate(
+      (await this.guardInteraction(uid, res)) as Interaction,
+      login.user.id,
+    );
+    if (!gate.ok && gate.reason === 'not-a-member') {
+      void this.securityEvents.record({
+        type: 'login_failed',
+        userId: login.user.id,
+        username,
+        ip,
+        detail: { reason: 'namespace membership missing', clientId: String((await this.provider.Interaction.find(uid))?.params?.client_id ?? '') },
+      });
+      res.status(200).send(
+        renderLoginPage({
+          uid,
+          error: 'حساب شما به این سامانه دسترسی ندارد — با پشتیبانی تماس بگیرید.',
+          step: null,
+        }),
+      );
+      return;
+    }
+
     if (login.mustChangePassword) {
       // Forced first-login change (local users only).
       res.status(200).send(renderLoginPage({ uid, error: null, step: { userId: login.user.id } }));
@@ -139,6 +194,24 @@ export class LoginInteractionController {
     if (password.length < 10) {
       res.status(200).send(renderLoginPage({ uid, error: 'رمز عبور جدید باید حداقل ۱۰ کاراکتر باشد.', step: null }));
       return;
+    }
+
+    // The membership can have been revoked between the login submit and this
+    // step — the gate applies here too, or a half-finished interaction would
+    // let a just-removed user set a password and land a session.
+    const interaction = await this.provider.Interaction.find(uid).catch(() => undefined);
+    if (interaction) {
+      const gate = await this.namespaceGate(interaction, userId);
+      if (!gate.ok && gate.reason === 'not-a-member') {
+        res.status(200).send(
+          renderLoginPage({
+            uid,
+            error: 'حساب شما به این سامانه دسترسی ندارد — با پشتیبانی تماس بگیرید.',
+            step: null,
+          }),
+        );
+        return;
+      }
     }
 
     await this.usersService.userChangeLocalPassword(userId, password, false);
@@ -169,6 +242,11 @@ export class LoginInteractionController {
    * user is still active, because a disabled account must not get new tokens
    * just because its session row is still around.
    *
+   * The namespace gate applies HERE TOO: a returning session must not
+   * bypass the membership check — removing a user's namespace must lock
+   * them out of that client on the very next authorization, not just on
+   * the next password prompt.
+   *
    * Only `consent_prompt` is auto-approved: that reason means "nobody has
    * approved these scopes yet", which for an internal IdP with no consent UI
    * is always the case. Any OTHER reason is a deliberate security prompt
@@ -188,6 +266,10 @@ export class LoginInteractionController {
 
     const user = await this.usersService.userGetById(snapshot.accountId).catch(() => null);
     if (!user || user.status !== 'active') return null;
+
+    // Namespace gate for the silent path (see method doc).
+    const gate = await this.namespaceGate(interaction, snapshot.accountId);
+    if (!gate.ok && gate.reason === 'not-a-member') return null;
 
     return snapshot.accountId;
   }

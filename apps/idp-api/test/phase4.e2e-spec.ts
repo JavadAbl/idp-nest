@@ -17,6 +17,7 @@ import { decodeJwt } from 'jose';
 import { beforeAll, afterAll, describe, expect, it } from 'vitest';
 import 'reflect-metadata';
 import { createIdpTestApp } from './support/idp-test-app.js';
+import { ensureFixtureNamespaces } from './support/fixture-namespaces.js';
 import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.js';
 
 // Only a base for resolving the provider's relative Location headers —
@@ -136,6 +137,9 @@ describe('IdP Phase 4 (e2e)', () => {
         localCredential: { create: { passwordHash: await hashPassword(LOGIN_PASS), mustChangePw: false } },
       },
     });
+    // Namespace login gate (docs/06): this suite logs in against
+    // sales-portal (and jdoe comes pre-assigned by the seed).
+    await ensureFixtureNamespaces(prisma, LOGIN_USER, ['sales', 'hr']);
     loginUserId = (await prisma.user.findUniqueOrThrow({ where: { username: LOGIN_USER } })).id;
 
     // jdoe is the dev AD fixture user — created on first AD login, so

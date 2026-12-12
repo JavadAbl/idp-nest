@@ -5,6 +5,7 @@ import {
   type AdminUser,
   type AdSyncStatus,
   type EffectiveClaimsView,
+  type UserNamespacesView,
 } from '../api/client.js';
 import { useToast } from '../components/Toasts.js';
 
@@ -39,7 +40,22 @@ export function UsersPage() {
   const [claimKey, setClaimKey] = useState('');
   const [busy, setBusy] = useState(false);
   const [effective, setEffective] = useState<EffectiveClaimsView | null>(null);
+  // Namespace memberships (docs/06): what the selected user currently holds.
+  const [nsView, setNsView] = useState<UserNamespacesView | null>(null);
+  const [nsDraft, setNsDraft] = useState<string[]>([]);
+  const [nsOptions, setNsOptions] = useState<string[]>([]);
+  const [nsBusy, setNsBusy] = useState(false);
   const { toast } = useToast();
+  // Drawer opens ⇒ load this user's memberships + the known namespace list.
+  useEffect(() => {
+    if (!selected) return;
+    setNsView(null);
+    api.userNamespaces(selected.id).then(setNsView).catch(() => setNsView(null));
+    api.allNamespaces().then(setNsOptions).catch(() => setNsOptions([]));
+  }, [selected]);
+  useEffect(() => {
+    setNsDraft(nsView?.namespaces ?? []);
+  }, [nsView]);
   // server-side pagination + search (backend: page/pageSize/search, cap 100)
   const [page, setPage] = useState(1);
   const [totalCount, setTotalCount] = useState(0);
@@ -512,6 +528,53 @@ export function UsersPage() {
               direct grants live on the user until revoked — directory group claims are governed by group rules
               (Security page)
             </p>
+
+            <h4 className="font-semibold mt-2">Namespace memberships</h4>
+            <p className="hint">
+              a user may only log in to clients whose namespace they hold, and claims may only be granted inside
+              held namespaces — removing one is an instant revoke
+            </p>
+            <div className="flex flex-wrap gap-2 items-center">
+              {nsOptions.map((ns) => {
+                const on = nsDraft.includes(ns);
+                return (
+                  <button
+                    key={ns}
+                    className={`btn btn-xs ${on ? 'btn-primary' : 'btn-outline'}`}
+                    disabled={nsBusy}
+                    onClick={() => setNsDraft(on ? nsDraft.filter((x) => x !== ns) : [...nsDraft, ns])}
+                  >
+                    {ns}
+                  </button>
+                );
+              })}
+              {nsOptions.length === 0 && <span className="hint">no registered clients yet</span>}
+              <button
+                className="btn btn-primary btn-xs"
+                disabled={nsBusy || !nsView || JSON.stringify([...nsDraft].sort()) === JSON.stringify([...(nsView?.namespaces ?? [])].sort())}
+                onClick={() => {
+                  if (!selected) return;
+                  setNsBusy(true);
+                  api
+                    .userSetNamespaces(selected.id, nsDraft)
+                    .then((r) => {
+                      toast(`namespaces: +${r.added.length} −${r.removed.length}`, 'ok');
+                      return api.userNamespaces(selected.id);
+                    })
+                    .then(setNsView)
+                    .catch((e) => toast(String(e), 'error'))
+                    .finally(() => setNsBusy(false));
+                }}
+              >
+                save memberships
+              </button>
+            </div>
+            {nsView && (
+              <p className="hint">
+                current: {nsView.namespaces.length > 0 ? nsView.namespaces.join(' · ') : 'none — cannot log in anywhere'}
+              </p>
+            )}
+
             <div className="flex flex-wrap gap-2">
               <input
                 className="input input-bordered input-sm w-64"

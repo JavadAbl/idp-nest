@@ -20,6 +20,7 @@ import 'reflect-metadata';
 import type { Provider } from 'oidc-provider';
 import { AppModule } from '../src/app.module.js';
 import { withTestRedis } from './support/idp-test-app.js';
+import { ensureFixtureNamespaces } from './support/fixture-namespaces.js';
 import { OIDC_PROVIDER } from '#common/libs/oidc/oidc.module.js';
 import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.js';
 import { AdIdentitySource } from '#modules/identity/providers/ad-identity-source.provider.js';
@@ -271,6 +272,9 @@ describe('Directory import + bulk grant (e2e)', () => {
     const alice = await prisma.user.findUniqueOrThrow({
       where: { source_externalId: { source: 'ad', externalId: ACCOUNTS.alice.sid } },
     });
+    // Namespace grant gate (docs/06): 'sales.deals.list' is in the sales
+    // namespace — alice must hold it for the grant to be accepted.
+    await ensureFixtureNamespaces(prisma, ACCOUNTS.alice.username, ['sales']);
     // a curated grant that must survive the re-key
     await request(app.getHttpServer())
       .post(`/api/users/${alice.id}/claims`)
@@ -315,6 +319,8 @@ describe('Directory import + bulk grant (e2e)', () => {
     // carol disappears from the directory; alice gets a grant first so we can
     // prove the row (and its authorisation state) survives the sweep.
     const alice = await prisma.user.findUniqueOrThrow({ where: { source_externalId: { source: 'ad', externalId: ACCOUNTS.alice.sid } } });
+    // Namespace grant gate: 'sales.deals.list' is in the sales namespace.
+    await ensureFixtureNamespaces(prisma, ACCOUNTS.alice.username, ['sales']);
     await request(app.getHttpServer())
       .post(`/api/users/${alice.id}/claims`)
       .set('authorization', `Bearer ${adminToken}`)
@@ -389,6 +395,11 @@ describe('Directory import + bulk grant (e2e)', () => {
     const ids = imported.map((u) => u.id);
     expect(ids).toHaveLength(3);
 
+    // Namespace grant gate (docs/06): the imported users must hold 'sales'
+    // before the bulk grant — otherwise every id is skipped.
+    for (const acct of Object.values(ACCOUNTS)) {
+      await ensureFixtureNamespaces(prisma, acct.username, ['sales']);
+    }
     const bulk = await request(app.getHttpServer())
       .post('/api/users/bulk-claims')
       .set('authorization', `Bearer ${adminToken}`)

@@ -3,6 +3,7 @@ import request from 'supertest';
 import type { INestApplication } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { createIdpTestApp } from './support/idp-test-app.js';
+import { ensureFixtureNamespaces } from './support/fixture-namespaces.js';
 import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.js';
 import { hashPassword } from '#common/utils/password.js';
 
@@ -76,6 +77,10 @@ describe('SSO across clients', () => {
         },
       });
     }
+
+    // Namespace login gate (docs/06): this suite logs in against hr-portal
+    // AND sales-portal (SSO cross-client test).
+    await ensureFixtureNamespaces(prisma, PROBE_USER, ['hr', 'sales']);
 
     // The logout test sends post_logout_redirect_uri, which the provider
     // requires to be registered. Existing dev.db rows predate the seed's

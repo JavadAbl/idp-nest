@@ -78,4 +78,11 @@ export abstract class ClaimsServiceContract {
     status: 'approved' | 'retired',
     actor: string,
   ): Promise<void>;
+
+  /**
+   * Publish iam.user.claims.updated for a user (the same fan-out every
+   * grant/revoke triggers). Public so the /svc surface can offer an explicit
+   * "flush this user's cached profile" action to clients.
+   */
+  abstract claimsNotify(userId: string): Promise<void>;
 }

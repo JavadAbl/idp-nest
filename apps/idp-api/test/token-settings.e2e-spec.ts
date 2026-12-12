@@ -21,6 +21,7 @@ import { decodeJwt } from 'jose';
 import { beforeAll, afterAll, describe, expect, it } from 'vitest';
 import 'reflect-metadata';
 import { createIdpTestApp } from './support/idp-test-app.js';
+import { ensureFixtureNamespaces } from './support/fixture-namespaces.js';
 import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.js';
 import { TokenSettingsService } from '#modules/security/services/token-settings.service.js';
 import { hashPassword } from '#common/utils/password.js';
@@ -76,6 +77,8 @@ describe('Token settings (e2e)', () => {
         localCredential: { create: { passwordHash: await hashPassword(LOGIN_PASS), mustChangePw: false } },
       },
     });
+    // Namespace login gate (docs/06): logins here are against sales-portal.
+    await ensureFixtureNamespaces(prisma, LOGIN_USER, ['sales']);
   }, 90_000);
 
   afterAll(async () => {

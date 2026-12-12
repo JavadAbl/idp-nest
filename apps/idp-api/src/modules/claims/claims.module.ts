@@ -6,6 +6,7 @@ import { ClaimCatalogController } from './controllers/claim-catalog.controller.j
 import { GrantController } from './controllers/grant.controller.js';
 import { BulkGrantController } from './controllers/bulk-grant.controller.js';
 import { BrokerConsumersService } from './services/broker-consumers.service.js';
+import { NamespaceService } from './services/namespace.service.js';
 import { BrokerModule } from '#common/infrastructure/broker/broker.module.js';
 
 @Module({
@@ -14,11 +15,12 @@ import { BrokerModule } from '#common/infrastructure/broker/broker.module.js';
   providers: [
     { provide: ClaimsServiceContract, useClass: ClaimsService },
     EffectiveClaimsService,
+    NamespaceService,
     // onModuleInit registers the iam.claims.catalog.sync consumer with the
     // BrokerService (docs/04 Event A). Services never grant claims — the
     // console does — so there is no grants consumer.
     BrokerConsumersService,
   ],
-  exports: [ClaimsServiceContract],
+  exports: [ClaimsServiceContract, NamespaceService],
 })
 export class ClaimsModule {}

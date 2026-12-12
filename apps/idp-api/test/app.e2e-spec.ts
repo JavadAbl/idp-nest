@@ -4,6 +4,7 @@ import request from 'supertest';
 import { App } from 'supertest/types';
 import { AppModule } from '../src/app.module.js';
 import { withTestRedis } from './support/idp-test-app.js';
+import { ensureFixtureNamespaces } from './support/fixture-namespaces.js';
 import { hasClaim, isValidBareClaim, isValidClaimKey, parseClaimKey, qualifyClaim } from '#common/utils/claims.js';
 import { BrokerService } from '#common/infrastructure/broker/broker.service.js';
 import {
@@ -378,6 +379,11 @@ describe('IdP (e2e)', () => {
 
     // A client declares it (bare form; IdP composes the prefix).
     await syncCatalog([{ claim: 'batches/merge', title: 'Merge batches' }]);
+
+    // Namespace grant gate (docs/06): the claim is in the e2e-sync
+    // namespace, so the subject must hold that membership (the client row
+    // exists for the whole test — ensureSyncClient above).
+    await ensureFixtureNamespaces(prisma, 'e2e-subject', [SYNC_NS]);
 
     // No approval step: it is in the tree and grantable right away.
     const tree = await request(app.getHttpServer())
