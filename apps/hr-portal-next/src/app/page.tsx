@@ -15,6 +15,16 @@ interface Me {
   sid?: string;
 }
 
+/** The decoded access token, echoed by /api/auth/token. */
+interface TokenView {
+  header: Record<string, unknown>;
+  payload: Record<string, unknown>;
+  issuedAt: string | null;
+  expiresAt: string | null;
+  lifetimeSeconds: number | null;
+  secondsLeft: number | null;
+}
+
 /** The wire response of GET /oidc/me, echoed by /api/auth/userinfo. */
 interface UserinfoView {
   endpoint: string;
@@ -28,6 +38,7 @@ export default function Home() {
   const [loading, setLoading] = useState(true);
   const [result, setResult] = useState<string | null>(null);
   const [userinfoView, setUserinfoView] = useState<UserinfoView | null>(null);
+  const [tokenView, setTokenView] = useState<TokenView | null>(null);
 
   const loadMe = useCallback(async () => {
     const res = await fetch('/api/auth/me');
@@ -64,6 +75,23 @@ export default function Home() {
     }
     setUserinfoView(view);
     setResult(`GET ${new URL(view.endpoint).pathname} → ${view.status}`);
+  }
+
+  /**
+   * Decode the session's access token (docs/14 §1.4) — the server route
+   * returns the JOSE header + claims and the expiry arithmetic, never the
+   * encoded JWT. Toggling shows what the resource actually verifies.
+   */
+  async function loadToken() {
+    const res = await fetch('/api/auth/token');
+    const view = (await res.json().catch(() => null)) as TokenView | null;
+    if (!res.ok || !view) {
+      setTokenView(null);
+      setResult(`decoded token: ${res.status} — session expired, click refresh first`);
+      return;
+    }
+    setTokenView(view);
+    setResult(`decoded access token — ${view.secondsLeft ?? '?'}s left of ${view.lifetimeSeconds ?? '?'}s`);
   }
 
   async function tryAction(path: string, label: string) {
@@ -116,6 +144,30 @@ export default function Home() {
                 </li>
               ))}
             </ul>
+          )}
+
+          <h3>Access token (decoded)</h3>
+          <p>
+            <button onClick={() => void loadToken()}>show decoded access token</button>{' '}
+            <small>JOSE header + claims of the session token — decoded server-side, the JWT itself never reaches the browser</small>
+          </p>
+          {tokenView && (
+            <>
+              <p style={{ fontSize: '0.85em', color: '#555' }}>
+                issued <code>{tokenView.issuedAt ?? '—'}</code> · expires <code>{tokenView.expiresAt ?? '—'}</code>
+                {tokenView.secondsLeft !== null && (
+                  <> · <strong>{tokenView.secondsLeft}s</strong> left of {tokenView.lifetimeSeconds}s</>
+                )}
+              </p>
+              <p style={{ fontSize: '0.85em', color: '#555' }}>JOSE header:</p>
+              <pre style={{ background: '#f4f5f7', padding: '0.75rem', borderRadius: 8, whiteSpace: 'pre-wrap' }}>
+                {JSON.stringify(tokenView.header, null, 2)}
+              </pre>
+              <p style={{ fontSize: '0.85em', color: '#555' }}>claims:</p>
+              <pre style={{ background: '#f4f5f7', padding: '0.75rem', borderRadius: 8, whiteSpace: 'pre-wrap' }}>
+                {JSON.stringify(tokenView.payload, null, 2)}
+              </pre>
+            </>
           )}
 
           <h3>Profile (OIDC UserInfo)</h3>
