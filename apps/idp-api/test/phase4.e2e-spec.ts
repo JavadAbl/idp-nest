@@ -424,7 +424,7 @@ describe('IdP Phase 4 (e2e)', () => {
     expect(payload.aud).toBe('http://localhost:3000/rs/hr');
     expect((payload.claims ?? []).every((c) => c.startsWith('hr.'))).toBe(true);
     // The human-readable login name rides in the AT itself (docs/04 §payload).
-    expect(payload.preferred_username).toBe('admin');
+    expect(payload.preferred_username).toBe(LOGIN_USER);
   });
 
   // ── 5) Login rate limiting (LAST — locks the admin login) ──
