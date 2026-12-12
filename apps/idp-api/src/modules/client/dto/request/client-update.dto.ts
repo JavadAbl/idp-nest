@@ -1,4 +1,4 @@
-import { IsArray, ArrayMinSize, ArrayMaxSize, IsOptional, IsString, MinLength, MaxLength, IsNotEmpty, IsUUID } from 'class-validator';
+import { IsArray, ArrayMinSize, ArrayMaxSize, IsOptional, IsString, MinLength, MaxLength, IsNotEmpty, IsUUID, IsBoolean } from 'class-validator';
 import { IsHttpUrlAllowingLocalhost } from '#common/dto/validators/is-http-url-allowing-localhost.js';
 
 /** Update an existing client. All fields optional; absent = unchanged. */
@@ -36,4 +36,11 @@ export class ClientUpdateDto {
   @ArrayMaxSize(20)
   @IsUUID(undefined, { each: true })
   scopeIds?: string[];
+
+  /** Mark the client TRUSTED (docs/06): a trusted client may set its
+   *  related users' claims through the /svc API. Console-only decision —
+   *  the client can never set this itself; absent = unchanged. */
+  @IsOptional()
+  @IsBoolean()
+  trusted?: boolean;
 }

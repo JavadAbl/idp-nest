@@ -18,6 +18,7 @@ import { PrismaModule } from '#common/infrastructure/database/prisma.module.js';
 import { RedisModule } from '#common/infrastructure/redis/redis.module.js';
 import { OidcModule } from '#common/libs/oidc/oidc.module.js';
 import { IdentityModule } from '#modules/identity/identity.module.js';
+import { SvcModule } from '#modules/svc/svc.module.js';
 import { ClaimsModule } from '#modules/claims/claims.module.js';
 import { SessionModule } from '#modules/session/session.module.js';
 import { SecurityModule } from '#modules/security/security.module.js';
@@ -61,6 +62,7 @@ import { HealthController } from '#modules/health/health.controller.js';
     ClientModule,
     ScopeModule,
     IdentityModule,
+    SvcModule,
     SessionModule,
     OidcModule,
   ],

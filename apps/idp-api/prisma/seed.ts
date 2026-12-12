@@ -89,7 +89,7 @@ async function seedSalesClient() {
     // postLogoutRedirectUris is on `update` too: RP-initiated logout validates
     // the URI against the registered list, and a row seeded before this field
     // existed would reject the portal's logout with invalid_request.
-    update: { redirectUris, postLogoutRedirectUris },
+    update: { redirectUris, postLogoutRedirectUris, trusted: true },
     create: {
       clientId,
       clientName: 'Sales Portal',
@@ -97,10 +97,11 @@ async function seedSalesClient() {
       redirectUris,
       postLogoutRedirectUris,
       serviceNamespace: 'sales',
+      trusted: true,
     },
   });
   await assignScope(clientId, scope.id);
-  console.log(`✅ sales OIDC client: '${clientId}' (namespace: sales, scope: sales, callbacks: ${redirectUris})`);
+  console.log(`✅ sales OIDC client: '${clientId}' (namespace: sales, scope: sales, trusted, callbacks: ${redirectUris})`);
 }
 
 /** Second demo client (docs/09 DoD: "seed data for a second demo client") —

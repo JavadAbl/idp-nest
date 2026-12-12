@@ -28,7 +28,9 @@ export class ServiceAuthGuard implements CanActivate {
   constructor(private readonly prisma: PrismaProvider) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
-    const req = context.switchToHttp().getRequest<Request & { service?: { id: string; clientId: string; serviceNamespace: string } }>();
+    const req = context.switchToHttp().getRequest<
+      Request & { service?: { id: string; clientId: string; serviceNamespace: string; trusted: boolean } }
+    >();
     const header = req.headers.authorization;
     if (typeof header !== 'string' || !/^Basic /i.test(header)) {
       throw new UnauthorizedException('missing Basic credentials');
@@ -59,6 +61,9 @@ export class ServiceAuthGuard implements CanActivate {
       id: client.id,
       clientId: client.clientId,
       serviceNamespace: client.serviceNamespace,
+      // Console-granted trust: gates the claims WRITE route (read routes
+      // stay open to every registered client).
+      trusted: client.trusted,
     };
     return true;
   }

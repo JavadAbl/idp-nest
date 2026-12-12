@@ -255,6 +255,93 @@ export class ClaimsService extends ClaimsServiceContract {
     return this.notifyClaimsUpdated(userId);
   }
 
+  /** @see ClaimsServiceContract.claimsSetByClient — the trust-guarded write. */
+  async claimsSetByClient(
+    clientId: string,
+    namespace: string,
+    userId: string,
+    claimKeys: string[],
+  ): Promise<{ added: string[]; removed: string[]; kept: string[] }> {
+    if (!Array.isArray(claimKeys)) {
+      throw new ClaimValidationError('claims must be an array of claim keys');
+    }
+    const wanted = [...new Set(claimKeys.map((k) => (typeof k === 'string' ? k.trim() : '')).filter(Boolean))];
+
+    // 1) Namespace boundary: every key must live in THIS client's namespace.
+    //    A trusted client is trusted inside its own slice, nowhere else.
+    const foreign = wanted.filter((k) => k.split('.')[0] !== namespace);
+    if (foreign.length > 0) {
+      throw new ClaimValidationError(
+        `claims outside the '${namespace}' namespace are not settable by this service: ${foreign.join(', ')}`,
+      );
+    }
+
+    // 2) Catalog: every key must be a declared, approved claim — a trusted
+    //    client may not invent claims the IdP has never seen.
+    if (wanted.length > 0) {
+      const entries = await this.prisma.claimCatalogEntry.findMany({
+        where: { key: { in: wanted }, service: namespace },
+        select: { key: true, status: true },
+      });
+      const okKeys = new Set(entries.filter((e) => e.status === 'approved').map((e) => e.key));
+      const invalid = wanted.filter((k) => !okKeys.has(k));
+      if (invalid.length > 0) {
+        throw new ClaimValidationError(
+          `claims not in the approved catalog: ${invalid.join(', ')} — declare them in the service first (catalog sync)`,
+        );
+      }
+    }
+
+    // 3) Related users only: the target must hold this namespace membership.
+    const membership = await this.prisma.userNamespace.findUnique({
+      where: { userId_service: { userId, service: namespace } },
+    });
+    if (!membership) {
+      throw new ClaimNotFoundError(`user '${userId}' is not related to this service (no '${namespace}' membership)`);
+    }
+
+    // 4) Active user — same rule as admin grants.
+    const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { status: true } });
+    if (!user) throw new ClaimNotFoundError(`unknown user '${userId}'`);
+    if (user.status !== 'active') {
+      throw new ClaimValidationError(`user '${userId}' is not active`);
+    }
+
+    // 5) Replace-exact: diff against the user's CURRENT grants in this
+    //    namespace ONLY. Other namespaces' grants are never touched — the
+    //    client's write is scoped to its own slice by construction.
+    const current = await this.prisma.grant.findMany({
+      where: { userId },
+      select: { claimKey: true },
+    });
+    const mineNow = new Set(current.map((g) => g.claimKey).filter((k) => k.split('.')[0] === namespace));
+    const wantedSet = new Set(wanted);
+    const added = wanted.filter((k) => !mineNow.has(k));
+    const removed = [...mineNow].filter((k) => !wantedSet.has(k));
+    const kept = wanted.filter((k) => mineNow.has(k));
+
+    if (added.length > 0) {
+      await this.prisma.grant.createMany({
+        data: added.map((claimKey) => ({
+          userId,
+          claimKey,
+          grantedBy: `svc:${clientId}`,
+          reason: 'trusted service write',
+        })),
+      });
+    }
+    if (removed.length > 0) {
+      await this.prisma.grant.deleteMany({
+        where: { userId, claimKey: { in: removed } },
+      });
+    }
+
+    if (added.length > 0 || removed.length > 0) {
+      await this.notifyClaimsUpdated(userId);
+    }
+    return { added, removed, kept };
+  }
+
   async claimCatalogGetTree(): Promise<
     Array<{
       service: string;

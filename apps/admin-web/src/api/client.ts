@@ -130,6 +130,9 @@ export interface OidcClientView {
   redirectUris: string[];
   postLogoutRedirectUris: string[];
   serviceNamespace: string;
+  /** Console-granted trust (docs/06): trusted clients may set their related
+   *  users' claims directly through the /svc API. */
+  trusted: boolean;
   /** Assigned claim scopes (M:N): each one the client REQUESTS widens its
    *  token claims by that scope's services (union across requested scopes). */
   scopeIds: string[];
@@ -330,7 +333,7 @@ export const api = {
   createClient: (payload: { clientId: string; clientName: string; serviceNamespace: string; redirectUris: string[]; postLogoutRedirectUris?: string[]; scopeIds?: string[] }) =>
     request<ClientSecretView>('POST', '/Clients', payload),
   rotateClientSecret: (id: string) => request<ClientSecretView>('POST', `/Clients/${id}/rotate-secret`),
-  updateClient: (id: string, payload: { clientName?: string; redirectUris?: string[]; postLogoutRedirectUris?: string[]; scopeIds?: string[] }) =>
+  updateClient: (id: string, payload: { clientName?: string; redirectUris?: string[]; postLogoutRedirectUris?: string[]; scopeIds?: string[]; trusted?: boolean }) =>
     request<void>('PATCH', `/Clients/${id}`, payload),
 
   // claim scopes (AdminGuard: idp.admin.clients) — a scope bundles service

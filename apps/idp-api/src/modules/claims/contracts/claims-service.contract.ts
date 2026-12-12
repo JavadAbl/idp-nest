@@ -85,4 +85,27 @@ export abstract class ClaimsServiceContract {
    * "flush this user's cached profile" action to clients.
    */
   abstract claimsNotify(userId: string): Promise<void>;
+
+  /**
+   * A TRUSTED client sets its related user's claims directly (docs/06).
+   * Replace-exact semantics: the caller's list IS the user's claim set in
+   * the client's namespace afterwards — added, removed, untouched.
+   *
+   * Guardrails (enforced here, not at the controller, so no future caller
+   * can bypass them):
+   * - only the client's OWN namespace keys (cross-namespace keys rejected);
+   * - the user must hold that namespace membership (related users only);
+   * - every key must be in the approved catalog (no free-form claims);
+   * - the user must be active.
+   *
+   * Provenance is 'svc:<clientId>' — the console remains the only writer of
+   * namespace memberships; this path never touches memberships or other
+   * namespaces' grants.
+   */
+  abstract claimsSetByClient(
+    clientId: string,
+    namespace: string,
+    userId: string,
+    claimKeys: string[],
+  ): Promise<{ added: string[]; removed: string[]; kept: string[] }>;
 }

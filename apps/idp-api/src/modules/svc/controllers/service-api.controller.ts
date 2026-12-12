@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  ForbiddenException,
   Get,
   HttpCode,
   HttpStatus,
@@ -17,26 +18,28 @@ import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.
 import { ClaimsServiceContract } from '#modules/claims/contracts/claims-service.contract.js';
 import { NamespaceService } from '#modules/claims/services/namespace.service.js';
 import { ServiceAuthGuard } from '#common/guards/service-auth.guard.js';
+import { mapSvcErrors } from './svc-errors.js';
 
 /**
- * The service-facing REST surface (docs/06). Clients (registered relying
- * services) already authenticate to the broker with an HMAC key; this is the
- * REST twin for read-model queries that do not fit a signed event:
+ * The service-facing REST surface (docs/06). Auth: HTTP Basic over TLS —
+ * `clientId:clientSecret` (the client_secret_basic pair). The guard resolves
+ * the OidcClient row and attaches it as `req.service`; every handler derives
+ * the namespace from THAT row (never from the URL), so a client can only
+ * ever see its own slice.
  *
- *   GET  /svc/me/users                 → users related to me (members of my namespace)
- *   GET  /svc/me/catalog               → MY catalog claims (my namespace only)
- *   GET  /svc/me/users/:userId/claims  → a related user's claims (mine only)
- *   POST /svc/me/users/:userId/claims/sync → re-broadcast claims for one user
+ * READS — open to every registered client:
+ *   GET  /svc/me/users                -> related users (members of my namespace)
+ *   GET  /svc/me/catalog              -> my catalog claims (my namespace only)
+ *   GET  /svc/me/users/:userId/claims -> a related user's claims (mine only)
  *
- * Auth: HTTP Basic over TLS — `clientId:clientSecret`, the same pair the
- * token endpoint already accepts (client_secret_basic). The guard resolves
- * the OidcClient row and attaches it as `req.service`; every handler then
- * derives the namespace from THAT row (never from the URL), so a client
- * can only ever see its own slice — the broker's rule: the row is the
- * authority on the namespace.
- *
- * Routes sit under /svc (global 'api' prefix applies: /api/svc/…) and are
- * mounted in the identity module, next to the interaction controller.
+ * WRITE — TRUSTED clients only (docs/06):
+ *   POST /svc/me/users/:userId/claims -> replace-exact set of the user's
+ *                                       claims in MY namespace. Trust is a
+ *                                       console decision; a client can never
+ *                                       grant it to itself. Namespace
+ *                                       memberships remain console-only —
+ *                                       there is deliberately no write route
+ *                                       for them here.
  */
 @ApiTags('svc')
 @UseGuards(ServiceAuthGuard)
@@ -48,12 +51,12 @@ export class ServiceApiController {
     private readonly claimsService: ClaimsServiceContract,
   ) {}
 
-  // ── my related users ──────────────────────────────────────
+  // -- my related users (READ) ------------------------------------
 
   @Get('users')
   @ApiOperation({ summary: 'Users related to this client (members of its namespace), paged' })
   async myUsers(
-    @Req() req: Request & { service?: { serviceNamespace: string } },
+    @Req() req: SvcRequest,
     @Query('page') pageRaw?: string,
     @Query('pageSize') pageSizeRaw?: string,
   ) {
@@ -76,11 +79,11 @@ export class ServiceApiController {
     };
   }
 
-  // ── my catalog claims ──────────────────────────────────────
+  // -- my catalog claims (READ) -----------------------------------
 
   @Get('catalog')
   @ApiOperation({ summary: "This client's own catalog claims (its namespace only, approved)" })
-  async myCatalog(@Req() req: Request & { service?: { serviceNamespace: string } }) {
+  async myCatalog(@Req() req: SvcRequest) {
     const ns = req.service!.serviceNamespace;
     const entries = await this.prisma.claimCatalogEntry.findMany({
       where: { service: ns, status: 'approved' },
@@ -100,20 +103,14 @@ export class ServiceApiController {
     };
   }
 
-  // ── my users' claims ───────────────────────────────────────
+  // -- my users' claims (READ) ------------------------------------
 
   @Get('users/:userId/claims')
   @ApiOperation({ summary: "A related user's claims — 401 if the user is not a member of my namespace" })
-  async userClaims(
-    @Req() req: Request & { service?: { serviceNamespace: string } },
-    @Param('userId') userId: string,
-  ) {
+  async userClaims(@Req() req: SvcRequest, @Param('userId') userId: string) {
     // Membership check FIRST: a client must not learn anything (not even
     // claim counts) about users outside its namespace.
-    const member = await this.namespaces.isMember(userId, req.service!.serviceNamespace);
-    if (!member) {
-      throw new UnauthorizedException('user is not related to this service');
-    }
+    await this.assertRelated(req, userId);
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
       select: { username: true, displayName: true, status: true },
@@ -134,20 +131,41 @@ export class ServiceApiController {
     };
   }
 
-  @Post('users/:userId/claims/sync')
-  @HttpCode(HttpStatus.NO_CONTENT)
-  @ApiOperation({ summary: 'Re-broadcast iam.user.claims.updated for one related user (flush caches now)' })
-  async resyncUserClaims(
-    @Req() req: Request & { service?: { serviceNamespace: string } },
-    @Param('userId') userId: string,
-    @Body() _body: unknown,
-  ): Promise<void> {
+  // -- my users' claims (WRITE — trusted only) ---------------------
+
+  @Post('users/:userId/claims')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'TRUSTED clients only: replace-exact set of a related user\u2019s claims in my namespace',
+    description:
+      'Body: { claims: string[] } — the list IS the user\u2019s claim set in this client\u2019s namespace afterwards. ' +
+      'Guardrails: own-namespace keys only, approved catalog only, related (member) users only, active users only. ' +
+      '403 when the client is not trusted — trust is granted in the admin console and can never be self-assigned.',
+  })
+  async setUserClaims(@Req() req: SvcRequest, @Param('userId') userId: string, @Body() body: { claims?: string[] }) {
+    // Trust gate first: for an untrusted client the 403 must not depend on
+    // whether the user exists — no existence oracle.
+    if (!req.service!.trusted) {
+      throw new ForbiddenException('this service is not trusted — ask an admin to mark it trusted in the console');
+    }
+    return mapSvcErrors(() =>
+      this.claimsService
+        .claimsSetByClient(req.service!.clientId, req.service!.serviceNamespace, userId, body?.claims ?? [])
+        .then((r) => ({ userId, ...r })),
+    );
+  }
+
+  /** Shared membership assertion for the per-user routes. */
+  private async assertRelated(req: SvcRequest, userId: string): Promise<true> {
     const member = await this.namespaces.isMember(userId, req.service!.serviceNamespace);
     if (!member) {
       throw new UnauthorizedException('user is not related to this service');
     }
-    // ClaimsService owns the fan-out; the public method re-publishes the
-    // same event a grant change publishes.
-    await this.claimsService.claimsNotify(userId);
+    return true;
   }
 }
+
+/** The request shape after ServiceAuthGuard ran. */
+type SvcRequest = Request & {
+  service?: { id: string; clientId: string; serviceNamespace: string; trusted: boolean };
+};

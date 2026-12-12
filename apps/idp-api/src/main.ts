@@ -10,10 +10,10 @@ import { i18nValidationErrorFactory } from 'nestjs-i18n';
 import chalk from 'chalk';
 import type { Provider } from 'oidc-provider';
 import { AppConfigs, isDev, isProd } from '#common/config/configs/app.config.js';
-import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { Configs } from '#common/config/config.type.js';
 import { OIDC_PROVIDER } from '#common/libs/oidc/oidc.module.js';
 import { mountOidcProvider } from '#common/libs/oidc/mount-oidc-provider.js';
+import { mountSwagger } from '#common/docs/mount-swagger.js';
 import { OidcUserinfoService } from '#modules/identity/services/oidc-userinfo.service.js';
 
 const logger = new Logger('Bootstrap');
@@ -28,24 +28,6 @@ async function bootstrap() {
 
   const configService = app.get(ConfigService<Configs, true>);
   const provider = app.get<Provider>(OIDC_PROVIDER);
-
-  // =========================================================
-  // configure swagger (admin API only — the OIDC endpoints have
-  // their own discovery document at /oidc/.well-known/openid-configuration)
-  // =========================================================
-  if (!isProd()) {
-    const swaggerConfig = new DocumentBuilder()
-      .setTitle('idp-nest Admin API')
-      .setDescription('Central SSO IdP — admin surface (users, claims, sessions)')
-      .setVersion('1.0')
-      .addTag('Users')
-      .addTag('Claims')
-      .addTag('Sessions')
-      .build();
-
-    const documentFactory = () => SwaggerModule.createDocument(app, swaggerConfig);
-    SwaggerModule.setup('api', app, documentFactory);
-  }
 
   // ======================================================
   // security and middlewares
@@ -132,6 +114,11 @@ async function bootstrap() {
     exclude: ['interaction/:uid', 'interaction/:uid/password', 'branding/logo.png', 'branding/Vazirmatn-Regular.woff2', 'branding/Vazirmatn-Bold.woff2'],
   });
 
+  // Two swagger variants (docs/06): a PUBLIC one at /docs carrying only the
+  // service-facing /svc API, and a password-protected one at /admin/docs with
+  // every endpoint (console + svc). Dev/staging only, same as before.
+  mountSwagger(app, { isProd: isProd() });
+
   app.useGlobalPipes(
     new ValidationPipe({
       whitelist: true,
@@ -170,9 +157,9 @@ async function bootstrap() {
   logger.log(`==========================================================`);
 
   if (!isProd()) {
-    const swaggerUrl = `${appUrl}/api`;
     logger.log(`==========================================================`);
-    logger.log(`📑 Swagger (admin) is running on: ${chalk.green(swaggerUrl)}`);
+    logger.log(`📑 Swagger (service, public):  ${chalk.green(`${appUrl}/docs`)}`);
+    logger.log(`📑 Swagger (admin, password):  ${chalk.green(`${appUrl}/admin/docs`)}`);
   }
 
   async function gracefulShutdown(app: INestApplication, code: string) {

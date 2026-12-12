@@ -22,6 +22,7 @@ const CLIENT: OidcClientView = {
   redirectUris: ['http://localhost:4100/callback'],
   postLogoutRedirectUris: [],
   serviceNamespace: 'hr',
+  trusted: false,
   scopeIds: ['scope-1'],
   scopeNames: ['hr'],
   createdAt: '2026-12-01T00:00:00Z',
@@ -200,9 +201,27 @@ describe('ClientsPage', () => {
         clientName: 'HR Portal v2',
         redirectUris: ['http://localhost:4100/callback', 'http://localhost:4101/callback'],
         scopeIds: ['scope-1', 'scope-2'],
+        trusted: false, // untouched toggle travels as-is (fixture trusted: false)
       }),
     );
     expect(await screen.findByRole('status')).toHaveTextContent("client 'hr-portal' updated");
+  });
+
+  it('flips trust through the edit drawer: PATCH carries trusted: true, and the badge shows on the row', async () => {
+    apiMock.updateClient.mockResolvedValue(undefined);
+    renderPage();
+
+    await userEvent.click(await screen.findByRole('button', { name: 'edit' }));
+    // the fixture is untrusted; the drawer shows the read-only state first
+    expect(screen.getByText(/not trusted — read-only/)).toBeInTheDocument();
+    // The toggle's accessible label mirrors its state; BEFORE the flip it
+    // reads "not trusted". Click that one — the label switches after.
+    await userEvent.click(screen.getByRole('checkbox', { name: /not trusted — read-only/ }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() =>
+      expect(apiMock.updateClient).toHaveBeenCalledWith('client-1', expect.objectContaining({ trusted: true })),
+    );
   });
 
   it('clears ALL scope assignments when every checkbox is unchecked', async () => {
@@ -219,6 +238,7 @@ describe('ClientsPage', () => {
         clientName: 'HR Portal',
         redirectUris: ['http://localhost:4100/callback'],
         scopeIds: [],
+        trusted: false, // untouched toggle travels as-is (fixture trusted: false)
       }),
     );
   });

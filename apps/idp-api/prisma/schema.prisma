@@ -220,6 +220,10 @@ model OidcClient {
   /// IdP POSTs a signed logout_token to each, so services kill their own
   /// deny-cache entries even without a broker.
   backchannelLogoutUris  String   @default("[]")
+  /// Console-granted trust (docs/06): a trusted client may set its related
+  /// users' claims directly through the /svc API (its own namespace only,
+  /// related users only). The console is the only writer — never the client.
+  trusted                Boolean  @default(false)
   createdAt              DateTime @default(now())
 }
 

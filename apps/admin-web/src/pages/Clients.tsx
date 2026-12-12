@@ -29,7 +29,7 @@ export function ClientsPage() {
 
   // edit drawer
   const [editing, setEditing] = useState<OidcClientView | null>(null);
-  const [editForm, setEditForm] = useState({ clientName: '', redirectUris: '', scopeIds: [] as string[] });
+  const [editForm, setEditForm] = useState({ clientName: '', redirectUris: '', scopeIds: [] as string[], trusted: false });
 
   const load = useCallback(async () => {
     try {
@@ -98,7 +98,7 @@ export function ClientsPage() {
 
   function openEdit(c: OidcClientView) {
     setEditing(c);
-    setEditForm({ clientName: c.clientName, redirectUris: c.redirectUris.join('\n'), scopeIds: [...c.scopeIds] });
+    setEditForm({ clientName: c.clientName, redirectUris: c.redirectUris.join('\n'), scopeIds: [...c.scopeIds], trusted: c.trusted });
   }
 
   async function saveEdit() {
@@ -111,6 +111,7 @@ export function ClientsPage() {
         clientName: editForm.clientName.trim(),
         redirectUris: uris,
         scopeIds: editForm.scopeIds, // [] clears all — own namespace only
+        trusted: editForm.trusted, // flips the /svc claims-write gate
       });
       toast(`client '${editing.clientId}' updated`, 'ok');
       setEditing(null);
@@ -285,7 +286,10 @@ export function ClientsPage() {
               <tr key={c.id} className="hover">
                 <td><code className="kbd kbd-sm">{c.clientId}</code></td>
                 <td>{c.clientName}</td>
-                <td><code className="kbd kbd-sm">{c.serviceNamespace}</code></td>
+                <td>
+                  <code className="kbd kbd-sm">{c.serviceNamespace}</code>
+                  {c.trusted && <span className="badge badge-warning badge-sm ml-1" title="trusted — may set its related users' claims via the /svc API">trusted</span>}
+                </td>
                 <td>
                   <div className="flex max-w-56 flex-wrap gap-1">
                     {c.scopeNames.length > 0
@@ -342,6 +346,23 @@ export function ClientsPage() {
               <span className="label-text">Claim scopes</span>
               <span className="field-help">requestable widening — unchecking a scope takes effect on the client's next token</span>
               {scopeChecklist(editForm.scopeIds, toggleEditScope, 'edit-scope-checklist')}
+            </div>
+
+            <div className="field">
+              <span className="label-text">Trusted service</span>
+              <span className="field-help">
+                a trusted client may set its related users' claims directly through the /svc API (its own
+                namespace, related users only) — namespace memberships stay console-only
+              </span>
+              <label className="label cursor-pointer justify-start gap-3">
+                <input
+                  type="checkbox"
+                  className="toggle toggle-success toggle-sm"
+                  checked={editForm.trusted}
+                  onChange={(e) => setEditForm({ ...editForm, trusted: e.target.checked })}
+                />
+                <span className="label-text">{editForm.trusted ? 'trusted — can write user claims via API' : 'not trusted — read-only /svc access'}</span>
+              </label>
             </div>
 
             <div className="form-actions">

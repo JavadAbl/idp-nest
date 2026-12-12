@@ -88,6 +88,7 @@ export class ClientsService {
       redirectUris?: string[];
       postLogoutRedirectUris?: string[];
       scopeIds?: string[];
+      trusted?: boolean;
     },
   ) {
     await this.assertScopesExist(payload.scopeIds);
@@ -109,6 +110,9 @@ export class ClientsService {
             create: [...new Set(payload.scopeIds)].map((scopeId) => ({ scopeId })),
           },
         }),
+        // trusted, when present, flips the /svc write gate. Null-coalesce so
+        // `trusted: false` is not treated as absent — un-trusting must work.
+        ...(payload.trusted !== undefined && { trusted: payload.trusted }),
       },
     });
   }

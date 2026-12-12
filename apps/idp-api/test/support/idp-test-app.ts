@@ -8,6 +8,7 @@ import { IAM_REDIS } from '#common/infrastructure/redis/redis.contract.js';
 import { OIDC_PROVIDER } from '#common/libs/oidc/oidc.module.js';
 import { mountOidcProvider } from '#common/libs/oidc/mount-oidc-provider.js';
 import { OidcUserinfoService } from '#modules/identity/services/oidc-userinfo.service.js';
+import { mountSwagger } from '#common/docs/mount-swagger.js';
 
 /**
  * Test bootstrap shared by the e2e suites.
@@ -53,5 +54,8 @@ export async function createIdpTestApp(
 
   const app = moduleFixture.createNestApplication();
   mountIdpRoutes(app);
+  // Same swagger variants as main.ts: the /docs + /admin/docs suites must
+  // exercise the REAL mounts, not a lookalike.
+  mountSwagger(app, { isProd: process.env.NODE_ENV === 'production' });
   return app;
 }

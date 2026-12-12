@@ -31,6 +31,11 @@ export class ClientDto {
   @Expose()
   serviceNamespace: string;
 
+  /** Console-granted trust (docs/06): a trusted client may set its related
+   *  users' claims directly through the /svc API (own namespace only). */
+  @Expose()
+  trusted: boolean;
+
   /** Assigned claim scopes (docs/06, M:N): each one the client REQUESTS
    *  widens its token claims by that scope's services. */
   @Expose()
