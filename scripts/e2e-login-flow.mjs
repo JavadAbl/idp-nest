@@ -153,6 +153,8 @@ if (tokens.access_token) {
   ok(typeof payload.sid === 'string', `7c. sid present (${payload.sid})`);
   ok(typeof payload.sub === 'string' && payload.sub.length > 10, `7d. sub = canonical user id (${payload.sub})`);
   ok(payload.iss === BASE, `7e. iss = ${payload.iss}`);
+  ok(typeof payload.preferred_username === 'string' && payload.preferred_username.length > 0,
+    `7f. preferred_username present (${payload.preferred_username})`);
 }
 
 // 8) refresh rotation + replay rejection

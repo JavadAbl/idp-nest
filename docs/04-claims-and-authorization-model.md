@@ -53,15 +53,19 @@ The token stores what the admin granted, not the expansion:
 ```jsonc
 {
   "iss": "https://sso.corp.local",
-  "aud": "inventory",                          // per-service audience
+  "aud": "inventory",                          // per-service audience (RFC 8707)
   "sub": "9f3c2a71-...",                       // canonical user id (AD or local)
-  "preferred_username": "jdoe",
+  "preferred_username": "jdoe",                // human-readable login name — in the AT itself
+  "client_id": "inventory-web",                // the client that redeemed the code
+  "scope": "openid profile email offline_access",
   "claims": ["inventory", "billing.invoices", "crm.contacts.read"],
-  "sid": "sess_abc123",
+  "sid": "sess_abc123",                        // services key their revocation deny-cache on this
   "jti": "at_x7f...",
   "exp": 1735689600
 }
 ```
+
+`preferred_username` is set by `extraTokenClaims` in the provider factory — the same `user.username` value `findAccount` serves for id_token / userinfo — so resource services and portals can read "signed in as jdoe" straight from the access token, no userinfo round-trip needed.
 
 Why raw: expanding `inventory` into all actions would bloat tokens as catalogs grow and make every deploy invalidate token contents. Raw grants keep tokens tiny (a handful of strings), and the guard's 3-step check resolves coverage in microseconds.
 

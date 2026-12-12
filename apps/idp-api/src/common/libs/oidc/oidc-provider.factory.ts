@@ -235,6 +235,14 @@ export function createOidcProvider(deps: ProviderDeps): Provider {
       // sid — services key their deny-cache on it (docs/05 revocation flow)
       if (at.sessionUid) extra.sid = at.sessionUid;
 
+      // preferred_username — the human-readable login name, in the ACCESS
+      // token itself (docs/04 §example payload): resource services and the
+      // demo portals read "signed in as jdoe" straight from the AT, no
+      // /userinfo round-trip. Same value findAccount serves for id_token /
+      // userinfo (user.username) — one source, both surfaces.
+      const user = await usersService.userGetById(at.accountId);
+      if (user) extra.preferred_username = user.username;
+
       // claims[] — the user's grants inside the token's allowed namespaces:
       // the resource namespace by default, widened by the UNION of every
       // claim scope the client REQUESTED and is assigned (docs/06, M:N).
