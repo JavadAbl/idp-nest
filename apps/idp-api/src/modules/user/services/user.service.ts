@@ -14,8 +14,16 @@ export class UsersService extends UsersServiceContract {
     super();
   }
 
-  async userGetById(id: string): Promise<User | null> {
-    return this.userRep.findUnique({ where: { id } });
+  /** Canonical user by id with memberships attached — mirrors userGetMany:
+   *  the drawer's bundle-eligibility logic reads `namespaces` off this. */
+  async userGetById(id: string): Promise<(User & { namespaces: string[] }) | null> {
+    const user = await this.userRep.findUnique({ where: { id } });
+    if (!user) return null;
+    const memberships = await this.userRep.prismaClient.userNamespace.findMany({
+      where: { userId: id },
+      select: { service: true },
+    });
+    return { ...user, namespaces: memberships.map((m) => m.service).sort() };
   }
 
   async userFindLocalByUsername(username: string): Promise<User | null> {
@@ -163,7 +171,7 @@ export class UsersService extends UsersServiceContract {
     search?: string;
     source?: 'ad' | 'local';
     status?: 'active' | 'disabled';
-  }): Promise<{ items: User[]; totalCount: number }> {
+  }): Promise<{ items: Array<User & { namespaces: string[] }>; totalCount: number }> {
     const page = Math.max(query.page ?? 1, 1);
     const pageSize = Math.min(query.pageSize ?? 20, 100);
     const where = {
@@ -188,6 +196,24 @@ export class UsersService extends UsersServiceContract {
       take: pageSize,
       orderBy: { createdAt: 'desc' },
     });
-    return { items, totalCount };
+    if (items.length === 0) return { items: [], totalCount };
+
+    // One query for the whole page, then a per-user index — the console
+    // needs this list per user (bundle eligibility, login hints) and the
+    // alternative (per-user /namespaces round-trips) would be N of them.
+    const memberships = await this.userRep.prismaClient.userNamespace.findMany({
+      where: { userId: { in: items.map((u) => u.id) } },
+      select: { userId: true, service: true },
+    });
+    const byUser = new Map<string, string[]>();
+    for (const m of memberships) {
+      const list = byUser.get(m.userId) ?? [];
+      list.push(m.service);
+      byUser.set(m.userId, list);
+    }
+    return {
+      items: items.map((u) => ({ ...u, namespaces: (byUser.get(u.id) ?? []).sort() })),
+      totalCount,
+    };
   }
 }

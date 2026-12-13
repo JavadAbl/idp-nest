@@ -631,9 +631,16 @@ export function UsersPage() {
                     .userSetNamespaces(selected.id, nsDraft)
                     .then((r) => {
                       toast(`namespaces: +${r.added.length} −${r.removed.length}`, 'ok');
-                      return api.userNamespaces(selected.id);
+                      // refresh BOTH views of memberships: the memberships
+                      // panel (nsView) and the drawer's `selected` — bundle
+                        // eligibility is evaluated from selected.namespaces,
+                        // so it must follow the save immediately.
+                      return Promise.all([api.userNamespaces(selected.id), api.user(selected.id)]);
                     })
-                    .then(setNsView)
+                    .then(([view, user]) => {
+                      setNsView(view);
+                      setSelected(user);
+                    })
                     .catch((e) => toast(String(e), 'error'))
                     .finally(() => setNsBusy(false));
                 }}
@@ -650,17 +657,33 @@ export function UsersPage() {
             <h4 className="font-semibold mt-2">Claim bundles</h4>
             <p className="hint">
               a bundle is a named claim collection (Bundles page) — its keys union with direct grants at
-              mint time; no per-user grant rows are written, so editing the bundle re-propagates here
+              mint time; no per-user grant rows are written, so editing the bundle re-propagates here.
+              Assigning requires the user to hold EVERY namespace the bundle draws from
             </p>
             <div className="flex flex-wrap gap-2 items-center">
               {allBundles.map((b) => {
                 const held = userBundles.some((ub) => ub.id === b.id);
+                // Rule (docs/06): the user may receive the bundle only if
+                // they hold every namespace its claim set draws from —
+                // mirrors the per-claim gate: the IdP refuses the write, so
+                // the button is disabled and says why instead of letting the
+                // admin hit the server-side rejection.
+                const needed = [...new Set(b.claims.map((k) => k.split('.')[0]!))];
+                const missing = held
+                  ? []
+                  : needed.filter((ns) => !(selected.namespaces ?? []).includes(ns));
+                const ineligible = !held && (selected.status !== 'active' || missing.length > 0);
                 return (
                   <button
                     key={b.id}
-                    className={`btn btn-xs ${held ? 'btn-primary' : 'btn-outline'}`}
-                    disabled={bundleBusy || (held ? false : selected.status !== 'active')}
-                    title={`${b.claims.join('\n')}${held ? '' : `\n(${b.claims.length} claims)`}`}
+                    className={`btn btn-xs ${held ? 'btn-primary' : ineligible ? 'btn-outline opacity-50' : 'btn-outline'}`}
+                    disabled={bundleBusy || ineligible}
+                    title={
+                      `${b.claims.join('\n')}\n(${b.claims.length} claims)` +
+                      (missing.length > 0
+                        ? `\n⚠ needs: ${missing.join(', ')} — assign the namespace(s) first`
+                        : '')
+                    }
                     onClick={() => {
                       if (!selected) return;
                       setBundleBusy(true);
@@ -687,7 +710,7 @@ export function UsersPage() {
                         .finally(() => setBundleBusy(false));
                     }}
                   >
-                    {held ? '✓' : '+'} {b.name}
+                    {held ? '✓' : missing.length > 0 ? '⊘' : '+'} {b.name}
                   </button>
                 );
               })}
@@ -696,7 +719,7 @@ export function UsersPage() {
             {userBundles.length > 0 && (
               <p className="hint">
                 holding: {userBundles.map((ub) => ub.name).join(' · ')} — contributing{' '}
-                {[...new Set(userBundles.flatMap((ub) => ub.claims))].length} distinct claims
+                {new Set(userBundles.flatMap((ub) => ub.claims)).size} distinct claims
               </p>
             )}
 

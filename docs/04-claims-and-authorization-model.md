@@ -66,6 +66,15 @@ Rules:
   from every bundle the user holds`. The same membership/audience gates apply
   to bundle keys exactly as to grants: a dropped namespace kills them, and a
   cross-namespace key only travels when a scope widened the token.
+- **Assignment requires every namespace** (docs/06) — the per-claim
+  membership gate has a bundle counterpart: a user may only be ASSIGNED a
+  bundle if they hold every namespace its claim set draws from. Without it,
+  a bundle with hr+sales keys could be assigned to an hr-only user and its
+  sales half would be dead weight (mint drops non-member keys anyway) —
+  so `assignBundle` skips such users with a reported reason instead.
+  Existing holders are never retroactively revoked when a bundle is later
+  edited to draw on a namespace they do not hold — those new keys simply
+  do not travel until the namespace is assigned; mint time is the guard.
 - **No per-user rows** — a bundle assignment is one `UserClaimBundle` row.
   Assigning `hr-editor` (2 keys) to 50 users is 50 assignment rows, not 100
   grant rows.

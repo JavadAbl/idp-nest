@@ -34,8 +34,8 @@ const EDITOR: BundleView = {
 };
 
 const USERS: AdminUser[] = [
-  { id: 'user-1', username: 'jdoe', source: 'ad', status: 'active', email: null, displayName: 'Jane Doe', createdAt: '2026-12-01T00:00:00Z' },
-  { id: 'user-2', username: 'admin', source: 'local', status: 'active', email: null, displayName: 'Admin', createdAt: '2026-12-01T00:00:00Z' },
+  { id: 'user-1', username: 'jdoe', source: 'ad', status: 'active', email: null, displayName: 'Jane Doe', createdAt: '2026-12-01T00:00:00Z', namespaces: ['hr'] },
+  { id: 'user-2', username: 'admin', source: 'local', status: 'active', email: null, displayName: 'Admin', createdAt: '2026-12-01T00:00:00Z', namespaces: [] },
 ];
 
 /** Catalog tree shared by picker-based tests: two services, wildcards possible. */

@@ -334,21 +334,49 @@ export function BundlesPage() {
                     <th>User</th>
                     <th>Source</th>
                     <th>Status</th>
+                    <th>Namespaces</th>
                     <th></th>
                   </tr>
                 </thead>
                 <tbody>
                   {visibleUsers.map((u) => {
                     const holds = knownHolders.has(u.id);
+                    // Rule (docs/06): assigning requires the user to hold
+                    // EVERY namespace the bundle draws from — same gate as
+                    // the Users drawer; the backend skips with this exact
+                    // reason, so the button is disabled here instead.
+                    const needed = [...new Set(assigning.claims.map((k) => k.split('.')[0]!))];
+                    const missing = needed.filter((ns) => !(u.namespaces ?? []).includes(ns));
+                    const ineligible = u.status !== 'active' || missing.length > 0;
                     return (
                       <tr key={u.id} className="hover">
                         <td><span className="font-mono">{u.username}</span></td>
                         <td><span className="hint">{u.source}</span></td>
                         <td><span className="hint">{u.status}</span></td>
                         <td>
-                          {holds
-                            ? <button className="btn btn-ghost btn-xs text-error" disabled={busy} onClick={() => void unassignOne(assigning, u.id)}>remove</button>
-                            : <button className="btn btn-ghost btn-xs" disabled={busy || u.status !== 'active'} onClick={() => void assignSelected(assigning, [u.id])}>assign</button>}
+                          <span className="hint">
+                            {u.namespaces && u.namespaces.length > 0 ? u.namespaces.join(' · ') : 'none'}
+                          </span>
+                        </td>
+                        <td>
+                          {holds ? (
+                            <button className="btn btn-ghost btn-xs text-error" disabled={busy} onClick={() => void unassignOne(assigning, u.id)}>remove</button>
+                          ) : (
+                            <button
+                              className={`btn btn-ghost btn-xs ${ineligible ? 'opacity-50' : ''}`}
+                              disabled={busy || ineligible}
+                              title={
+                                missing.length > 0
+                                  ? `needs: ${missing.join(', ')} — assign the namespace(s) first`
+                                  : u.status !== 'active'
+                                    ? 'user is not active'
+                                    : 'assign this bundle'
+                              }
+                              onClick={() => void assignSelected(assigning, [u.id])}
+                            >
+                              assign
+                            </button>
+                          )}
                         </td>
                       </tr>
                     );
@@ -357,7 +385,10 @@ export function BundlesPage() {
               </table>
             </div>
 
-            <p className="hint">the bundle's keys union with the user's direct grants at mint time — no per-user grant rows are written</p>
+            <p className="hint">
+              the bundle's keys union with the user's direct grants at mint time — no per-user grant rows are
+              written. Assigning requires the user to hold every namespace the bundle draws from
+            </p>
           </div>
         </div>
       )}

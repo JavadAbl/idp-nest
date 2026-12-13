@@ -200,9 +200,25 @@ export class BundleService {
 
   // ── assignment ────────────────────────────────────────────
 
+  /** Distinct namespaces a bundle's claim set draws from — every key's
+   *  first segment, whatever its level (service / controller / action). */
+  private bundleNamespaces(claimKeys: string[]): string[] {
+    return [...new Set(claimKeys.map((k) => k.split('.')[0]!))].sort();
+  }
+
   /** Assign a bundle to many users. Per-user failures are reported, not
    *  thrown (same contract as claimsBulkGrant) — one bad id must not
-   *  discard the batch. */
+   *  discard the batch.
+   *
+   *  Namespace gate (docs/06): a user may only receive a bundle if they
+   *  hold EVERY namespace its claim set draws from — the bundle counterpart
+   *  of the per-claim membership gate. Without it, a bundle with keys in
+   *  hr+sales could be assigned to an hr-only user: the sales half would be
+   *  dead weight (claimsGetForUser drops non-member keys at mint), so it is
+   *  refused loudly here instead. Editing a bundle later may widen its
+   *  namespace set beyond a holder's memberships — those new keys simply
+   *  don't travel for that holder (mint filter) until they are assigned the
+   *  namespace; existing assignments are never retroactively revoked. */
   async assignBundle(
     bundleId: string,
     userIds: string[],
@@ -214,7 +230,10 @@ export class BundleService {
     assignedIds: string[];
     skipped: Array<{ userId: string; reason: string }>;
   }> {
-    const bundle = await this.prisma.claimBundle.findUnique({ where: { id: bundleId } });
+    const bundle = await this.prisma.claimBundle.findUnique({
+      where: { id: bundleId },
+      include: { claims: { select: { claimKey: true } } },
+    });
     if (!bundle) throw new ClaimNotFoundError(`bundle '${bundleId}' not found`);
 
     const unique = [...new Set(userIds.filter((id) => typeof id === 'string' && id.trim()))];
@@ -222,6 +241,26 @@ export class BundleService {
 
     const users = await this.prisma.user.findMany({ where: { id: { in: unique } }, select: { id: true, status: true } });
     const byId = new Map(users.map((u) => [u.id, u]));
+
+    // Membership gate for the batch — one query, not N (same shape as
+    // claimsBulkGrant): rows for THIS bundle's namespaces only, then the
+    // per-user diff decides who is missing what.
+    const needed = this.bundleNamespaces(bundle.claims.map((c) => c.claimKey));
+    const memberships = needed.length
+      ? await this.prisma.userNamespace.findMany({
+          where: { userId: { in: unique }, service: { in: needed } },
+          select: { userId: true, service: true },
+        })
+      : [];
+    const heldByUser = new Map<string, Set<string>>();
+    for (const m of memberships) {
+      let set = heldByUser.get(m.userId);
+      if (!set) {
+        set = new Set();
+        heldByUser.set(m.userId, set);
+      }
+      set.add(m.service);
+    }
 
     const assigned: string[] = [];
     const skipped: Array<{ userId: string; reason: string }> = [];
@@ -233,6 +272,15 @@ export class BundleService {
       }
       if (user.status !== 'active') {
         skipped.push({ userId, reason: 'user is not active' });
+        continue;
+      }
+      const held = heldByUser.get(userId) ?? new Set<string>();
+      const missing = needed.filter((ns) => !held.has(ns));
+      if (missing.length > 0) {
+        skipped.push({
+          userId,
+          reason: `user does not hold the bundle's namespace(s): ${missing.join(', ')} — assign the namespace(s) first`,
+        });
         continue;
       }
       const already = await this.prisma.userClaimBundle.findUnique({

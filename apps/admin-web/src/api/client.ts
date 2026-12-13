@@ -93,6 +93,10 @@ export interface AdminUser {
   adEnabled?: boolean;
   adSyncedAt?: string | null;
   createdAt: string;
+  /** Namespace memberships the user holds (docs/06): membership gates
+   *  client login and claim grants; bundle assignment additionally requires
+   *  EVERY bundle namespace to be held (evaluated from this list). */
+  namespaces?: string[];
 }
 
 export interface UserPage {

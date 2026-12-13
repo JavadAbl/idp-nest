@@ -1,8 +1,8 @@
 import { User } from '#common/infrastructure/database/generated/prisma/client.js';
 
 export abstract class UsersServiceContract {
-  /** Canonical user by id (the JWT sub). */
-  abstract userGetById(id: string): Promise<User | null>;
+  /** Canonical user by id (the JWT sub), with memberships attached. */
+  abstract userGetById(id: string): Promise<(User & { namespaces: string[] }) | null>;
 
   /** Local user by exact username (login resolution step 1 — docs/03). */
   abstract userFindLocalByUsername(username: string): Promise<User | null>;
@@ -39,12 +39,15 @@ export abstract class UsersServiceContract {
   /** Admin disable/enable — affects AD-sourced and local users alike. */
   abstract userSetStatus(userId: string, status: 'active' | 'disabled', actor: string): Promise<void>;
 
-  /** Paginated list for the admin UI (optionally filtered by source/status). */
+  /** Paginated list for the admin UI (optionally filtered by source/status).
+   *  Each item carries its namespace memberships — the console evaluates
+   *  login eligibility and bundle-assignment eligibility (every bundle
+   *  namespace must be held) from this list. */
   abstract userGetMany(query: {
     page?: number;
     pageSize?: number;
     search?: string;
     source?: 'ad' | 'local';
     status?: 'active' | 'disabled';
-  }): Promise<{ items: User[]; totalCount: number }>;
+  }): Promise<{ items: Array<User & { namespaces: string[] }>; totalCount: number }>;
 }

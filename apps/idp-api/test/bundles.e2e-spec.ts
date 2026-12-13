@@ -54,15 +54,34 @@ describe('Claim bundles (e2e)', () => {
   let prisma: PrismaProvider;
   let adminToken: string;
 
+  /**
+   * Audience-aware login. Defaults to hr-portal; `sales` logs in through
+   * the sales client (redirect + secret + rs/sales audience differ).
+   */
   async function login(
     username: string,
     password: string,
+    audience: 'hr' | 'sales' = 'hr',
   ): Promise<{ status: number; accessToken?: string }> {
     const { verifier, challenge } = pkcePair();
+    const cfg =
+      audience === 'sales'
+        ? {
+            clientId: 'sales-portal',
+            redirect: 'http://localhost:4200/api/auth/callback',
+            resource: 'http://localhost:3000/rs/sales',
+            basic: Buffer.from('sales-portal:sales-secret').toString('base64'),
+          }
+        : {
+            clientId: 'hr-portal',
+            redirect: REDIRECT,
+            resource: RESOURCE,
+            basic: Buffer.from('hr-portal:hr-secret').toString('base64'),
+          };
     const agent = request.agent(app.getHttpServer());
     const auth = await agent.get(
-      `/oidc/auth?client_id=hr-portal&response_type=code&scope=openid` +
-        `&redirect_uri=${encodeURIComponent(REDIRECT)}&resource=${encodeURIComponent(RESOURCE)}` +
+      `/oidc/auth?client_id=${cfg.clientId}&response_type=code&scope=openid` +
+        `&redirect_uri=${encodeURIComponent(cfg.redirect)}&resource=${encodeURIComponent(cfg.resource)}` +
         `&code_challenge=${challenge}&code_challenge_method=S256&state=bundles&nonce=bundles-nonce`,
     );
     if (auth.status !== 303) return { status: auth.status };
@@ -75,21 +94,20 @@ describe('Claim bundles (e2e)', () => {
     const resumeUrl = new URL(submit.headers.location!);
     const resume = await agent.get(resumeUrl.pathname + resumeUrl.search);
     if (resume.status !== 303) return { status: resume.status };
-    const callback = new URL(resume.headers.location, REDIRECT);
+    const callback = new URL(resume.headers.location, cfg.redirect);
     const code = callback.searchParams.get('code');
     if (!code) return { status: 500 };
 
-    const basic = Buffer.from('hr-portal:hr-secret').toString('base64');
     const token = await request(app.getHttpServer())
       .post('/oidc/token')
-      .set('authorization', `Basic ${basic}`)
+      .set('authorization', `Basic ${cfg.basic}`)
       .type('form')
       .send({
         grant_type: 'authorization_code',
         code,
-        redirect_uri: REDIRECT,
+        redirect_uri: cfg.redirect,
         code_verifier: verifier,
-        resource: RESOURCE,
+        resource: cfg.resource,
       });
     if (token.status !== 200) return { status: token.status };
     const body = token.body as { access_token: string };
@@ -319,5 +337,93 @@ describe('Claim bundles (e2e)', () => {
     // cleanup
     await prisma.claimBundleClaim.deleteMany({ where: { bundle: { name: 'e2e-hr-editor-v2' } } });
     await prisma.claimBundle.deleteMany({ where: { name: 'e2e-hr-editor-v2' } });
+  });
+
+  it('namespace gate: a bundle may only be assigned to a user holding EVERY namespace it draws from', async () => {
+    // A cross-namespace bundle: hr + sales keys. LOGIN_USER holds only hr.
+    const create = await admin('post', '/api/bundles', {
+      name: 'e2e-cross-ns',
+      claimKeys: ['hr.employees.list', 'sales.deals.list', 'sales.deals.update'],
+    });
+    expect(create.status).toBe(201);
+    const bundle = create.body as { id: string };
+    const u1 = await prisma.user.findUniqueOrThrow({ where: { username: LOGIN_USER } });
+    const u2 = await prisma.user.findUniqueOrThrow({ where: { username: LOGIN_USER2 } });
+
+    // u1 (hr only) is skipped with the missing-namespace reason; the row
+    // must NOT appear — the bundle would carry dead weight sales keys.
+    const res1 = await admin('post', `/api/bundles/${bundle.id}/assign`, { userIds: [u1.id] });
+    expect(res1.status).toBe(200);
+    const body1 = res1.body as { assigned: number; skipped: Array<{ userId: string; reason: string }> };
+    expect(body1.assigned).toBe(0);
+    expect(body1.skipped[0]?.reason).toMatch(/does not hold the bundle's namespace\(s\): sales/);
+    expect(await prisma.userClaimBundle.count({ where: { userId: u1.id, bundleId: bundle.id } })).toBe(0);
+
+    // u2 gets sales membership first, then the assignment goes through.
+    await ensureFixtureNamespaces(prisma, LOGIN_USER2, ['sales']);
+    const res2 = await admin('post', `/api/bundles/${bundle.id}/assign`, { userIds: [u2.id] });
+    expect(res2.status).toBe(200);
+    expect((res2.body as { assigned: number }).assigned).toBe(1);
+    expect(await prisma.userClaimBundle.count({ where: { userId: u2.id, bundleId: bundle.id } })).toBe(1);
+
+    // Mint proves the gate end-to-end, in a SALES-audience token: u2 holds
+    // hr + sales, and the bundle's sales half travels. (The login helper's
+    // default is hr-audience — where sales keys can never appear — so the
+    // sales client is used here instead.)
+    const salesLogin = await login(LOGIN_USER2, LOGIN_PASS2, 'sales');
+    expect(salesLogin.status).toBe(200);
+    const u2claims = claimsOf(salesLogin.accessToken);
+    expect(u2claims).toEqual(expect.arrayContaining(['sales.deals.list', 'sales.deals.update']));
+
+    // Mint filter is the safety net for later drift: edit the bundle to add
+    // a reports key — reports is NOT held by u2, so that key stops at the
+    // gate for them (assignment rows are never retroactively revoked; the
+    // assign-time check only guards NEW assignments, mint time protects
+    // the token).
+    await admin('patch', `/api/bundles/${bundle.id}`, {
+      claimKeys: ['sales.deals.list', 'sales.deals.update', 'reports.dashboard.view'],
+    });
+    const afterEdit = await login(LOGIN_USER2, LOGIN_PASS2, 'sales');
+    expect(afterEdit.status).toBe(200);
+    const u2claims2 = claimsOf(afterEdit.accessToken);
+    expect(u2claims2).toEqual(expect.arrayContaining(['sales.deals.list', 'sales.deals.update']));
+    expect(u2claims2).not.toContain('reports.dashboard.view');
+
+    // Restore the bundle set (the edit above also changes it for cleanup).
+    await admin('patch', `/api/bundles/${bundle.id}`, {
+      claimKeys: ['hr.employees.list', 'sales.deals.list', 'sales.deals.update'],
+    });
+
+    // cleanup: unassign u2, drop the bundle, and remove the sales membership
+    // this test added (u2 is this suite's own fixture — never another's).
+    await prisma.userClaimBundle.deleteMany({ where: { bundleId: bundle.id } });
+    await prisma.claimBundleClaim.deleteMany({ where: { bundle: { name: 'e2e-cross-ns' } } });
+    await prisma.claimBundle.deleteMany({ where: { name: 'e2e-cross-ns' } });
+    await prisma.userNamespace.deleteMany({ where: { userId: u2.id, service: 'sales' } });
+  });
+
+  it('claim grant gate: granting a claim outside the user\u2019s held namespaces is a 400', async () => {
+    // LOGIN_USER holds hr only; a sales claim must be refused loudly.
+    const u1 = await prisma.user.findUniqueOrThrow({ where: { username: LOGIN_USER } });
+    const grant = await admin('post', `/api/users/${u1.id}/claims`, {
+      claimKey: 'sales.deals.close',
+      reason: 'e2e: non-member grant must be refused',
+    });
+    expect(grant.status).toBe(400);
+    expect(String((grant.body as { message: string }).message)).toMatch(
+      /does not hold the 'sales' namespace — assign the namespace first/,
+    );
+    // No grant row was written.
+    expect(await prisma.grant.count({ where: { userId: u1.id, claimKey: 'sales.deals.close' } })).toBe(0);
+  });
+
+  it('users list carries memberships: the console evaluates bundle eligibility client-side', async () => {
+    const res = await admin('get', '/api/Users?page=1&pageSize=100&search=bundle-e2e');
+    expect(res.status).toBe(200);
+    const items = (res.body as { items: Array<{ username: string; namespaces: string[] }> }).items;
+    const u1 = items.find((i) => i.username === LOGIN_USER);
+    expect(u1?.namespaces).toEqual(['hr']);
+    const u2 = items.find((i) => i.username === LOGIN_USER2);
+    expect(u2?.namespaces).toEqual(['hr']); // the sales row was removed by the namespace-gate test's cleanup
   });
 });

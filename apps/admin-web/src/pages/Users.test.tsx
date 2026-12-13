@@ -59,6 +59,7 @@ const USER: AdminUser = {
   displayName: 'Jane Doe',
   status: 'active',
   createdAt: '2026-11-01T00:00:00Z',
+  namespaces: ['hr', 'inventory'],
 };
 
 const EFFECTIVE: EffectiveClaimsView = {
@@ -302,6 +303,31 @@ describe('UsersPage', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Revoke all sessions' }));
     await waitFor(() => expect(apiMock.revokeAllSessions).toHaveBeenCalledWith('user-1'));
     expect(await screen.findByRole('status')).toHaveTextContent('all sessions revoked');
+  });
+
+  it('bundle assignment requires every bundle namespace: eligible on, ineligible disabled with reason', async () => {
+    setup();
+    // one hr-only bundle (eligible: user holds hr) + one drawing on sales
+    // (ineligible: user holds hr+inventory but NOT sales)
+    apiMock.bundles.mockResolvedValue([
+      { id: 'b-hr', name: 'hr-editor', description: null, claims: ['hr.employees.list', 'hr.employees.update'], userCount: 0, createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z' },
+      { id: 'b-cross', name: 'cross-ns', description: null, claims: ['hr.employees.list', 'sales.deals.close'], userCount: 0, createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z' },
+    ]);
+    apiMock.userBundles.mockResolvedValue([]);
+    renderPage();
+    await userEvent.click(await screen.findByText('jdoe'));
+
+    await waitFor(() => expect(screen.getByText('Claim bundles')).toBeInTheDocument());
+    const hrBtn = screen.getByRole('button', { name: /hr-editor/ }) as HTMLButtonElement;
+    const crossBtn = screen.getByRole('button', { name: /cross-ns/ }) as HTMLButtonElement;
+
+    // hr-editor draws only on hr (held) → assignable
+    expect(hrBtn.disabled).toBe(false);
+    expect(hrBtn.title).not.toMatch(/needs:/);
+    // cross-ns also needs sales (not held) → disabled with the reason in the title
+    expect(crossBtn.disabled).toBe(true);
+    expect(crossBtn.title).toMatch(/needs: sales — assign the namespace\(s\) first/);
+    expect(crossBtn.textContent).toContain('⊘');
   });
 });
 
