@@ -1,34 +1,47 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Boxes, ChevronDown, ChevronRight, Layers, Loader2, Search } from 'lucide-react';
+import { Boxes, ChevronDown, ChevronRight, Layers, Loader2, Lock, Search } from 'lucide-react';
 import { api, type CatalogService } from '../api/client.js';
 
 /**
  * Hierarchical claim picker for every grant path (bundle create/edit, user
  * grant/revoke, bulk grant). Mirrors the Catalog page — service → controller
- * → action — so the admin picks from the same tree they curate there,
- * instead of typing full keys into a free-text box (docs/08: typos must not
- * become grants; the IdP re-checks server-side, this just makes the valid
- * keys impossible to miss).
+ * → action — so the admin picks from the same tree they curate there.
  *
- * Every node row carries its OWN checkbox and grants the key at that level:
+ * Every node row carries its own checkbox and grants the key at that level:
  * - service checkbox  → `service` (namespace wildcard, covers future actions)
  * - controller row    → `service.controller` (controller wildcard)
  * - action row        → `service.controller.action` (full leaf key)
- * The catalog is approved-leaves-only, so any box the tree offers is by
- * definition grantable — the free-text grammar checks (isValidClaimKey)
- * stay server-side and in the few remaining typed paths.
+ *
+ * THE TREE SHOWS WHAT A PICK COVERS:
+ * - when a service/controller is picked, every child row renders as checked
+ *   (inherited) — its own box is disabled while the ancestor is the live one
+ * - unchecking an inherited child REFINES the ancestor instead of clearing
+ *   it: the wildcard is replaced by the ancestor's other children, so
+ *   siblings keep their grant (the clicked node alone is excluded)
+ *
+ * `covered` is what the subject already holds (a user's current grants, a
+ * bundle's claims on edit). Those render as a LOCKED checked state, so the
+ * tree opens showing current grant status; they are display-only here —
+ * unassigning happens on the page that owns them (Users drawer shows the
+ * provenance, the Bundles drawer edits its own list).
  */
 export function ClaimTreePicker({
   selected,
   onChange,
   label,
   help,
+  covered = [],
+  coveredNote = 'held',
   maxOpen = 2,
 }: {
   selected: string[];
   onChange: (next: string[]) => void;
   label: string;
   help?: string;
+  /** keys the subject already holds — shown locked-on at their level */
+  covered?: string[];
+  /** what to call the locked state in the tooltip/legend (e.g. 'from bundle') */
+  coveredNote?: string;
   /** auto-expand this many top services on first load */
   maxOpen?: number;
 }) {
@@ -48,10 +61,66 @@ export function ClaimTreePicker({
   }, []);
 
   const chosen = useMemo(() => new Set(selected), [selected]);
+  const held = useMemo(() => new Set(covered), [covered]);
 
+  /** [service, service.controller] ancestors of a key, nearest last. */
+  function ancestorsOfKey(key: string): string[] {
+    const parts = key.split('.');
+    const out: string[] = [parts[0]];
+    if (parts.length > 1) out.push(`${parts[0]}.${parts[1]}`);
+    return out;
+  }
+
+  /**
+   * Toggle with refine. Checking a node adds its key. Unchecking:
+   * (a) the node's own key is selected → remove it;
+   * (b) the node is only ON because an ancestor wildcard covers it →
+   *     replace that ancestor with its other catalog children (the clicked
+   *     node is excluded), so the siblings survive as their own keys.
+   * `covered` entries are never editable (locked rows never reach here).
+   */
   function toggle(key: string) {
-    if (chosen.has(key)) onChange(selected.filter((k) => k !== key));
-    else onChange([...selected, key].sort());
+    if (chosen.has(key)) {
+      onChange(selected.filter((k) => k !== key));
+      return;
+    }
+    const inherited = ancestorsOfKey(key).find((a) => chosen.has(a));
+    if (!inherited) {
+      onChange([...selected, key].sort());
+      return;
+    }
+    // split the wildcard: keep everything under it except the clicked node
+    const kept = otherChildrenOf(inherited, key);
+    onChange([...selected.filter((k) => k !== inherited), ...kept].sort());
+  }
+
+  /**
+   * The catalog children of `ancestor` other than `exclude`: every
+   * controller of a service (service-level split), or every action of a
+   * controller (controller-level split). Only nodes the catalog actually
+   * offers — nothing is invented.
+   */
+  function otherChildrenOf(ancestor: string, exclude: string): string[] {
+    if (!tree) return [];
+    const parts = ancestor.split('.');
+    const out: string[] = [];
+    for (const svc of tree) {
+      if (svc.service !== parts[0]) continue;
+      if (parts.length === 1) {
+        for (const c of svc.controllers) {
+          const ck = `${svc.service}.${c.controller}`;
+          if (ck !== exclude) out.push(ck);
+        }
+      } else if (svc.service === parts[0] && parts.length === 2) {
+        const ctrl = svc.controllers.find((c) => `${svc.service}.${c.controller}` === ancestor);
+        if (!ctrl) continue;
+        for (const a of ctrl.actions) {
+          const ak = `${ancestor}.${a.action}`;
+          if (ak !== exclude) out.push(ak);
+        }
+      }
+    }
+    return out;
   }
 
   const filtering = Boolean(filter.trim());
@@ -90,8 +159,8 @@ export function ClaimTreePicker({
         <span className="label-text-alt hint">{selected.length} selected</span>
       </div>
 
-      {/* selected keys as removable badges — always visible, so the drawer
-          works even with the tree collapsed. Same pattern as NamespacePicker. */}
+      {/* selected + held keys as badges — always visible, so the drawer
+          works even with the tree collapsed. Held ones are lock-badged. */}
       <div
         role="group"
         aria-label={`${label} selected keys`}
@@ -110,7 +179,17 @@ export function ClaimTreePicker({
             </button>
           </span>
         ))}
-        {selected.length === 0 && (
+        {covered.map((k) => (
+          <span
+            key={`held-${k}`}
+            className="badge badge-ghost badge-sm gap-1 font-mono"
+            title={`${coveredNote} — managed outside this picker`}
+          >
+            <Lock className="size-3" aria-hidden />
+            {k}
+          </span>
+        ))}
+        {selected.length === 0 && covered.length === 0 && (
           <span className="hint">none — open the catalog below and pick claims</span>
         )}
       </div>
@@ -156,6 +235,8 @@ export function ClaimTreePicker({
               key={svc.service}
               svc={svc}
               chosen={chosen}
+              held={held}
+              coveredNote={coveredNote}
               onToggle={toggle}
               filtering={filtering}
               forceOpen={filtering || i < maxOpen}
@@ -165,7 +246,9 @@ export function ClaimTreePicker({
       )}
 
       <p className="hint mt-1">
-        service / controller boxes are wildcard grants — they cover future actions; action boxes are exact keys
+        service / controller boxes are wildcard grants — they cover future actions; a parent pick checks all its
+        children (unchecking one splits the parent into the rest)
+        {covered.length > 0 && ` · ${coveredNote} rows are locked on`}
       </p>
     </div>
   );
@@ -175,35 +258,59 @@ export function ClaimTreePicker({
 function ServiceNode({
   svc,
   chosen,
+  held,
+  coveredNote,
   onToggle,
   filtering,
   forceOpen,
 }: {
   svc: CatalogService;
   chosen: Set<string>;
+  held: Set<string>;
+  coveredNote: string;
   onToggle: (key: string) => void;
   filtering: boolean;
   forceOpen: boolean;
 }) {
-  const [open, setOpen] = useState(forceOpen && !filtering);
-  // While filtering, cards are forced open — a collapsed parent must not
-  // hide a match; keep the manual state for when the filter clears.
+  // open when filtering, among the first cards, or when anything inside is
+  // on — a held/selected node must be visible without digging for it.
+  const anythingOn =
+    chosen.has(svc.service) ||
+    held.has(svc.service) ||
+    svc.controllers.some(
+      (c) =>
+        chosen.has(`${svc.service}.${c.controller}`) ||
+        held.has(`${svc.service}.${c.controller}`) ||
+        c.actions.some(
+          (a) =>
+            chosen.has(`${svc.service}.${c.controller}.${a.action}`) ||
+            held.has(`${svc.service}.${c.controller}.${a.action}`),
+        ),
+    );
+  const [open, setOpen] = useState((forceOpen && !filtering) || anythingOn);
   useEffect(() => {
     if (filtering) setOpen(true);
   }, [filtering]);
+  // seeds/covered keys often arrive after mount (drawer loads the effective
+  // view async) — re-open when something inside turns on so held rows show.
+  useEffect(() => {
+    if (anythingOn) setOpen(true);
+  }, [anythingOn]);
 
-  const actionCount = svc.controllers.reduce((n, c) => n + c.actions.length, 0);
-  const svcChecked = chosen.has(svc.service);
+  const svcLocked = held.has(svc.service);
+  const svcOn = chosen.has(svc.service) || svcLocked;
 
   return (
     <div className="border-b border-base-300 last:border-b-0">
       <div className="flex items-center gap-2 bg-base-200/50 px-2 py-1.5">
         <input
           type="checkbox"
-          className="checkbox checkbox-xs checkbox-primary"
-          checked={svcChecked}
+          className={`checkbox checkbox-xs ${svcLocked ? '' : 'checkbox-primary'}`}
+          checked={svcOn}
+          readOnly={svcLocked}
+          disabled={svcLocked}
           onChange={() => onToggle(svc.service)}
-          aria-label={`grant the whole ${svc.service} namespace (wildcard)`}
+          aria-label={`grant the whole ${svc.service} namespace (wildcard)${svcLocked ? ` — ${coveredNote}` : ''}`}
         />
         <button
           type="button"
@@ -221,12 +328,18 @@ function ServiceNode({
           <span className="truncate font-mono text-sm font-semibold">{svc.service}</span>
           <span className="hint">
             {svc.controllers.length} controller{svc.controllers.length === 1 ? '' : 's'} ·{' '}
-            {actionCount} action{actionCount === 1 ? '' : 's'}
+            {svc.controllers.reduce((n, c) => n + c.actions.length, 0)} action
+            {svc.controllers.reduce((n, c) => n + c.actions.length, 0) === 1 ? '' : 's'}
           </span>
         </button>
-        {/* the selected-count pill makes what the checkbox will do explicit:
-            service-level = wildcard over this whole card */}
-        {svcChecked && <span className="badge badge-primary badge-xs">wildcard</span>}
+        {svcLocked ? (
+          <span className="badge badge-ghost badge-xs gap-1" title={`${coveredNote} — read-only here`}>
+            <Lock className="size-2.5" aria-hidden />
+            {coveredNote}
+          </span>
+        ) : (
+          svcOn && <span className="badge badge-primary badge-xs">wildcard</span>
+        )}
       </div>
 
       {open && (
@@ -238,6 +351,8 @@ function ServiceNode({
               controller={c.controller}
               actions={c.actions}
               chosen={chosen}
+              held={held}
+              coveredNote={coveredNote}
               onToggle={onToggle}
               filtering={filtering}
             />
@@ -254,6 +369,8 @@ function ControllerNode({
   controller,
   actions,
   chosen,
+  held,
+  coveredNote,
   onToggle,
   filtering,
 }: {
@@ -261,35 +378,54 @@ function ControllerNode({
   controller: string;
   actions: Array<{ action: string; source: string; title: string | null }>;
   chosen: Set<string>;
+  held: Set<string>;
+  coveredNote: string;
   onToggle: (key: string) => void;
   filtering: boolean;
 }) {
-  const [open, setOpen] = useState(false);
+  const key = `${service}.${controller}`;
+  const svcChosen = chosen.has(service);
+  const svcHeld = held.has(service);
+  // inherited-on: the service wildcard covers this controller
+  const ctrlChosen = chosen.has(key);
+  const ctrlHeld = held.has(key);
+  const ctrlOn = ctrlChosen || ctrlHeld || svcChosen || svcHeld;
+  // locked only when the COVERED thing is what's on (a chosen service
+  // wildcard still lets you split it by unchecking here)
+  const ctrlLocked = ctrlHeld || (svcHeld && !svcChosen);
+  const ctrlWildcardShown = ctrlChosen || (svcChosen && !ctrlHeld);
+
+  const leavesOn = actions.filter(
+    (a) => chosen.has(`${key}.${a.action}`) || held.has(`${key}.${a.action}`) || ctrlOn,
+  ).length;
+
+  const [open, setOpen] = useState(ctrlOn || leavesOn > 0);
   useEffect(() => {
     if (filtering) setOpen(true);
   }, [filtering]);
-
-  const key = `${service}.${controller}`;
-  const ctrlChecked = chosen.has(key);
-  const leafKeys = actions.map((a) => `${key}.${a.action}`);
-  const leavesChecked = leafKeys.filter((k) => chosen.has(k)).length;
+  // late-arriving seeds: open the controller when it or a leaf turns on
+  useEffect(() => {
+    if (ctrlOn || leavesOn > 0) setOpen(true);
+  }, [ctrlOn, leavesOn]);
 
   return (
     <div className="mt-1 rounded-lg border border-base-300">
       <div className="flex items-center gap-2 px-2 py-1.5">
         <input
           type="checkbox"
-          className="checkbox checkbox-xs"
-          checked={ctrlChecked}
+          className={`checkbox checkbox-xs ${ctrlLocked ? '' : 'checkbox-primary'}`}
+          checked={ctrlOn}
+          readOnly={ctrlLocked}
+          disabled={ctrlLocked}
           onChange={() => onToggle(key)}
-          aria-label={`grant all of ${key} (controller wildcard)`}
+          aria-label={`grant all of ${key} (controller wildcard)${ctrlLocked ? ` — ${coveredNote}` : ''}`}
         />
         <button
           type="button"
           className="flex min-w-0 grow items-center gap-2 text-left"
           onClick={() => setOpen((o) => !o)}
           aria-expanded={open}
-          aria-label={`expand ${service}.${controller}`}
+          aria-label={`expand ${key}`}
         >
           {open ? (
             <ChevronDown className="size-3 shrink-0 text-base-content/40" aria-hidden />
@@ -300,16 +436,29 @@ function ControllerNode({
           <span className="truncate font-medium">{controller}</span>
           <span className="hint">
             {actions.length} action{actions.length === 1 ? '' : 's'}
-            {leavesChecked > 0 && ` · ${leavesChecked} picked`}
+            {leavesOn > 0 && ` · ${leavesOn}/${actions.length} on`}
           </span>
         </button>
+        {ctrlLocked ? (
+          <span className="badge badge-ghost badge-xs gap-1" title={`${coveredNote} — read-only here`}>
+            <Lock className="size-2.5" aria-hidden />
+            {coveredNote}
+          </span>
+        ) : (
+          ctrlWildcardShown && <span className="badge badge-primary badge-xs">wildcard</span>
+        )}
       </div>
 
       {open && (
         <ul className="border-t border-base-300">
           {actions.map((a) => {
             const leaf = `${key}.${a.action}`;
-            const on = chosen.has(leaf);
+            const leafChosen = chosen.has(leaf);
+            const leafHeld = held.has(leaf);
+            // inherited: an ancestor wildcard covers this leaf
+            const inherited = ctrlOn || svcChosen || svcHeld;
+            const on = leafChosen || leafHeld || inherited;
+            const locked = leafHeld || (inherited && (held.has(service) || held.has(key)) && !chosen.has(service) && !chosen.has(key));
             return (
               <li
                 key={a.action}
@@ -317,15 +466,15 @@ function ControllerNode({
               >
                 <input
                   type="checkbox"
-                  className="checkbox checkbox-xs"
+                  className={`checkbox checkbox-xs ${locked ? '' : 'checkbox-primary'}`}
                   checked={on}
+                  readOnly={locked}
+                  disabled={locked}
                   onChange={() => onToggle(leaf)}
-                  aria-label={`grant ${leaf}`}
+                  aria-label={`grant ${leaf}${locked ? ` — ${coveredNote}` : ''}`}
                 />
                 <code className="font-mono text-sm">{a.action}</code>
                 <span className="hint truncate">{a.title || '—'}</span>
-                {/* the full key next to each leaf: picking several actions
-                    across controllers should read unambiguously in the badges */}
                 <code className="kbd kbd-sm ml-auto hidden sm:inline">{leaf}</code>
               </li>
             );
@@ -336,32 +485,5 @@ function ControllerNode({
         </ul>
       )}
     </div>
-  );
-}
-
-/** Chip row showing keys already held (grants drawer) — keys from the picker
- *  only; this stays a display affordance so every grant still flows through
- *  ClaimTreePicker.onChange. */
-export function SelectedKeysBadges({
-  keys,
-  onRemove,
-  emptyText,
-}: {
-  keys: string[];
-  onRemove: (k: string) => void;
-  emptyText: string;
-}) {
-  if (keys.length === 0) return <span className="hint">{emptyText}</span>;
-  return (
-    <span className="flex flex-wrap gap-1">
-      {keys.map((k) => (
-        <span key={k} className="badge badge-primary badge-sm gap-1 font-mono">
-          {k}
-          <button type="button" aria-label={`remove ${k}`} className="cursor-pointer" onClick={() => onRemove(k)}>
-            ×
-          </button>
-        </span>
-      ))}
-    </span>
   );
 }

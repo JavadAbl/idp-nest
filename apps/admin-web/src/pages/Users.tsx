@@ -41,8 +41,11 @@ export function UsersPage() {
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [selected, setSelected] = useState<AdminUser | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // keys staged for grant/revoke in the drawer — picked in the catalog tree
+  // keys staged for grant/revoke in the drawer — picked in the catalog tree.
+  // grantKeys = the user's current DIRECT grants (editable); coveredKeys =
+  // everything they hold via bundles/AD-group rules (locked rows in the tree).
   const [grantKeys, setGrantKeys] = useState<string[]>([]);
+  const [coveredKeys, setCoveredKeys] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [effective, setEffective] = useState<EffectiveClaimsView | null>(null);
   // Namespace memberships (docs/06): what the selected user currently holds.
@@ -210,19 +213,43 @@ export function UsersPage() {
   async function openUser(id: string) {
     setSelected(await api.user(id));
     setGrantKeys([]);
+    setCoveredKeys([]);
     setEffective(null);
-    api.effectiveClaims(id).then(setEffective).catch(() => setEffective(null));
+    // the drawer opens showing the CURRENT grant status in the tree:
+    // direct admin grants arrive as editable checked keys, bundle/AD-group
+    // ones as locked-on rows (they are managed where they were defined).
+    api
+      .effectiveClaims(id)
+      .then((eff) => {
+        setEffective(eff);
+        const direct = eff.grants.filter((g) => g.provenance === 'admin').map((g) => g.claimKey);
+        const other = eff.grants.filter((g) => g.provenance !== 'admin').map((g) => g.claimKey);
+        setGrantKeys(direct);
+        setCoveredKeys([...new Set(other)]);
+      })
+      .catch(() => setEffective(null));
   }
 
-  /** Grants every staged key; the IdP re-checks each against the catalog. */
+  /** Grants every staged key; the IdP re-checks each against the catalog.
+   *  The toast lists what was actually granted — a key the user already
+   *  held (skip) is not reported as newly granted. */
   async function grant() {
     if (!selected || grantKeys.length === 0) return;
     setBusy(true);
     try {
-      for (const key of grantKeys) await api.grantClaim(selected.id, key);
-      toast(`granted ${grantKeys.join(', ')}`, 'ok');
+      const grantedNow: string[] = [];
+      for (const key of grantKeys) {
+        await api.grantClaim(selected.id, key);
+        grantedNow.push(key);
+      }
+      toast(`granted ${grantedNow.join(', ')}`, 'ok');
       setGrantKeys([]);
-      setEffective(await api.effectiveClaims(selected.id).catch(() => null));
+      const eff = await api.effectiveClaims(selected.id).catch(() => null);
+      if (eff) {
+        setEffective(eff);
+        setGrantKeys(eff.grants.filter((g) => g.provenance === 'admin').map((g) => g.claimKey));
+        setCoveredKeys([...new Set(eff.grants.filter((g) => g.provenance !== 'admin').map((g) => g.claimKey))]);
+      }
       await load();
     } catch (err) {
       toast((err as Error).message, 'error');
@@ -237,8 +264,14 @@ export function UsersPage() {
     try {
       await api.revokeClaim(selected.id, key);
       toast(`revoked ${key}`, 'ok');
-      setGrantKeys((keys) => keys.filter((k) => k !== key));
-      setEffective(await api.effectiveClaims(selected.id).catch(() => null));
+      const eff = await api.effectiveClaims(selected.id).catch(() => null);
+      if (eff) {
+        setEffective(eff);
+        setGrantKeys(eff.grants.filter((g) => g.provenance === 'admin').map((g) => g.claimKey));
+        setCoveredKeys([...new Set(eff.grants.filter((g) => g.provenance !== 'admin').map((g) => g.claimKey))]);
+      } else {
+        setGrantKeys((keys) => keys.filter((k) => k !== key));
+      }
     } catch (err) {
       toast((err as Error).message, 'error');
     } finally {
@@ -669,13 +702,19 @@ export function UsersPage() {
 
             <ClaimTreePicker
               label="Grant / revoke claims"
-              help="pick keys in the catalog tree — service/controller rows are wildcards (cover future actions), action rows are exact keys"
+              help="the tree opens showing current grants — checked rows are held (locked rows come from bundles/AD rules); pick more or uncheck to refine"
               selected={grantKeys}
               onChange={setGrantKeys}
+              covered={coveredKeys}
+              coveredNote="from bundle/AD rule"
             />
 
             <div className="flex flex-wrap gap-2">
-              <button className="btn btn-primary btn-sm" disabled={busy || grantKeys.length === 0} onClick={() => void grant()}>
+              <button
+                className="btn btn-primary btn-sm"
+                disabled={busy || grantKeys.length === 0}
+                onClick={() => void grant()}
+              >
                 Grant {grantKeys.length > 1 ? `${grantKeys.length} keys` : 'key'}
               </button>
               {grantKeys.map((k) => (
@@ -690,8 +729,8 @@ export function UsersPage() {
               ))}
             </div>
             <p className="hint">
-              service / controller picks are wildcard grants — they cover future actions; exact picks must be in the
-              approved catalog (the IdP re-checks every key)
+              a service/controller pick checks all its children — unchecking one child splits the parent into the
+              rest; the IdP re-checks every key server-side
             </p>
 
             <h4 className="font-semibold mt-2">Effective permissions</h4>

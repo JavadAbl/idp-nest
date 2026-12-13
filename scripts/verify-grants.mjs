@@ -1,25 +1,28 @@
 #!/usr/bin/env node
 /** Verify effective grants for specific users via the admin API.
- *  Usage: node scripts/verify-grants.mjs <username>...  (defaults to the
- *  two bulk-grant test users). */
-const BASE = 'http://localhost:5173';
+ *  Usage: node scripts/verify-grants.mjs <username>...
+ *  Env: BASE (default http://localhost:3000), ADMIN_USER/ADMIN_PASSWORD
+ *  (default the dev seed admin/admin). */
+const BASE = process.env.BASE ?? 'http://localhost:3000';
+const ADMIN_USER = process.env.ADMIN_USER ?? 'admin';
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD ?? 'admin';
 
 async function main() {
   const login = await fetch(`${BASE}/api/auth/admin-token`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ username: 'admin', password: 'admin-password-123' }),
+    body: JSON.stringify({ username: ADMIN_USER, password: ADMIN_PASSWORD }),
   });
+  if (!login.ok) throw new Error(`admin login failed: ${login.status}`);
   const { token } = await login.json();
   const auth = { authorization: `Bearer ${token}` };
 
   const list = await (await fetch(`${BASE}/api/users?pageSize=100`, { headers: auth })).json();
-  const wanted = process.argv.slice(2).length
-    ? process.argv.slice(2)
-    : ['bundle-e2e-user-2', 'bundle-e2e-user'];
+  const wanted = process.argv.slice(2);
+  if (wanted.length === 0) throw new Error('pass at least one username');
 
   for (const name of wanted) {
-    const u = list.items.find((x) => x.username === name);
+    const u = (list.items ?? []).find((x) => x.username === name);
     if (!u) {
       console.log(`${name}: not found`);
       continue;
