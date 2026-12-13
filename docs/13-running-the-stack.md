@@ -88,7 +88,12 @@ broker driver (no `BROKER_URL` needed — transport only), and
 `REDIS_URL=redis://localhost:6379`. **Redis is required even in dev**: all
 ephemeral state (OIDC codes/grants/tokens/sessions, throttle counters,
 deny-list, sync lock) lives there, and the app fails to boot without it.
-`docker compose -f compose.dev.yml up -d redis` provides it.
+`docker compose -f compose.dev.yml up -d redis` provides it. On hosts with
+no docker/redis (e.g. this sandbox), `node scripts/dev-redis-shim.mjs`
+serves the subset of RESP the IdP issues on :6379, backed by ioredis-mock —
+DEV ONLY, it holds no durable state and implements just the commands in
+`apps/idp-api/src` (get/set[EX|PX|NX|KEEPTTL]/del/sadd/srem/smembers/
+pttl/incr/expire/keys/scan + the fixed lock/throttle Lua scripts).
 
 ### 1. Backend — IdP
 
