@@ -4,6 +4,7 @@ import { LoginPage } from './pages/Login.js';
 import { UsersPage } from './pages/Users.js';
 import { ClientsPage } from './pages/Clients.js';
 import { ScopesPage } from './pages/Scopes.js';
+import { BundlesPage } from './pages/Bundles.js';
 import { SessionsPage } from './pages/Sessions.js';
 import { CatalogPage } from './pages/catalog/Catalog.js';
 import { SecurityPage } from './pages/Security.js';
@@ -62,6 +63,7 @@ export function App() {
             <Route path="/users" element={<UsersPage />} />
             <Route path="/clients" element={<ClientsPage />} />
             <Route path="/scopes" element={<ScopesPage />} />
+            <Route path="/bundles" element={<BundlesPage />} />
             <Route path="/sessions" element={<SessionsPage />} />
             <Route path="/catalog" element={<CatalogPage />} />
             <Route path="/security" element={<SecurityPage />} />
@@ -79,6 +81,7 @@ export function App() {
             {has('idp.admin.users') && nav('/users', 'Users')}
             {has('idp.admin.clients') && nav('/clients', 'Clients')}
             {has('idp.admin.clients') && nav('/scopes', 'Scopes')}
+            {has('idp.admin.claims') && nav('/bundles', 'Bundles')}
             {has('idp.admin.sessions') && nav('/sessions', 'Sessions')}
             {has('idp.admin.claims') && nav('/catalog', 'Claim catalog')}
             {nav('/security', 'Security')}

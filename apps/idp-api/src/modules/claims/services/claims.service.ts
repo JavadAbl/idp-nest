@@ -89,21 +89,41 @@ export class ClaimsService extends ClaimsServiceContract {
     const memberOf = new Set(held.map((r) => r.service));
     if (memberOf.size === 0) return [];
 
-    const grants = await this.prisma.grant.findMany({ where: { userId }, select: { claimKey: true } });
+    // Direct grants ∪ the user's bundles' claim sets (docs/04): a bundle is
+    // a reusable collection assigned once to many users — its keys travel
+    // exactly like grants, so the same membership/audience gates apply.
+    // Bundles are re-read at every mint: editing a bundle's membership is
+    // instantly effective for every holder on their next token.
+    const grantRows = await this.prisma.grant.findMany({ where: { userId }, select: { claimKey: true } });
+    const bundleRows = await this.prisma.userClaimBundle.findMany({
+      where: { userId },
+      include: { bundle: { include: { claims: { select: { claimKey: true } } } } },
+    });
+    const keys = new Set<string>();
+    for (const g of grantRows) keys.add(g.claimKey);
+    for (const row of bundleRows) for (const c of row.bundle.claims) keys.add(c.claimKey);
+
     // Only claims in the token's allowed namespaces travel — the token is
     // aud-bound to `namespace`, so cross-namespace claims are additive
     // widening the client asked for, never a replacement audience.
-    return grants
-      .map((g) => g.claimKey)
-      .filter((key) => {
-        const service = key.split('.')[0];
-        return memberOf.has(service) && allowed.has(service);
-      });
+    return [...keys].filter((key) => {
+      const service = key.split('.')[0];
+      return memberOf.has(service) && allowed.has(service);
+    });
   }
 
+  /** The user's claim keys as the console shows them: direct grants ∪
+   *  bundle keys — the same union tokens carry (docs/04). */
   async claimsListForUser(userId: string): Promise<string[]> {
-    const grants = await this.prisma.grant.findMany({ where: { userId }, select: { claimKey: true } });
-    return grants.map((g) => g.claimKey);
+    const grantRows = await this.prisma.grant.findMany({ where: { userId }, select: { claimKey: true } });
+    const bundleRows = await this.prisma.userClaimBundle.findMany({
+      where: { userId },
+      include: { bundle: { include: { claims: { select: { claimKey: true } } } } },
+    });
+    const keys = new Set<string>();
+    for (const g of grantRows) keys.add(g.claimKey);
+    for (const row of bundleRows) for (const c of row.bundle.claims) keys.add(c.claimKey);
+    return [...keys].sort();
   }
 
   async claimGrant(userId: string, claimKey: string, grantedBy: string, reason?: string): Promise<void> {

@@ -159,6 +159,34 @@ export interface ScopeView {
   createdAt: string;
 }
 
+/** Claim bundle (docs/04): a named, reusable collection of claim keys.
+ * Assigned to many users so each holder's tokens carry the bundle's keys
+ * (union with direct grants at mint time) — no per-user grant rows. */
+export interface BundleView {
+  id: string;
+  name: string;
+  description: string | null;
+  claims: string[];
+  userCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** Assign/unassign result — mirrors BulkGrantResult's contract, plus the
+ *  ids that actually got the bundle (the UI marks them as holders). */
+export interface BundleAssignResult {
+  assigned: number;
+  assignedIds: string[];
+  skipped: Array<{ userId: string; reason: string }>;
+}
+
+/** A bundle a user holds, with its claim keys (the user drawer view). */
+export interface UserBundleRow {
+  id: string;
+  name: string;
+  claims: string[];
+}
+
 /** create / rotate-secret response — the only place a secret ever appears. */
 export interface ClientSecretView {
   id: string;
@@ -263,7 +291,7 @@ export interface EffectiveGrant {
    * this console (or by AD group rules at login). Rows with this provenance
    * predate the policy and are kept for audit; review them, don't reproduce.
    */
-  provenance: 'admin' | 'group-rule' | 'broker';
+  provenance: 'admin' | 'group-rule' | 'broker' | 'bundle';
   catalogStatus: 'approved' | 'pending' | 'retired' | 'absent';
 }
 
@@ -356,6 +384,22 @@ export const api = {
   /** Grant one claim (usually service or service.controller) to many users. */
   bulkGrantClaim: (userIds: string[], claimKey: string, reason = 'admin console bulk grant') =>
     request<BulkGrantResult>('POST', '/users/bulk-claims', { userIds, claimKey, reason }),
+
+  // claim bundles (idp.admin.claims) — named reusable claim collections
+  // assigned to many users instead of per-user grants (docs/04)
+  bundles: () => request<BundleView[]>('GET', '/bundles'),
+  createBundle: (payload: { name: string; claimKeys: string[]; description?: string }) =>
+    request<BundleView>('POST', '/bundles', payload),
+  updateBundle: (id: string, payload: { name?: string; description?: string | null; claimKeys?: string[] }) =>
+    request<BundleView>('PATCH', `/bundles/${id}`, payload),
+  deleteBundle: (id: string) => request<void>('DELETE', `/bundles/${id}`),
+  /** Assign one bundle to many users; per-user failures reported, not thrown. */
+  assignBundle: (id: string, userIds: string[], reason = 'admin console') =>
+    request<BundleAssignResult>('POST', `/bundles/${id}/assign`, { userIds, reason }),
+  unassignBundle: (id: string, userId: string) =>
+    request<void>('DELETE', `/bundles/${id}/assign/${userId}`),
+  /** The bundles a user holds, with each bundle's claim keys (user drawer). */
+  userBundles: (userId: string) => request<UserBundleRow[]>('GET', `/bundles/users/${userId}`),
 
   // sessions (idp.admin.sessions) — grouped by user
   onlineSessions: () => request<OnlineUserGroup[]>('GET', '/sessions/online'),

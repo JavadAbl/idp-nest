@@ -24,7 +24,7 @@ export class EffectiveClaimsService {
       grantedBy: string;
       reason: string | null;
       createdAt: Date;
-      provenance: 'admin' | 'group-rule' | 'broker';
+      provenance: 'admin' | 'group-rule' | 'broker' | 'bundle';
       catalogStatus: 'approved' | 'pending' | 'retired' | 'absent';
     }>;
   }> {
@@ -39,30 +39,53 @@ export class EffectiveClaimsService {
       orderBy: { claimKey: 'asc' },
     });
 
+    // Bundle-assigned keys sit beside direct grants with provenance 'bundle'
+    // (docs/04): a curated collection assigned once to many users. They are
+    // NOT grant rows — the bundle is the source, so the console must show
+    // them for the effective view to match what tokens actually carry.
+    const bundleRows = await this.prisma.userClaimBundle.findMany({
+      where: { userId },
+      include: { bundle: { include: { claims: { select: { claimKey: true } } } } },
+    });
+    const bundleGranted = bundleRows.flatMap((r) =>
+      r.bundle.claims.map((c) => ({
+        claimKey: c.claimKey,
+        grantedBy: `bundle:${r.bundle.name}`,
+        reason: null as string | null,
+        createdAt: r.assignedAt,
+      })),
+    );
+
+    const all = [...grants, ...bundleGranted].sort((a, b) => a.claimKey.localeCompare(b.claimKey));
+
     // One catalog lookup per distinct FULL key (service.controller.action);
     // namespace grants (service / service.controller) have no catalog row by
     // design — mark them 'absent' but the UI treats <3-segment keys as
     // wildcard grants where that is not a warning.
-    const fullKeys = grants.map((g) => g.claimKey).filter((k) => k.split('.').length === 3);
+    const fullKeys = all.map((g) => g.claimKey).filter((k) => k.split('.').length === 3);
     const entries = await this.prisma.claimCatalogEntry.findMany({
       where: { key: { in: fullKeys } },
       select: { key: true, status: true },
     });
     const statusByKey = new Map(entries.map((e) => [e.key, e.status]));
 
+    const provenanceOf = (g: { grantedBy: string }): 'admin' | 'group-rule' | 'broker' | 'bundle' =>
+      g.grantedBy === 'group-rule'
+        ? 'group-rule'
+        : g.grantedBy.startsWith('bundle:')
+          ? 'bundle'
+          : g.grantedBy.startsWith('svc:')
+            ? 'broker'
+            : 'admin';
+
     return {
       user,
-      grants: grants.map((g) => ({
+      grants: all.map((g) => ({
         claimKey: g.claimKey,
         grantedBy: g.grantedBy,
         reason: g.reason,
         createdAt: g.createdAt,
-        provenance:
-          g.grantedBy === 'group-rule'
-            ? ('group-rule' as const)
-            : g.grantedBy.startsWith('svc:')
-              ? ('broker' as const)
-              : ('admin' as const),
+        provenance: provenanceOf(g),
         catalogStatus: (statusByKey.get(g.claimKey) ?? 'absent') as
           | 'approved'
           | 'pending'

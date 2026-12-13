@@ -4,7 +4,9 @@ import {
   isValidClaimKey,
   type AdminUser,
   type AdSyncStatus,
+  type BundleView,
   type EffectiveClaimsView,
+  type UserBundleRow,
   type UserNamespacesView,
 } from '../api/client.js';
 import { useToast } from '../components/Toasts.js';
@@ -15,6 +17,8 @@ const PROV_TONE: Record<string, string> = {
   'group-rule': 'badge-success',
   // legacy only: services could grant before the console-only policy
   broker: 'badge-warning',
+  // curated collections assigned once to many users (Bundles page)
+  bundle: 'badge-primary',
 };
 const CATALOG_TONE: Record<string, string> = {
   approved: 'badge-success',
@@ -45,6 +49,11 @@ export function UsersPage() {
   const [nsDraft, setNsDraft] = useState<string[]>([]);
   const [nsOptions, setNsOptions] = useState<string[]>([]);
   const [nsBusy, setNsBusy] = useState(false);
+  // Claim bundles (docs/04): the ones this user holds + the full list for
+  // assign/unassign in the drawer.
+  const [userBundles, setUserBundles] = useState<UserBundleRow[]>([]);
+  const [allBundles, setAllBundles] = useState<BundleView[]>([]);
+  const [bundleBusy, setBundleBusy] = useState(false);
   const { toast } = useToast();
   // Drawer opens ⇒ load this user's memberships + the known namespace list.
   useEffect(() => {
@@ -52,6 +61,8 @@ export function UsersPage() {
     setNsView(null);
     api.userNamespaces(selected.id).then(setNsView).catch(() => setNsView(null));
     api.allNamespaces().then(setNsOptions).catch(() => setNsOptions([]));
+    api.userBundles(selected.id).then(setUserBundles).catch(() => setUserBundles([]));
+    api.bundles().then(setAllBundles).catch(() => setAllBundles([]));
   }, [selected]);
   useEffect(() => {
     setNsDraft(nsView?.namespaces ?? []);
@@ -575,6 +586,59 @@ export function UsersPage() {
               </p>
             )}
 
+            <h4 className="font-semibold mt-2">Claim bundles</h4>
+            <p className="hint">
+              a bundle is a named claim collection (Bundles page) — its keys union with direct grants at
+              mint time; no per-user grant rows are written, so editing the bundle re-propagates here
+            </p>
+            <div className="flex flex-wrap gap-2 items-center">
+              {allBundles.map((b) => {
+                const held = userBundles.some((ub) => ub.id === b.id);
+                return (
+                  <button
+                    key={b.id}
+                    className={`btn btn-xs ${held ? 'btn-primary' : 'btn-outline'}`}
+                    disabled={bundleBusy || (held ? false : selected.status !== 'active')}
+                    title={`${b.claims.join('\n')}${held ? '' : `\n(${b.claims.length} claims)`}`}
+                    onClick={() => {
+                      if (!selected) return;
+                      setBundleBusy(true);
+                      const done = held
+                        ? api.unassignBundle(b.id, selected.id).then(() => `${b.name} removed — direct grants untouched`)
+                        : api
+                            .assignBundle(b.id, [selected.id])
+                            .then(
+                              (r) =>
+                                r.assigned > 0
+                                  ? `${b.name} assigned — keys travel in the next token`
+                                  : `skipped: ${r.skipped[0]?.reason ?? 'unknown'}`,
+                            );
+                      done
+                        .then((msg) => {
+                          toast(msg, 'ok');
+                          return Promise.all([api.userBundles(selected.id), api.effectiveClaims(selected.id)]);
+                        })
+                        .then(([ubs, eff]) => {
+                          setUserBundles(ubs);
+                          setEffective(eff);
+                        })
+                        .catch((e) => toast(String(e), 'error'))
+                        .finally(() => setBundleBusy(false));
+                    }}
+                  >
+                    {held ? '✓' : '+'} {b.name}
+                  </button>
+                );
+              })}
+              {allBundles.length === 0 && <span className="hint">no bundles defined yet (Bundles page)</span>}
+            </div>
+            {userBundles.length > 0 && (
+              <p className="hint">
+                holding: {userBundles.map((ub) => ub.name).join(' · ')} — contributing{' '}
+                {[...new Set(userBundles.flatMap((ub) => ub.claims))].length} distinct claims
+              </p>
+            )}
+
             <div className="flex flex-wrap gap-2">
               <input
                 className="input input-bordered input-sm w-64"
@@ -634,14 +698,18 @@ export function UsersPage() {
                             title={
                               g.provenance === 'broker'
                                 ? `${g.grantedBy} — recorded before the console-only grant policy; services can no longer grant claims`
-                                : undefined
+                                : g.provenance === 'bundle'
+                                  ? `${g.grantedBy} — a curated collection assigned on the Bundles page; the bundle is the source, not a per-user grant`
+                                  : undefined
                             }
                           >
                             {g.provenance === 'group-rule'
                               ? 'AD group'
                               : g.provenance === 'broker'
                                 ? 'service (legacy)'
-                                : 'admin'}
+                                : g.provenance === 'bundle'
+                                  ? g.grantedBy.replace('bundle:', '')
+                                  : 'admin'}
                           </span>
                         </td>
                         <td>

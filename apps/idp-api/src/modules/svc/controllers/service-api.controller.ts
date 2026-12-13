@@ -120,6 +120,23 @@ export class ServiceApiController {
       select: { claimKey: true, grantedBy: true, reason: true, createdAt: true },
       orderBy: { claimKey: 'asc' },
     });
+    // Bundle-assigned keys count exactly like grants here (union at mint,
+    // docs/04): the client sees the set it could mint for the user. A
+    // bundle key is marked provenance 'bundle' so the caller can tell
+    // curated collections apart from per-user grants.
+    const bundleRows = await this.prisma.userClaimBundle.findMany({
+      where: { userId },
+      include: { bundle: { include: { claims: { select: { claimKey: true } } } } },
+    });
+    const bundleClaims = bundleRows.flatMap((r) =>
+      r.bundle.claims.map((c) => ({
+        claimKey: c.claimKey,
+        grantedBy: `bundle:${r.bundle.name}`,
+        reason: null,
+        createdAt: r.assignedAt,
+      })),
+    );
+    const all = [...grants, ...bundleClaims].sort((a, b) => a.claimKey.localeCompare(b.claimKey));
     return {
       userId,
       username: user?.username,
@@ -127,7 +144,7 @@ export class ServiceApiController {
       status: user?.status,
       // Only MY namespace's claims — the set this client would be able to
       // mint for the user, not other services' business.
-      claims: grants.filter((g) => g.claimKey.split('.')[0] === req.service!.serviceNamespace),
+      claims: all.filter((g) => g.claimKey.split('.')[0] === req.service!.serviceNamespace),
     };
   }
 

@@ -46,6 +46,42 @@ export function hasClaim(granted: string[], required: string): boolean {
 
 **Never `startsWith()`** — a naive string prefix would let `inventory` match `inventory2`. Segment-based matching is the fix; it ships inside the guard so no service reimplements it.
 
+## Claim bundles — grant a collection, not a list
+
+A **claim bundle** is a named, reusable collection of claim keys the admin
+defines once and assigns to many users — instead of granting each claim per
+user. The same shape as a Scope (which widens a *client's* namespaces), but on
+the user side:
+
+| | Scope (client-side) | Bundle (user-side) |
+| --- | --- | --- |
+| holds | service namespaces | claim keys (any grant level) |
+| assigned to | clients (M:N) | users (M:N) |
+| effect | token may carry those namespaces' claims | token carries those claim keys |
+| exercised | client requests the scope by name | always on — no request needed |
+
+Rules:
+
+- **Union at mint time** — `claimsGetForUser` computes `direct grants ∪ keys
+  from every bundle the user holds`. The same membership/audience gates apply
+  to bundle keys exactly as to grants: a dropped namespace kills them, and a
+  cross-namespace key only travels when a scope widened the token.
+- **No per-user rows** — a bundle assignment is one `UserClaimBundle` row.
+  Assigning `hr-editor` (2 keys) to 50 users is 50 assignment rows, not 100
+  grant rows.
+- **Edits re-propagate** — the bundle is re-read at every mint, so adding a
+  key to `hr-editor` changes the NEXT token of all 50 holders; no user row
+  is touched. Every bundle edit publishes `iam.user.claims.updated` per
+  holder so services flush cached profiles immediately.
+- **Same validation as direct grants** — a full key must be an approved
+  catalog leaf at write time; a retired key is refused. A bundle can never
+  smuggle in a key the grant path would reject.
+- **Bundle keys in views** — the console's effective-permissions view and the
+  svc API's `/svc/me/users/:id/claims` report them with `grantedBy
+  bundle:<name>` / provenance `bundle`, so curated collections are visually
+  distinct from per-user grants. Unassigning a bundle (or deleting it) drops
+  its keys but never touches the user's direct grants.
+
 ## What goes in the JWT — raw grants, not expanded actions
 
 The token stores what the admin granted, not the expansion:

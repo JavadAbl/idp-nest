@@ -13,6 +13,11 @@ const apiMock = vi.hoisted(() => ({
   userNamespaces: vi.fn().mockResolvedValue({ userId: 'user-1', namespaces: [], rows: [] }),
   userSetNamespaces: vi.fn(),
   allNamespaces: vi.fn().mockResolvedValue(['hr', 'sales']),
+  // claim bundles (docs/04) — none held, none defined, by default
+  userBundles: vi.fn().mockResolvedValue([]),
+  bundles: vi.fn().mockResolvedValue([]),
+  assignBundle: vi.fn(),
+  unassignBundle: vi.fn(),
   revokeAllSessions: vi.fn(),
   syncAd: vi.fn(),
   adSyncStatus: vi.fn(),
