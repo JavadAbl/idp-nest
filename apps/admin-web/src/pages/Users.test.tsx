@@ -10,6 +10,7 @@ const apiMock = vi.hoisted(() => ({
   bulkGrantClaim: vi.fn(),
   revokeClaim: vi.fn(),
   effectiveClaims: vi.fn(),
+  catalog: vi.fn(),
   userNamespaces: vi.fn().mockResolvedValue({ userId: 'user-1', namespaces: [], rows: [] }),
   userSetNamespaces: vi.fn(),
   allNamespaces: vi.fn().mockResolvedValue(['hr', 'sales']),
@@ -22,6 +23,24 @@ const apiMock = vi.hoisted(() => ({
   syncAd: vi.fn(),
   adSyncStatus: vi.fn(),
 }));
+
+/** Catalog tree used by picker-based tests. */
+const CATALOG = [
+  {
+    service: 'inventory',
+    controllers: [
+      { controller: 'products', actions: [
+        { action: 'list', source: 'seed', title: 'list products' },
+        { action: 'update', source: 'seed', title: 'update products' },
+      ] },
+      { controller: 'reports', actions: [
+        { action: 'view', source: 'seed', title: 'view reports' },
+        { action: 'export', source: 'seed', title: 'export reports' },
+      ] },
+    ],
+  },
+  { service: 'hr', controllers: [{ controller: 'employees', actions: [{ action: 'list', source: 'seed', title: 'list employees' }] }] },
+];
 vi.mock('../api/client.js', () => ({
   api: apiMock,
   // the real helper is a pure regex — mirror it so the page's validation works
@@ -76,6 +95,8 @@ function setup() {
   apiMock.users.mockResolvedValue({ totalCount: 1, items: [USER] });
   apiMock.user.mockResolvedValue(USER);
   apiMock.effectiveClaims.mockResolvedValue(EFFECTIVE);
+  // the picker loads the same tree the Catalog page shows
+  apiMock.catalog.mockResolvedValue(CATALOG);
   // directory card: no DC configured → the card degrades to a hint
   apiMock.adSyncStatus.mockRejectedValue(new Error('unavailable'));
 }
@@ -89,7 +110,7 @@ describe('UsersPage', () => {
     expect(await screen.findByText('Effective permissions')).toBeInTheDocument();
     expect(screen.getByText('inventory.reports.export')).toBeInTheDocument();
     // wildcard grants are marked as covering future actions
-    expect(screen.getByText(/wildcard/)).toBeInTheDocument();
+    expect(screen.getByText(/wildcard \(covers future actions\)/)).toBeInTheDocument();
     // group-rule provenance renders as the AD-group badge
     expect(screen.getByText('AD group')).toBeInTheDocument();
   });
@@ -120,14 +141,16 @@ describe('UsersPage', () => {
     expect(screen.queryByText('svc:inventory')).not.toBeInTheDocument();
   });
 
-  it('grants a claim: calls the API, shows the notice, refreshes effective view', async () => {
+  it('grants a claim picked in the tree: API called, notice shown, effective view refreshed', async () => {
     setup();
     apiMock.grantClaim.mockResolvedValue(undefined);
     renderPage();
     await userEvent.click(await screen.findByText('jdoe'));
 
-    await userEvent.type(screen.getByPlaceholderText(/claim key/), 'inventory.products.list');
-    await userEvent.click(screen.getByRole('button', { name: 'Grant' }));
+    // inventory is the first card and auto-expanded; open its products controller
+    await userEvent.click(screen.getByRole('button', { name: 'expand inventory.products' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'grant inventory.products.list' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Grant key' }));
 
     await waitFor(() => expect(apiMock.grantClaim).toHaveBeenCalledWith('user-1', 'inventory.products.list'));
     expect(await screen.findByRole('status')).toHaveTextContent('granted inventory.products.list');
@@ -135,12 +158,12 @@ describe('UsersPage', () => {
     expect(apiMock.effectiveClaims.mock.calls.length).toBeGreaterThanOrEqual(2);
   });
 
-  it('Grant stays disabled for an empty key', async () => {
+  it('Grant stays disabled with nothing picked', async () => {
     setup();
     renderPage();
     await userEvent.click(await screen.findByText('jdoe'));
 
-    expect(screen.getByRole('button', { name: 'Grant' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Grant key' })).toBeDisabled();
   });
 
   it('a failed grant surfaces the API message in the alert region', async () => {
@@ -151,20 +174,21 @@ describe('UsersPage', () => {
     renderPage();
     await userEvent.click(await screen.findByText('jdoe'));
 
-    await userEvent.type(screen.getByPlaceholderText(/claim key/), 'ghost.claim.key');
-    await userEvent.click(screen.getByRole('button', { name: 'Grant' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'grant all of inventory.products (controller wildcard)' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Grant key' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent('not in the approved catalog');
   });
 
-  it('revokes a claim key through the drawer', async () => {
+  it('revokes a staged key from the drawer', async () => {
     setup();
     apiMock.revokeClaim.mockResolvedValue(undefined);
     renderPage();
     await userEvent.click(await screen.findByText('jdoe'));
 
-    await userEvent.type(screen.getByPlaceholderText(/claim key/), 'inventory.reports.export');
-    await userEvent.click(screen.getByRole('button', { name: 'Revoke this key' }));
+    await userEvent.click(screen.getByRole('button', { name: 'expand inventory.reports' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'grant inventory.reports.export' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Revoke inventory.reports.export' }));
 
     await waitFor(() => expect(apiMock.revokeClaim).toHaveBeenCalledWith('user-1', 'inventory.reports.export'));
     expect(await screen.findByRole('status')).toHaveTextContent('revoked inventory.reports.export');
@@ -295,14 +319,14 @@ describe('UsersPage directory sync + bulk grant (docs/03)', () => {
     expect(await screen.findByText(/disabled in AD/)).toBeInTheDocument();
   });
 
-  it('bulk-grants one claim to the selected users', async () => {
+  it('bulk-grants a controller wildcard picked in the tree to the selected users', async () => {
     setup();
     apiMock.bulkGrantClaim.mockResolvedValue({ granted: 1, skipped: [] });
     renderPage();
     await screen.findByText('jdoe');
 
     await userEvent.click(screen.getByLabelText('select jdoe'));
-    await userEvent.type(screen.getByLabelText('bulk claim key'), 'inventory.products');
+    await userEvent.click(screen.getByRole('checkbox', { name: 'grant all of inventory.products (controller wildcard)' }));
     await userEvent.click(screen.getByRole('button', { name: 'Grant to selected' }));
 
     await waitFor(() =>
@@ -311,16 +335,13 @@ describe('UsersPage directory sync + bulk grant (docs/03)', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('granted inventory.products to 1 user(s)');
   });
 
-  it('rejects a malformed bulk key client-side without calling the API', async () => {
+  it('keeps Grant to selected disabled until a key is picked (no silent no-op)', async () => {
     setup();
     renderPage();
     await screen.findByText('jdoe');
 
     await userEvent.click(screen.getByLabelText('select jdoe'));
-    await userEvent.type(screen.getByLabelText('bulk claim key'), 'not a key');
-    await userEvent.click(screen.getByRole('button', { name: 'Grant to selected' }));
-
-    expect(await screen.findByRole('alert')).toHaveTextContent('is not a claim key');
+    expect(screen.getByRole('button', { name: 'Grant to selected' })).toBeDisabled();
     expect(apiMock.bulkGrantClaim).not.toHaveBeenCalled();
   });
 

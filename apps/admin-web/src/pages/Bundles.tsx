@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api, isValidClaimKey, type BundleView, type AdminUser } from '../api/client.js';
+import { api, type BundleView, type AdminUser } from '../api/client.js';
 import { useToast } from '../components/Toasts.js';
+import { ClaimTreePicker } from '../components/ClaimTreePicker.js';
 
 /**
  * Claim bundles (docs/04): named, reusable collections of claim keys.
@@ -8,6 +9,11 @@ import { useToast } from '../components/Toasts.js';
  * then assign it to many users — instead of granting each claim per user.
  * The bundle's keys union with direct grants at mint time, so editing a
  * bundle re-propagates to every holder on their next token.
+ *
+ * Claim keys are chosen in the catalog tree (ClaimTreePicker), not typed:
+ * service and controller rows are wildcard grants, action rows are full
+ * leaf keys — the same keys the IdP's grant gate accepts, so the old
+ * free-text grammar errors cannot happen here at all.
  */
 export function BundlesPage() {
   const [bundles, setBundles] = useState<BundleView[]>([]);
@@ -16,11 +22,11 @@ export function BundlesPage() {
   const { toast } = useToast();
 
   const [showCreate, setShowCreate] = useState(false);
-  const [form, setForm] = useState({ name: '', description: '', claims: '' });
+  const [form, setForm] = useState({ name: '', description: '', claims: [] as string[] });
   const [formError, setFormError] = useState<string | null>(null);
 
   const [editing, setEditing] = useState<BundleView | null>(null);
-  const [editForm, setEditForm] = useState({ name: '', description: '', claims: '' });
+  const [editForm, setEditForm] = useState({ name: '', description: '', claims: [] as string[] });
 
   // assign drawer: the bundle being assigned + its current holders + search
   const [assigning, setAssigning] = useState<BundleView | null>(null);
@@ -39,22 +45,15 @@ export function BundlesPage() {
     void load();
   }, [load]);
 
-  /** One claim key per line in the textarea — validated client-side with
-   *  the same grammar as the grant drawer; the server re-checks against the
-   *  catalog (a full key must be an approved leaf). */
-  function parseClaims(text: string): string[] {
-    return [...new Set(
-      text
-        .split(/[\n,]/)
-        .map((k) => k.trim())
-        .filter(Boolean),
-    )];
-  }
-
+  /**
+   * Claim keys come from the catalog tree (ClaimTreePicker), so they are by
+   * construction keys the grant gate accepts: a service box is the `service`
+   * wildcard, a controller box is `service.controller`, an action box is the
+   * full leaf. The server still re-checks against the catalog — this is the
+   * same contract, minus the typing.
+   */
   function validClaims(claims: string[]): string | null {
-    if (claims.length === 0) return 'add at least one claim key';
-    const bad = claims.find((k) => !isValidClaimKey(k));
-    if (bad) return `'${bad}' is not a valid claim key (service[.controller[.action]])`;
+    if (claims.length === 0) return 'pick at least one claim in the catalog tree';
     return null;
   }
 
@@ -65,15 +64,14 @@ export function BundlesPage() {
       setFormError('bundle name: 2-50 chars, start with a letter/digit, then letters/digits/_/- (lowercase)');
       return;
     }
-    const claims = parseClaims(form.claims);
-    const claimsErr = validClaims(claims);
+    const claimsErr = validClaims(form.claims);
     if (claimsErr) { setFormError(claimsErr); return; }
 
     setBusy(true);
     try {
-      await api.createBundle({ name, claimKeys: claims, description: form.description.trim() || undefined });
+      await api.createBundle({ name, claimKeys: form.claims, description: form.description.trim() || undefined });
       toast(`bundle '${name}' created`, 'ok');
-      setForm({ name: '', description: '', claims: '' });
+      setForm({ name: '', description: '', claims: [] });
       setShowCreate(false);
       await load();
     } catch (err) {
@@ -85,15 +83,14 @@ export function BundlesPage() {
 
   async function saveEdit() {
     if (!editing) return;
-    const claims = parseClaims(editForm.claims);
-    const claimsErr = validClaims(claims);
+    const claimsErr = validClaims(editForm.claims);
     if (claimsErr) { toast(claimsErr, 'error'); return; }
     setBusy(true);
     try {
       await api.updateBundle(editing.id, {
         name: editForm.name.trim(),
         description: editForm.description.trim() || null,
-        claimKeys: claims,
+        claimKeys: editForm.claims,
       });
       toast(`bundle '${editing.name}' updated — holders' next tokens follow immediately`, 'ok');
       setEditing(null);
@@ -217,22 +214,17 @@ export function BundlesPage() {
               </label>
             </div>
 
-            <label className="field">
-              <span className="label-text">Claim keys * (one per line)</span>
-              <textarea
-                className="field-input font-mono"
-                rows={4}
-                value={form.claims}
-                onChange={(e) => setForm({ ...form, claims: e.target.value })}
-                placeholder={'hr.employees.list\nhr.employees.update'}
-              />
-              <span className="field-help">full keys must be approved catalog leaves (see the Catalog page)</span>
-            </label>
+            <ClaimTreePicker
+              label="Claim keys *"
+              help="picked from the catalog tree — service/controller rows are wildcards, action rows are exact keys"
+              selected={form.claims}
+              onChange={(claims) => setForm({ ...form, claims })}
+            />
 
             {formError && <p className="error" role="alert">{formError}</p>}
 
             <div className="form-actions">
-              <button type="submit" className="btn btn-primary btn-sm" disabled={busy || !form.name.trim() || !form.claims.trim()}>
+              <button type="submit" className="btn btn-primary btn-sm" disabled={busy || !form.name.trim() || form.claims.length === 0}>
                 Create bundle
               </button>
               <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setShowCreate(false); setFormError(null); }}>
@@ -269,7 +261,7 @@ export function BundlesPage() {
                 <td><span className="hint">{b.description ?? '—'}</span></td>
                 <td>
                   <div className="flex gap-1">
-                    <button className="btn btn-ghost btn-xs" onClick={() => { setEditing(b); setEditForm({ name: b.name, description: b.description ?? '', claims: b.claims.join('\n') }); }}>edit</button>
+                        <button className="btn btn-ghost btn-xs" onClick={() => { setEditing(b); setEditForm({ name: b.name, description: b.description ?? '', claims: b.claims }); }}>edit</button>
                     <button className="btn btn-ghost btn-xs" disabled={busy} onClick={() => void openAssign(b)}>assign</button>
                     <button className="btn btn-ghost btn-xs text-error" disabled={busy} onClick={() => void remove(b)}>delete</button>
                   </div>
@@ -302,20 +294,15 @@ export function BundlesPage() {
               </label>
             </div>
 
-            <label className="field">
-              <span className="label-text">Claim keys (one per line)</span>
-              <textarea
-                className="field-input font-mono"
-                rows={4}
-                value={editForm.claims}
-                onChange={(e) => setEditForm({ ...editForm, claims: e.target.value })}
-              />
-            </label>
-
-            <p className="hint">edits apply to every holder's next token — already-issued tokens die with their exp/sid</p>
+            <ClaimTreePicker
+              label="Claim keys"
+              help="edits apply to every holder's next token — already-issued tokens die with their exp/sid"
+              selected={editForm.claims}
+              onChange={(claims) => setEditForm({ ...editForm, claims })}
+            />
 
             <div className="form-actions">
-              <button className="btn btn-primary btn-sm" disabled={busy} onClick={() => void saveEdit()}>Save</button>
+              <button className="btn btn-primary btn-sm" disabled={busy || editForm.claims.length === 0} onClick={() => void saveEdit()}>Save</button>
               <button className="btn btn-ghost btn-sm" onClick={() => setEditing(null)}>cancel</button>
             </div>
           </div>

@@ -11,10 +11,12 @@ const apiMock = vi.hoisted(() => ({
   unassignBundle: vi.fn(),
   userBundles: vi.fn(),
   users: vi.fn(),
+  catalog: vi.fn(),
 }));
 vi.mock('../api/client.js', () => ({
   api: apiMock,
   isValidClaimKey: (key: string) => /^[a-z0-9][a-z0-9_-]*(\.[a-z0-9][a-z0-9_-]*){1,2}$/.test(key),
+  isValidClaimSegment: (s: string) => /^[a-z0-9][a-z0-9_-]{1,50}$/.test(s),
 }));
 
 import { BundlesPage } from './Bundles.js';
@@ -36,6 +38,25 @@ const USERS: AdminUser[] = [
   { id: 'user-2', username: 'admin', source: 'local', status: 'active', email: null, displayName: 'Admin', createdAt: '2026-12-01T00:00:00Z' },
 ];
 
+/** Catalog tree shared by picker-based tests: two services, wildcards possible. */
+const CATALOG = [
+  {
+    service: 'hr',
+    controllers: [
+      { controller: 'employees', actions: [
+        { action: 'list', source: 'seed', title: 'list employees' },
+        { action: 'update', source: 'seed', title: 'update employees' },
+      ] },
+    ],
+  },
+  {
+    service: 'reports',
+    controllers: [
+      { controller: 'dashboard', actions: [{ action: 'view', source: 'seed', title: 'view dashboards' }] },
+    ],
+  },
+];
+
 function renderPage() {
   render(
     <ToastProvider>
@@ -47,6 +68,7 @@ function renderPage() {
 beforeEach(() => {
   vi.clearAllMocks();
   apiMock.bundles.mockResolvedValue([EDITOR]);
+  apiMock.catalog.mockResolvedValue(CATALOG);
 });
 
 describe('BundlesPage', () => {
@@ -60,7 +82,7 @@ describe('BundlesPage', () => {
     expect(row).toHaveTextContent('3 user(s)');
   });
 
-  it('creates a bundle: name + newline-separated claim keys', async () => {
+  it('creates a bundle: claims picked in the catalog tree', async () => {
     apiMock.createBundle.mockResolvedValue({});
     apiMock.bundles.mockResolvedValueOnce([]); // initial load shows the empty state
     renderPage();
@@ -69,10 +91,9 @@ describe('BundlesPage', () => {
     await userEvent.click(screen.getByRole('button', { name: '+ Create bundle' }));
 
     await userEvent.type(screen.getByLabelText(/name \*/i), 'auditor');
-    await userEvent.type(
-      screen.getByLabelText(/claim keys \*/i),
-      'reports.dashboard.view',
-    );
+    // both services auto-expand; the controller list is opened by hand
+    await userEvent.click(screen.getByRole('button', { name: 'expand reports.dashboard' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'grant reports.dashboard.view' }));
 
     await userEvent.click(screen.getByRole('button', { name: 'Create bundle' }));
     await waitFor(() =>
@@ -84,18 +105,39 @@ describe('BundlesPage', () => {
     );
   });
 
-  it('rejects an invalid claim key client-side without calling the API', async () => {
+  it('creates a bundle with a controller wildcard straight from the tree', async () => {
+    apiMock.createBundle.mockResolvedValue({});
+    apiMock.bundles.mockResolvedValueOnce([]);
+    renderPage();
+
+    await screen.findByText(/no bundles/i);
+    await userEvent.click(screen.getByRole('button', { name: '+ Create bundle' }));
+    await userEvent.type(screen.getByLabelText(/name \*/i), 'hr-reader');
+
+    await userEvent.click(screen.getByRole('checkbox', { name: 'grant all of hr.employees (controller wildcard)' }));
+
+    await userEvent.click(screen.getByRole('button', { name: 'Create bundle' }));
+    await waitFor(() =>
+      expect(apiMock.createBundle).toHaveBeenCalledWith({
+        name: 'hr-reader',
+        claimKeys: ['hr.employees'],
+        description: undefined,
+      }),
+    );
+  });
+
+  it('blocks submit until the tree has at least one pick', async () => {
     renderPage();
     await screen.findByText('HR editor role');
 
     await userEvent.click(screen.getByRole('button', { name: '+ Create bundle' }));
     await userEvent.type(screen.getByLabelText(/name \*/i), 'auditor');
-    // 'HR EMPLOYEES' — uppercase spaces: not a claim key
-    await userEvent.type(screen.getByLabelText(/claim keys \*/i), 'HR EMPLOYEES');
 
-    await userEvent.click(screen.getByRole('button', { name: 'Create bundle' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent(/not a valid claim key/i);
+    const submit = screen.getByRole('button', { name: 'Create bundle' });
+    expect(submit).toBeDisabled();
+    // no API call, and the picker shows its empty hint
     expect(apiMock.createBundle).not.toHaveBeenCalled();
+    expect(screen.getByText(/none — open the catalog below and pick claims/i)).toBeTruthy();
   });
 
   it('surfaces the API validation message on a server-side rejection', async () => {
@@ -105,24 +147,27 @@ describe('BundlesPage', () => {
 
     await userEvent.click(screen.getByRole('button', { name: '+ Create bundle' }));
     await userEvent.type(screen.getByLabelText(/name \*/i), 'auditor');
-    await userEvent.type(screen.getByLabelText(/claim keys \*/i), 'hr.nope.missing');
+    await userEvent.click(screen.getByRole('button', { name: 'expand hr.employees' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'grant hr.employees.list' }));
 
     await userEvent.click(screen.getByRole('button', { name: 'Create bundle' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(/not in the catalog/i);
   });
 
-  it('edits a bundle: replaces the claim set through the edit form', async () => {
+  it('edits a bundle: replaces the claim set through the tree', async () => {
     apiMock.updateBundle.mockResolvedValue({});
     renderPage();
     await screen.findByText('HR editor role');
 
     await userEvent.click(screen.getAllByRole('button', { name: 'edit' })[0]);
-    const textarea = screen.getByLabelText(/claim keys \(one per line\)/i);
-    // seeded with the current set, one per line
-    expect(textarea).toHaveValue('hr.employees.list\nhr.employees.update');
+    // the picker is seeded with the current set as removable badges (the
+    // same keys also appear in the bundle row — scope to the picker's group)
+    const staged = screen.getByRole('group', { name: 'Claim keys selected keys' });
+    expect(within(staged).getByText('hr.employees.list')).toBeTruthy();
+    expect(within(staged).getByText('hr.employees.update')).toBeTruthy();
 
-    await userEvent.clear(textarea);
-    await userEvent.type(textarea, 'hr.employees.list');
+    // drop one via its badge ×, keep the other
+    await userEvent.click(screen.getByRole('button', { name: 'remove hr.employees.update' }));
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     await waitFor(() =>

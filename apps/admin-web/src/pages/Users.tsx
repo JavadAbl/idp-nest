@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   api,
-  isValidClaimKey,
   type AdminUser,
   type AdSyncStatus,
   type BundleView,
@@ -10,6 +9,7 @@ import {
   type UserNamespacesView,
 } from '../api/client.js';
 import { useToast } from '../components/Toasts.js';
+import { ClaimTreePicker } from '../components/ClaimTreePicker.js';
 
 /** badge tone per provenance/catalog status (effective-permissions table). */
 const PROV_TONE: Record<string, string> = {
@@ -41,7 +41,8 @@ export function UsersPage() {
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [selected, setSelected] = useState<AdminUser | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [claimKey, setClaimKey] = useState('');
+  // keys staged for grant/revoke in the drawer — picked in the catalog tree
+  const [grantKeys, setGrantKeys] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [effective, setEffective] = useState<EffectiveClaimsView | null>(null);
   // Namespace memberships (docs/06): what the selected user currently holds.
@@ -78,9 +79,9 @@ export function UsersPage() {
   const [syncStatus, setSyncStatus] = useState<AdSyncStatus | null>(null);
   const [syncing, setSyncing] = useState(false);
 
-  // bulk grant
+  // bulk grant — keys picked in the catalog tree, not typed
   const [checked, setChecked] = useState<Set<string>>(new Set());
-  const [bulkKey, setBulkKey] = useState('');
+  const [bulkKeys, setBulkKeys] = useState<string[]>([]);
 
   // create-user form (local users: source=local, mustChangePw=true)
   const [showCreate, setShowCreate] = useState(false);
@@ -181,21 +182,22 @@ export function UsersPage() {
   }
 
   async function bulkGrant() {
-    const key = bulkKey.trim();
-    if (checked.size === 0 || !key) return;
-    if (!isValidClaimKey(key)) {
-      toast(`'${key}' is not a claim key — expected service, service.controller or service.controller.action`, 'error');
-      return;
-    }
+    if (checked.size === 0 || bulkKeys.length === 0) return;
     setBusy(true);
     try {
-      const res = await api.bulkGrantClaim([...checked], key);
-      toast(
-        `granted ${key} to ${res.granted} user(s)` +
-          (res.skipped.length ? ` — ${res.skipped.length} skipped` : ''),
-        'ok',
+      // one call per key: bulkGrantClaim takes a single claim, and the
+      // picker offers several — sequential keeps the skip accounting honest.
+      const perKey = await Promise.all(
+        bulkKeys.map((key) => api.bulkGrantClaim([...checked], key).then((res) => ({ key, res }))),
       );
-      setBulkKey('');
+      const granted = perKey.filter((p) => p.res.granted > 0);
+      const skipped = perKey.flatMap((p) => p.res.skipped.map((s) => ({ ...s, key: p.key })));
+      toast(
+        `granted ${granted.map((g) => g.key).join(', ')} to ${checked.size} user(s)` +
+          (skipped.length ? ` — ${skipped.length} skipped` : ''),
+        granted.length > 0 ? 'ok' : 'error',
+      );
+      setBulkKeys([]);
       setChecked(new Set());
       await load();
     } catch (err) {
@@ -207,20 +209,36 @@ export function UsersPage() {
 
   async function openUser(id: string) {
     setSelected(await api.user(id));
-    setClaimKey('');
+    setGrantKeys([]);
     setEffective(null);
     api.effectiveClaims(id).then(setEffective).catch(() => setEffective(null));
   }
 
+  /** Grants every staged key; the IdP re-checks each against the catalog. */
   async function grant() {
-    if (!selected || !claimKey.trim()) return;
+    if (!selected || grantKeys.length === 0) return;
     setBusy(true);
     try {
-      await api.grantClaim(selected.id, claimKey.trim());
-      toast(`granted ${claimKey.trim()}`, 'ok');
-      setClaimKey('');
+      for (const key of grantKeys) await api.grantClaim(selected.id, key);
+      toast(`granted ${grantKeys.join(', ')}`, 'ok');
+      setGrantKeys([]);
       setEffective(await api.effectiveClaims(selected.id).catch(() => null));
       await load();
+    } catch (err) {
+      toast((err as Error).message, 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function revoke(key: string) {
+    if (!selected) return;
+    setBusy(true);
+    try {
+      await api.revokeClaim(selected.id, key);
+      toast(`revoked ${key}`, 'ok');
+      setGrantKeys((keys) => keys.filter((k) => k !== key));
+      setEffective(await api.effectiveClaims(selected.id).catch(() => null));
     } catch (err) {
       toast((err as Error).message, 'error');
     } finally {
@@ -358,21 +376,31 @@ export function UsersPage() {
       </div>
 
       {checked.size > 0 && (
-        <div className="flex flex-wrap gap-2 items-center" role="region" aria-label="bulk grant">
-          <span className="badge badge-primary">{checked.size} selected</span>
-          <input
-            className="input input-bordered input-sm w-72"
-            placeholder="claim key for all selected, e.g. inventory or inventory.products"
-            value={bulkKey}
-            onChange={(e) => setBulkKey(e.target.value)}
-            aria-label="bulk claim key"
-          />
-          <button className="btn btn-primary btn-sm" disabled={busy || !bulkKey.trim()} onClick={() => void bulkGrant()}>
-            Grant to selected
-          </button>
-          <button className="btn btn-ghost btn-xs" onClick={() => setChecked(new Set())}>
-            clear selection
-          </button>
+        <div className="card bg-base-100 shadow-sm" role="region" aria-label="bulk grant">
+          <div className="card-body p-4 gap-3">
+            <h3 className="font-semibold">
+              Bulk grant <span className="badge badge-primary">{checked.size} selected</span>
+            </h3>
+            <ClaimTreePicker
+              label="Claim keys"
+              help="every checked key is granted to all selected users — service/controller rows are wildcards"
+              selected={bulkKeys}
+              onChange={setBulkKeys}
+            />
+            <div>
+              <button
+                className="btn btn-primary btn-sm"
+                disabled={busy || bulkKeys.length === 0}
+                onClick={() => void bulkGrant()}
+              >
+                Grant to selected
+              </button>
+              {' '}
+              <button className="btn btn-ghost btn-xs" onClick={() => setChecked(new Set())}>
+                clear selection
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -639,33 +667,32 @@ export function UsersPage() {
               </p>
             )}
 
+            <ClaimTreePicker
+              label="Grant / revoke claims"
+              help="pick keys in the catalog tree — service/controller rows are wildcards (cover future actions), action rows are exact keys"
+              selected={grantKeys}
+              onChange={setGrantKeys}
+            />
+
             <div className="flex flex-wrap gap-2">
-              <input
-                className="input input-bordered input-sm w-64"
-                placeholder="claim key, e.g. inventory.products.list"
-                value={claimKey}
-                onChange={(e) => setClaimKey(e.target.value)}
-              />
-              <button className="btn btn-primary btn-sm" disabled={busy || !claimKey.trim()} onClick={() => void grant()}>Grant</button>
-              <button
-                className="btn btn-error btn-outline btn-sm"
-                disabled={busy || !claimKey.trim()}
-                onClick={() =>
-                  void api
-                    .revokeClaim(selected.id, claimKey.trim())
-                    .then(() => {
-                      toast(`revoked ${claimKey.trim()}`, 'ok');
-                      setClaimKey('');
-                      return api.effectiveClaims(selected.id).catch(() => null);
-                    })
-                    .then((eff) => { if (eff) setEffective(eff); })
-                    .catch((e) => toast(String(e), 'error'))
-                }
-              >
-                Revoke this key
+              <button className="btn btn-primary btn-sm" disabled={busy || grantKeys.length === 0} onClick={() => void grant()}>
+                Grant {grantKeys.length > 1 ? `${grantKeys.length} keys` : 'key'}
               </button>
+              {grantKeys.map((k) => (
+                <button
+                  key={k}
+                  className="btn btn-error btn-outline btn-xs"
+                  disabled={busy}
+                  onClick={() => void revoke(k)}
+                >
+                  Revoke {k}
+                </button>
+              ))}
             </div>
-            <p className="hint">keys: service · service.controller · full service.controller.action (must be in the approved catalog)</p>
+            <p className="hint">
+              service / controller picks are wildcard grants — they cover future actions; exact picks must be in the
+              approved catalog (the IdP re-checks every key)
+            </p>
 
             <h4 className="font-semibold mt-2">Effective permissions</h4>
             {effective === null ? (
