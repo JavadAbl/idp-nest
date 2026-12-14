@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, type TokenSettingsView } from '../api/client.js';
 import { useToast } from '../components/Toasts.js';
 import { PageHeader } from '../components/PageHeader.js';
+import { Alert, Button, IconButton, InputAdornment, Paper, TextField } from '@mui/material';
 
 /** Server-side minimums (oidc.config.ts Joi schema) — mirrored client-side
  *  so the form rejects before the API has to. */
@@ -36,7 +37,9 @@ function toForm(s: TokenSettingsView): TokensForm {
  * SSO session durations. Saves go to PUT /tokens/settings and take effect on
  * the NEXT issued token (already-issued tokens keep their exp); no IdP
  * restart is needed. The "back to .env defaults" button drops the override
- * rows so the boot-time OIDC_TTL_* values apply again.
+ * rows so the boot-time OIDC_TTL_* values apply again. MUI conversion
+ * docs/16 phase 7; aria-labels ('… duration in minutes' etc.) are pinned
+ * by the tests and kept verbatim.
  */
 export function TokensPage() {
   const [settings, setSettings] = useState<TokenSettingsView | null>(null);
@@ -126,94 +129,73 @@ export function TokensPage() {
       />
       {error && (
         <p className="error" role="alert">
-          {error} <button className="btn btn-ghost btn-xs" onClick={() => setError(null)}>×</button>
+          {error}{' '}
+          <IconButton aria-label="dismiss error" size="small" onClick={() => setError(null)}>
+            <span aria-hidden>×</span>
+          </IconButton>
         </p>
       )}
 
-      <div className="form-card">
-        <div className="card-body flex flex-col gap-4">
-        <h3 className="font-semibold text-lg">Token lifetimes</h3>
+      <Paper className="form-card" variant="outlined" sx={{ p: 3, display: 'flex', flexDirection: 'column', gap: 2 }}>
+        <h3 className="text-lg font-semibold">Token lifetimes</h3>
         <p className="hint">
           How long each credential lives. Saves apply to the <strong>next issued token</strong> — already-issued
           tokens keep their original expiry; no IdP restart is needed.
         </p>
 
         <div className="grid gap-4 md:grid-cols-3">
-          <label className="field">
-            <span className="label-text">Access token</span>
-            <div className="join">
-              <input
-                className="input input-bordered input-sm join-item w-24"
-                type="number"
-                min={1}
-                step="1"
-                inputMode="numeric"
-                aria-label="access token duration in minutes"
-                value={form.accessMinutes}
-                onChange={(e) => set('accessMinutes', e.target.value)}
-                disabled={busy || !settings}
-              />
-              <span className="btn btn-sm join-item pointer-events-none">minutes</span>
-            </div>
-            <span className="field-help">JWT sent to services ({settings ? humanize(settings.accessTtl) : '…'} now, min 1m)</span>
-          </label>
+          <TextField
+            label="Access token"
+            type="number"
+            size="small"
+            slotProps={{ input: { 'aria-label': 'access token duration in minutes', endAdornment: <InputAdornment position="end">minutes</InputAdornment> } }}
+            value={form.accessMinutes}
+            onChange={(e) => set('accessMinutes', e.target.value)}
+            disabled={busy || !settings}
+            helperText={`JWT sent to services (${settings ? humanize(settings.accessTtl) : '…'} now, min 1m)`}
+          />
 
-          <label className="field">
-            <span className="label-text">Refresh token</span>
-            <div className="join">
-              <input
-                className="input input-bordered input-sm join-item w-24"
-                type="number"
-                min={1}
-                step="0.5"
-                inputMode="decimal"
-                aria-label="refresh token duration in hours"
-                value={form.refreshHours}
-                onChange={(e) => set('refreshHours', e.target.value)}
-                disabled={busy || !settings}
-              />
-              <span className="btn btn-sm join-item pointer-events-none">hours</span>
-            </div>
-            <span className="field-help">Rotated on every use ({settings ? humanize(settings.refreshTtl) : '…'} now, min 1h)</span>
-          </label>
+          <TextField
+            label="Refresh token"
+            type="number"
+            size="small"
+            slotProps={{ input: { 'aria-label': 'refresh token duration in hours', endAdornment: <InputAdornment position="end">hours</InputAdornment> } }}
+            value={form.refreshHours}
+            onChange={(e) => set('refreshHours', e.target.value)}
+            disabled={busy || !settings}
+            helperText={`Rotated on every use (${settings ? humanize(settings.refreshTtl) : '…'} now, min 1h)`}
+          />
 
-          <label className="field">
-            <span className="label-text">SSO session</span>
-            <div className="join">
-              <input
-                className="input input-bordered input-sm join-item w-24"
-                type="number"
-                min={0.5}
-                step="0.5"
-                inputMode="decimal"
-                aria-label="session duration in days"
-                value={form.sessionDays}
-                onChange={(e) => set('sessionDays', e.target.value)}
-                disabled={busy || !settings}
-              />
-              <span className="btn btn-sm join-item pointer-events-none">days</span>
-            </div>
-            <span className="field-help">Idle SSO cookie lifetime ({settings ? humanize(settings.sessionTtl) : '…'} now, min 1h)</span>
-          </label>
+          <TextField
+            label="SSO session"
+            type="number"
+            size="small"
+            slotProps={{ input: { 'aria-label': 'session duration in days', endAdornment: <InputAdornment position="end">days</InputAdornment> } }}
+            value={form.sessionDays}
+            onChange={(e) => set('sessionDays', e.target.value)}
+            disabled={busy || !settings}
+            helperText={`Idle SSO cookie lifetime (${settings ? humanize(settings.sessionTtl) : '…'} now, min 1h)`}
+          />
         </div>
 
         {formError && (
-          <p className="alert alert-warning text-sm" role="alert">
+          <Alert severity="warning" role="alert" className="field-error" icon={false}>
             {formError}
-          </p>
+          </Alert>
         )}
 
         <div className="flex flex-wrap gap-2 items-center">
-          <button className="btn btn-primary btn-sm" disabled={busy || !settings} onClick={() => void save()}>
+          <Button variant="contained" size="small" disabled={busy || !settings} onClick={() => void save()}>
             Save
-          </button>
-          <button
-            className="btn btn-outline btn-sm"
+          </Button>
+          <Button
+            variant="outlined"
+            size="small"
             disabled={busy || !settings || settings.source === 'env'}
             onClick={() => void reset()}
           >
             Back to .env defaults
-          </button>
+          </Button>
           {settings && (
             <span className="meta">
               {settings.source === 'db' ? (
@@ -227,13 +209,11 @@ export function TokensPage() {
             </span>
           )}
         </div>
-        </div>
-      </div>
+      </Paper>
 
-      <div className="form-card">
-        <div className="card-body flex flex-col gap-4">
-        <h3 className="font-semibold text-lg">What these affect</h3>
-        <ul className="list-disc list-inside text-sm opacity-80 flex flex-col gap-1">
+      <Paper className="form-card" variant="outlined" sx={{ p: 3, display: 'flex', flexDirection: 'column', gap: 2 }}>
+        <h3 className="text-lg font-semibold">What these affect</h3>
+        <ul className="list-inside list-disc flex flex-col gap-1 text-sm opacity-80">
           <li><strong>Access token</strong> — the per-service JWT (ES256). Short is safer: it is what services actually authorize on. Also sets the id_token lifetime.</li>
           <li><strong>Refresh token</strong> — how long a portal can keep refreshing without a new login. Rotated on every refresh; replaying a used one revokes the whole family.</li>
           <li><strong>SSO session</strong> — the IdP browser session. A shorter session means re-login prompts even while refresh tokens are still valid.</li>
@@ -241,8 +221,7 @@ export function TokensPage() {
         <p className="hint">
           Changes are audited to the Security trail (token_settings_updated / token_settings_reset).
         </p>
-        </div>
-      </div>
+      </Paper>
     </section>
   );
 }

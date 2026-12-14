@@ -4,6 +4,7 @@ import {
   ShieldOff,
   Users,
 } from 'lucide-react';
+import { Button, Chip, IconButton, Paper, Table, TableBody, TableCell, TableContainer, TableHead, TableRow } from '@mui/material';
 import { api, type OnlineUserGroup } from '../api/client.js';
 import { useToast } from '../components/Toasts.js';
 import { Modal } from '../components/Modal.js';
@@ -112,13 +113,15 @@ export function SessionsPage() {
       ),
     },
     { header: 'Display name', cell: (g) => g.displayName ?? '—' },
-    { header: 'Sessions', cell: (g) => <span className="badge badge-sm badge-neutral">{g.sessionCount}</span> },
+    { header: 'Sessions', cell: (g) => <Chip size="small" label={g.sessionCount} /> },
     { header: 'Last activity', cell: (g) => (g.lastActivityAt ? new Date(g.lastActivityAt).toLocaleString() : '—'), className: 'whitespace-nowrap' },
     {
       header: null,
       cell: (g) => (
-        <button
-          className="btn btn-error btn-outline btn-xs"
+        <Button
+          variant="outlined"
+          color="error"
+          size="small"
           disabled={busy}
           onClick={(e) => {
             e.stopPropagation();
@@ -127,7 +130,7 @@ export function SessionsPage() {
           title="Sweep this user's token families — every device logged out"
         >
           Revoke all access
-        </button>
+        </Button>
       ),
       className: 'text-right',
     },
@@ -140,16 +143,17 @@ export function SessionsPage() {
         desc="Who is signed in right now, per user and per session — revocable individually or as a full family sweep."
         actions={
           <>
-            <span className="badge badge-ghost badge-sm">
-              {groups.length} user{groups.length === 1 ? '' : 's'} · {totalSessions} session{totalSessions === 1 ? '' : 's'}
-            </span>
-            <button className="btn btn-ghost btn-xs" onClick={() => void load()}>refresh</button>
+            <Chip size="small" label={`${groups.length} user${groups.length === 1 ? '' : 's'} · ${totalSessions} session${totalSessions === 1 ? '' : 's'}`} />
+            <Button variant="text" size="small" onClick={() => void load()}>refresh</Button>
           </>
         }
       />
       {error && (
         <p className="error" role="alert">
-          {error} <button className="btn btn-ghost btn-xs" onClick={() => setError(null)}>×</button>
+          {error}{' '}
+          <IconButton aria-label="dismiss error" size="small" onClick={() => setError(null)}>
+            <span aria-hidden>×</span>
+          </IconButton>
         </p>
       )}
 
@@ -180,59 +184,63 @@ export function SessionsPage() {
             <p className="meta flex items-center gap-1.5">
               <Laptop className="size-4" aria-hidden /> active sessions
             </p>
-            <button
-              className="btn btn-error btn-outline btn-xs"
+            <Button
+              variant="outlined"
+              color="error"
+              size="small"
               disabled={busy}
               onClick={() => void revokeAllAccess(selected)}
               title="Sweep this user's token families — every device logged out"
             >
               Revoke all access
-            </button>
+            </Button>
           </div>
-          <div className="overflow-x-auto rounded-box border border-base-300">
-            <table className="table table-sm">
-              <thead>
-                <tr>
-                  <th>Session</th>
-                  <th>Clients</th>
-                  <th>IP</th>
-                  <th>Device</th>
-                  <th>Started</th>
-                  <th>Last refresh</th>
-                  <th>Expires</th>
-                  <th></th>
-                </tr>
-              </thead>
-              <tbody>
-                {selected.sessions.map((s) => (
-                  <tr key={s.id} className="hover">
-                    <td>
-                      <code className="kbd kbd-sm">{s.id.slice(0, 10)}…</code>
-                    </td>
-                    <td>
-                      {clientList(s.clientIds).length > 0 ? (
-                        <span className="flex flex-wrap gap-1">
-                          {clientList(s.clientIds).map((c) => (
-                            <span key={c} className="badge badge-ghost badge-sm">{c}</span>
-                          ))}
-                        </span>
-                      ) : '—'}
-                    </td>
-                    <td>{s.ip ?? '—'}</td>
-                    <td>{s.device ? `${s.device.browser} · ${s.device.os}` : (s.userAgent ?? '—')}</td>
-                    <td>{new Date(s.createdAt).toLocaleString()}</td>
-                    <td>{s.lastRefreshAt ? new Date(s.lastRefreshAt).toLocaleString() : '—'}</td>
-                    <td>{s.expiresAt ? new Date(s.expiresAt).toLocaleDateString() : '—'}</td>
-                    <td>
-                      <button className="btn btn-error btn-outline btn-xs" disabled={busy} onClick={() => void revoke(s.id)}>
-                        Revoke
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <Paper variant="outlined" sx={{ overflow: 'hidden' }}>
+            <TableContainer>
+              <Table size="small">
+                <TableHead>
+                  <TableRow>
+                    <TableCell>Session</TableCell>
+                    <TableCell>Clients</TableCell>
+                    <TableCell>IP</TableCell>
+                    <TableCell>Device</TableCell>
+                    <TableCell>Started</TableCell>
+                    <TableCell>Last refresh</TableCell>
+                    <TableCell>Expires</TableCell>
+                    <TableCell />
+                  </TableRow>
+                </TableHead>
+                <TableBody>
+                  {selected.sessions.map((s) => (
+                    <TableRow key={s.id} hover>
+                      <TableCell>
+                        <code className="kbd kbd-sm">{s.id.slice(0, 10)}…</code>
+                      </TableCell>
+                      <TableCell>
+                        {clientList(s.clientIds).length > 0 ? (
+                          <span className="flex flex-wrap gap-1">
+                            {clientList(s.clientIds).map((c) => (
+                              <span key={c} className="badge badge-ghost badge-sm">{c}</span>
+                            ))}
+                          </span>
+                        ) : '—'}
+                      </TableCell>
+                      <TableCell>{s.ip ?? '—'}</TableCell>
+                      <TableCell>{s.device ? `${s.device.browser} · ${s.device.os}` : (s.userAgent ?? '—')}</TableCell>
+                      <TableCell>{new Date(s.createdAt).toLocaleString()}</TableCell>
+                      <TableCell>{s.lastRefreshAt ? new Date(s.lastRefreshAt).toLocaleString() : '—'}</TableCell>
+                      <TableCell>{s.expiresAt ? new Date(s.expiresAt).toLocaleDateString() : '—'}</TableCell>
+                      <TableCell>
+                        <Button variant="outlined" color="error" size="small" disabled={busy} onClick={() => void revoke(s.id)}>
+                          Revoke
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </TableContainer>
+          </Paper>
           <p className="hint flex items-center gap-1.5">
             <ShieldOff className="size-3.5" aria-hidden />
             Revoking writes the shared deny-list and fires the broker event — services drop the user within propagation delay.

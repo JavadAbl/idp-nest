@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, type NamespaceView, type ScopeView } from '../api/client.js';
+import { Button, Chip, IconButton, Paper, TextField } from '@mui/material';
 import { NamespacePicker } from '../components/NamespacePicker.js';
 import { useToast } from '../components/Toasts.js';
 import { PageHeader } from '../components/PageHeader.js';
@@ -108,7 +109,7 @@ export function ScopesPage() {
       header: 'Services',
       cell: (s) => (
         <span className="flex flex-wrap gap-1">
-          {s.services.map((svc) => <span key={svc} className="badge badge-primary badge-sm">{svc}</span>)}
+          {s.services.map((svc) => <Chip key={svc} size="small" color="primary" variant="outlined" label={svc} />)}
         </span>
       ),
     },
@@ -124,8 +125,8 @@ export function ScopesPage() {
       header: null,
       cell: (s) => (
         <div className="flex justify-end gap-1">
-          <button className="btn btn-ghost btn-xs" onClick={() => { setEditing(s); setEditForm({ name: s.name, description: s.description ?? '', services: [...s.services] }); }}>edit</button>
-          <button className="btn btn-ghost btn-xs text-error" disabled={busy} onClick={() => void remove(s)}>delete</button>
+          <Button variant="text" size="small" onClick={() => { setEditing(s); setEditForm({ name: s.name, description: s.description ?? '', services: [...s.services] }); }}>edit</Button>
+          <Button variant="text" color="error" size="small" disabled={busy} onClick={() => void remove(s)}>delete</Button>
         </div>
       ),
       className: 'text-right',
@@ -142,35 +143,45 @@ export function ScopesPage() {
 
       {error && (
         <p className="error" role="alert">
-          {error} <button className="btn btn-ghost btn-xs" onClick={() => setError(null)}>×</button>
+          {error}{' '}
+          <IconButton aria-label="dismiss error" size="small" onClick={() => setError(null)}>
+            <span aria-hidden>×</span>
+          </IconButton>
         </p>
       )}
 
       <div>
-        <button className="btn btn-secondary btn-sm" onClick={() => { setShowCreate(!showCreate); setFormError(null); }} aria-expanded={showCreate}>
+        <Button variant="contained" color="secondary" size="small" onClick={() => { setShowCreate(!showCreate); setFormError(null); }} aria-expanded={showCreate}>
           + Create scope
-        </button>
+        </Button>
       </div>
 
       {showCreate && (
-        <form className="form-card" onSubmit={(e) => { e.preventDefault(); void createScope(); }} aria-label="create scope">
-          <div className="card-body">
-            <div>
-              <h3 className="font-semibold">Create a scope</h3>
-              <p className="hint">a named bundle of service namespaces — a client assigned it may request this scope to carry these services' claims in addition to its own. Assign it to clients on the Clients page (a client may hold many scopes; their namespaces union when more than one is requested).</p>
-            </div>
+        <Paper component="form" className="form-card" variant="outlined" sx={{ p: 3, display: 'flex', flexDirection: 'column', gap: 2.5 }} onSubmit={(e) => { e.preventDefault(); void createScope(); }} aria-label="create scope">
+          <div>
+            <h3 className="font-semibold">Create a scope</h3>
+            <p className="hint">a named bundle of service namespaces — a client assigned it may request this scope to carry these services' claims in addition to its own. Assign it to clients on the Clients page (a client may hold many scopes; their namespaces union when more than one is requested).</p>
+          </div>
 
-            <div className="form-grid">
-              <label className="field">
-                <span className="label-text">Name *</span>
-                <input className="field-input" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="hr-sales" autoComplete="off" />
-                <span className="field-help">the string clients put in their scope= parameter</span>
-              </label>
-              <label className="field">
-                <span className="label-text">Description</span>
-                <input className="field-input" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder="HR and Sales claims bundle" autoComplete="off" />
-              </label>
-            </div>
+          <div className="form-grid">
+            <TextField
+              label="Name *"
+              size="small"
+              value={form.name}
+              onChange={(e) => setForm({ ...form, name: e.target.value })}
+              placeholder="hr-sales"
+              slotProps={{ input: { autoComplete: 'off' } }}
+              helperText="the string clients put in their scope= parameter"
+            />
+            <TextField
+              label="Description"
+              size="small"
+              value={form.description}
+              onChange={(e) => setForm({ ...form, description: e.target.value })}
+              placeholder="HR and Sales claims bundle"
+              slotProps={{ input: { autoComplete: 'off' } }}
+            />
+          </div>
 
             <NamespacePicker
               namespaces={namespaces}
@@ -182,16 +193,15 @@ export function ScopesPage() {
 
             {formError && <p className="error" role="alert">{formError}</p>}
 
-            <div className="form-actions">
-              <button type="submit" className="btn btn-primary btn-sm" disabled={busy || !form.name.trim() || form.services.length === 0}>
-                Create scope
-              </button>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setShowCreate(false); setFormError(null); }}>
-                cancel
-              </button>
-            </div>
+          <div className="form-actions">
+            <Button type="submit" variant="contained" size="small" disabled={busy || !form.name.trim() || form.services.length === 0}>
+              Create scope
+            </Button>
+            <Button type="button" variant="text" size="small" onClick={() => { setShowCreate(false); setFormError(null); }}>
+              cancel
+            </Button>
           </div>
-        </form>
+        </Paper>
       )}
 
       <DataTable
@@ -203,26 +213,29 @@ export function ScopesPage() {
       />
 
       {editing && (
-        <div className="form-card">
-          <div className="card-body">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="font-semibold flex items-center gap-2">
-                Edit <code className="kbd kbd-sm">{editing.name}</code>
-              </h3>
-              <button className="btn btn-ghost btn-xs" onClick={() => setEditing(null)}>close</button>
-            </div>
+        <Paper className="form-card" variant="outlined" sx={{ p: 3, display: 'flex', flexDirection: 'column', gap: 2.5 }}>
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="font-semibold flex items-center gap-2">
+              Edit <code className="kbd kbd-sm">{editing.name}</code>
+            </h3>
+            <Button variant="text" size="small" onClick={() => setEditing(null)}>close</Button>
+          </div>
 
-            <div className="form-grid">
-              <label className="field">
-                <span className="label-text">Name</span>
-                <input className="field-input" value={editForm.name} onChange={(e) => setEditForm({ ...editForm, name: e.target.value })} />
-                <span className="field-help">clients already requesting the old name break on rename</span>
-              </label>
-              <label className="field">
-                <span className="label-text">Description</span>
-                <input className="field-input" value={editForm.description} onChange={(e) => setEditForm({ ...editForm, description: e.target.value })} />
-              </label>
-            </div>
+          <div className="form-grid">
+            <TextField
+              label="Name"
+              size="small"
+              value={editForm.name}
+              onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
+              helperText="clients already requesting the old name break on rename"
+            />
+            <TextField
+              label="Description"
+              size="small"
+              value={editForm.description}
+              onChange={(e) => setEditForm({ ...editForm, description: e.target.value })}
+            />
+          </div>
 
             <NamespacePicker
               namespaces={namespaces}
@@ -233,12 +246,11 @@ export function ScopesPage() {
 
             <p className="hint">edits apply to the next token — already-issued tokens die with their exp/sid</p>
 
-            <div className="form-actions">
-              <button className="btn btn-primary btn-sm" disabled={busy} onClick={() => void saveEdit()}>Save</button>
-              <button className="btn btn-ghost btn-sm" onClick={() => setEditing(null)}>cancel</button>
-            </div>
+          <div className="form-actions">
+            <Button variant="contained" size="small" disabled={busy} onClick={() => void saveEdit()}>Save</Button>
+            <Button variant="text" size="small" onClick={() => setEditing(null)}>cancel</Button>
           </div>
-        </div>
+        </Paper>
       )}
     </section>
   );
