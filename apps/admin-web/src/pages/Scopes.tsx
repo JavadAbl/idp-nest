@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, type NamespaceView, type ScopeView } from '../api/client.js';
 import { NamespacePicker } from '../components/NamespacePicker.js';
 import { useToast } from '../components/Toasts.js';
+import { PageHeader } from '../components/PageHeader.js';
+import { DataTable, type Column } from '../components/DataTable.js';
 
 /**
  * Scopes: named bundles of service namespaces a client may REQUEST to widen
@@ -100,11 +102,43 @@ export function ScopesPage() {
     }
   }
 
+  const scopeColumns: Column<ScopeView>[] = [
+    { header: 'Scope', cell: (s) => <code className="kbd kbd-sm">{s.name}</code> },
+    {
+      header: 'Services',
+      cell: (s) => (
+        <span className="flex flex-wrap gap-1">
+          {s.services.map((svc) => <span key={svc} className="badge badge-primary badge-sm">{svc}</span>)}
+        </span>
+      ),
+    },
+    {
+      header: 'Assigned clients',
+      cell: (s) =>
+        s.clientIds.length > 0
+          ? <span className="hint">{s.clientIds.join(', ')}</span>
+          : <span className="hint opacity-50">none</span>,
+    },
+    { header: 'Description', cell: (s) => <span className="hint">{s.description ?? '—'}</span> },
+    {
+      header: null,
+      cell: (s) => (
+        <div className="flex justify-end gap-1">
+          <button className="btn btn-ghost btn-xs" onClick={() => { setEditing(s); setEditForm({ name: s.name, description: s.description ?? '', services: [...s.services] }); }}>edit</button>
+          <button className="btn btn-ghost btn-xs text-error" disabled={busy} onClick={() => void remove(s)}>delete</button>
+        </div>
+      ),
+      className: 'text-right',
+    },
+  ];
+
   return (
-    <section className="flex flex-col gap-4">
-      <h2 className="text-xl font-bold">
-        Scopes <span className="meta font-normal">{scopes.length} defined</span>
-      </h2>
+    <section className="flex flex-col gap-6">
+      <PageHeader
+        title="Scopes"
+        desc="Named bundles of service namespaces a client may request to widen its token claims."
+        actions={<span className="meta">{scopes.length} defined</span>}
+      />
 
       {error && (
         <p className="error" role="alert">
@@ -160,42 +194,13 @@ export function ScopesPage() {
         </form>
       )}
 
-      <div className="overflow-x-auto rounded-box border border-base-300 bg-base-100">
-        <table className="table table-sm">
-          <thead>
-            <tr>
-              <th>Scope</th>
-              <th>Services</th>
-              <th>Assigned clients</th>
-              <th>Description</th>
-              <th></th>
-            </tr>
-          </thead>
-          <tbody>
-            {scopes.map((s) => (
-              <tr key={s.id} className="hover">
-                <td><code className="kbd kbd-sm">{s.name}</code></td>
-                <td className="flex flex-wrap gap-1">
-                  {s.services.map((svc) => <span key={svc} className="badge badge-primary badge-sm">{svc}</span>)}
-                </td>
-                <td>
-                  {s.clientIds.length > 0
-                    ? <span className="hint">{s.clientIds.join(', ')}</span>
-                    : <span className="hint opacity-50">none</span>}
-                </td>
-                <td><span className="hint">{s.description ?? '—'}</span></td>
-                <td>
-                  <div className="flex gap-1">
-                    <button className="btn btn-ghost btn-xs" onClick={() => { setEditing(s); setEditForm({ name: s.name, description: s.description ?? '', services: [...s.services] }); }}>edit</button>
-                    <button className="btn btn-ghost btn-xs text-error" disabled={busy} onClick={() => void remove(s)}>delete</button>
-                  </div>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      {scopes.length === 0 && <p className="meta">no scopes — create one, then assign it to clients on the Clients page (a client may hold many)</p>}
+      <DataTable
+        columns={scopeColumns}
+        rows={scopes}
+        rowKey={(s) => s.id}
+        emptyTitle="no scopes — create one, then assign it to clients on the Clients page (a client may hold many)"
+        aria-label="scopes"
+      />
 
       {editing && (
         <div className="form-card">

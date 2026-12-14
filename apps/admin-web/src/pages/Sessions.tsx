@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   Laptop,
-  Loader2,
   ShieldOff,
   Users,
 } from 'lucide-react';
 import { api, type OnlineUserGroup } from '../api/client.js';
 import { useToast } from '../components/Toasts.js';
 import { Modal } from '../components/Modal.js';
+import { PageHeader } from '../components/PageHeader.js';
+import { DataTable, type Column } from '../components/DataTable.js';
 
 /**
  * Sessions (docs/05): who is online now, as a two-level view —
@@ -100,13 +101,52 @@ export function SessionsPage() {
 
   const totalSessions = groups.reduce((n, g) => n + g.sessionCount, 0);
 
+  const groupColumns: Column<OnlineUserGroup>[] = [
+    {
+      header: 'User',
+      cell: (g) => (
+        <span className="flex items-center gap-2 font-medium">
+          <Users className="size-4 text-base-content/40" aria-hidden />
+          {g.username}
+        </span>
+      ),
+    },
+    { header: 'Display name', cell: (g) => g.displayName ?? '—' },
+    { header: 'Sessions', cell: (g) => <span className="badge badge-sm badge-neutral">{g.sessionCount}</span> },
+    { header: 'Last activity', cell: (g) => (g.lastActivityAt ? new Date(g.lastActivityAt).toLocaleString() : '—'), className: 'whitespace-nowrap' },
+    {
+      header: null,
+      cell: (g) => (
+        <button
+          className="btn btn-error btn-outline btn-xs"
+          disabled={busy}
+          onClick={(e) => {
+            e.stopPropagation();
+            void revokeAllAccess(g);
+          }}
+          title="Sweep this user's token families — every device logged out"
+        >
+          Revoke all access
+        </button>
+      ),
+      className: 'text-right',
+    },
+  ];
+
   return (
-    <section className="flex flex-col gap-4">
-      <h2 className="text-xl font-bold flex items-center gap-2">
-        Online sessions
-        <span className="badge badge-ghost badge-sm">{groups.length} user{groups.length === 1 ? '' : 's'} · {totalSessions} session{totalSessions === 1 ? '' : 's'}</span>
-        <button className="btn btn-ghost btn-xs" onClick={() => void load()}>refresh</button>
-      </h2>
+    <section className="flex flex-col gap-6">
+      <PageHeader
+        title="Online sessions"
+        desc="Who is signed in right now, per user and per session — revocable individually or as a full family sweep."
+        actions={
+          <>
+            <span className="badge badge-ghost badge-sm">
+              {groups.length} user{groups.length === 1 ? '' : 's'} · {totalSessions} session{totalSessions === 1 ? '' : 's'}
+            </span>
+            <button className="btn btn-ghost btn-xs" onClick={() => void load()}>refresh</button>
+          </>
+        }
+      />
       {error && (
         <p className="error" role="alert">
           {error} <button className="btn btn-ghost btn-xs" onClick={() => setError(null)}>×</button>
@@ -114,56 +154,17 @@ export function SessionsPage() {
       )}
 
       {/* Level 1 — users that have sessions. Select a row to see theirs. */}
-      <div className="overflow-x-auto rounded-box border border-base-300 bg-base-100">
-        <table className="table table-sm">
-          <thead>
-            <tr>
-              <th>User</th>
-              <th>Display name</th>
-              <th>Sessions</th>
-              <th>Last activity</th>
-              <th></th>
-            </tr>
-          </thead>
-          <tbody>
-            {groups.map((g) => (
-              <tr
-                key={g.userId}
-                className={selectedId === g.userId ? 'bg-primary/10 hover cursor-pointer' : 'hover cursor-pointer'}
-                onClick={() => setSelectedId(g.userId)}
-              >
-                <td className="font-medium">
-                  <span className="flex items-center gap-2">
-                    <Users className="size-4 text-base-content/40" aria-hidden />
-                    {g.username}
-                  </span>
-                </td>
-                <td>{g.displayName ?? '—'}</td>
-                <td>
-                  <span className="badge badge-sm badge-neutral">{g.sessionCount}</span>
-                </td>
-                <td>{g.lastActivityAt ? new Date(g.lastActivityAt).toLocaleString() : '—'}</td>
-                <td onClick={(e) => e.stopPropagation()}>
-                  <button
-                    className="btn btn-error btn-outline btn-xs"
-                    disabled={busy}
-                    onClick={() => void revokeAllAccess(g)}
-                    title="Sweep this user's token families — every device logged out"
-                  >
-                    Revoke all access
-                  </button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      {loading && (
-        <p className="meta flex items-center gap-2">
-          <Loader2 className="size-4 animate-spin" aria-hidden /> loading sessions…
-        </p>
-      )}
-      {!loading && groups.length === 0 && <p className="meta">no active sessions</p>}
+      <DataTable
+        columns={groupColumns}
+        rows={groups}
+        rowKey={(g) => g.userId}
+        rowClassName={(g) => (selectedId === g.userId ? 'bg-primary/10 cursor-pointer' : 'cursor-pointer')}
+        busy={loading}
+        error={error}
+        emptyTitle="no active sessions"
+        aria-label="online users"
+        onRowClick={(g) => setSelectedId(g.userId)}
+      />
 
       {/* Level 2 — the selected user's sessions, in a large modal. The 10s
           polling keeps the modal's data live; the selection auto-drops when

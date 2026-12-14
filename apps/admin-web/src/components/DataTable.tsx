@@ -27,6 +27,8 @@ export function DataTable<Row>({
   rowKey,
   /** extra tr className per row (Security's alert-row rides this) */
   rowClassName,
+  /** optional row click (Sessions selects a row to drill into) */
+  onRowClick,
   busy,
   error,
   emptyTitle = 'Nothing here yet',
@@ -38,6 +40,7 @@ export function DataTable<Row>({
   rows: Row[];
   rowKey: (row: Row, index: number) => string;
   rowClassName?: (row: Row) => string;
+  onRowClick?: (row: Row) => void;
   busy?: boolean;
   error?: string | null;
   emptyTitle?: string;
@@ -60,7 +63,11 @@ export function DataTable<Row>({
           </thead>
           <tbody>
             {rows.map((row, index) => (
-              <tr key={rowKey(row, index)} className={rowClassName?.(row)}>
+              <tr
+                key={rowKey(row, index)}
+                className={rowClassName?.(row)}
+                onClick={onRowClick ? () => onRowClick(row) : undefined}
+              >
                 {columns.map((col, i) => (
                   <td key={i} className={col.className}>
                     {col.cell(row, index)}
