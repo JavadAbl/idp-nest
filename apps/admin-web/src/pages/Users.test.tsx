@@ -23,24 +23,6 @@ const apiMock = vi.hoisted(() => ({
   syncAd: vi.fn(),
   adSyncStatus: vi.fn(),
 }));
-
-/** Catalog tree used by picker-based tests. */
-const CATALOG = [
-  {
-    service: 'inventory',
-    controllers: [
-      { controller: 'products', actions: [
-        { action: 'list', source: 'seed', title: 'list products' },
-        { action: 'update', source: 'seed', title: 'update products' },
-      ] },
-      { controller: 'reports', actions: [
-        { action: 'view', source: 'seed', title: 'view reports' },
-        { action: 'export', source: 'seed', title: 'export reports' },
-      ] },
-    ],
-  },
-  { service: 'hr', controllers: [{ controller: 'employees', actions: [{ action: 'list', source: 'seed', title: 'list employees' }] }] },
-];
 vi.mock('../api/client.js', () => ({
   api: apiMock,
   // the real helper is a pure regex — mirror it so the page's validation works
@@ -102,19 +84,44 @@ function setup() {
   apiMock.adSyncStatus.mockRejectedValue(new Error('unavailable'));
 }
 
+/** Catalog tree used by picker-based tests. */
+const CATALOG = [
+  {
+    service: 'inventory',
+    controllers: [
+      { controller: 'products', actions: [
+        { action: 'list', source: 'seed', title: 'list products' },
+        { action: 'update', source: 'seed', title: 'update products' },
+      ] },
+      { controller: 'reports', actions: [
+        { action: 'view', source: 'seed', title: 'view reports' },
+        { action: 'export', source: 'seed', title: 'export reports' },
+      ] },
+    ],
+  },
+  { service: 'hr', controllers: [{ controller: 'employees', actions: [{ action: 'list', source: 'seed', title: 'list employees' }] }] },
+];
+
+/** Open the detail modal for a user and switch to one of its tabs. */
+async function openUserAtTab(username: string, tab: 'Overview' | 'Namespaces' | 'Bundles' | 'Grants' | 'Effective') {
+  await userEvent.click(await screen.findByText(username));
+  await userEvent.click(await screen.findByRole('tab', { name: tab }));
+}
+
 describe('UsersPage', () => {
-  it('lists users and opens the detail drawer with effective permissions', async () => {
+  it('lists users and opens the detail modal with effective permissions', async () => {
     setup();
     renderPage();
 
-    await userEvent.click(await screen.findByText('jdoe'));
+    await openUserAtTab('jdoe', 'Effective');
     expect(await screen.findByText('Effective permissions')).toBeInTheDocument();
-    // the direct grant shows in the effective table AND as a picker badge
-    expect(screen.getAllByText('inventory.reports.export').length).toBeGreaterThan(1);
     // wildcard grants are marked as covering future actions
     expect(screen.getByText(/wildcard \(covers future actions\)/)).toBeInTheDocument();
     // group-rule provenance renders as the AD-group badge
     expect(screen.getByText('AD group')).toBeInTheDocument();
+    // the same direct grant shows as a picker badge on the Grants tab
+    await userEvent.click(screen.getByRole('tab', { name: 'Grants' }));
+    expect((await screen.findAllByText('inventory.reports.export')).length).toBeGreaterThan(0);
   });
 
   it("flags legacy svc: grants as 'service (legacy)' — services can no longer grant", async () => {
@@ -134,7 +141,7 @@ describe('UsersPage', () => {
       ],
     } satisfies EffectiveClaimsView);
     renderPage();
-    await userEvent.click(await screen.findByText('jdoe'));
+    await openUserAtTab('jdoe', 'Effective');
 
     const badge = await screen.findByText('service (legacy)');
     expect(badge).toBeInTheDocument();
@@ -146,7 +153,7 @@ describe('UsersPage', () => {
   it('seeds the tree on load: direct grants checked+editable, group/bundle ones locked', async () => {
     setup();
     renderPage();
-    await userEvent.click(await screen.findByText('jdoe'));
+    await openUserAtTab('jdoe', 'Grants');
 
     // the direct admin grant arrives checked. It sits under the held group
     // wildcard, so it renders with the locked suffix — it IS covered by the
@@ -172,6 +179,7 @@ describe('UsersPage', () => {
     // the held key is also a lock badge in the selected-keys row
     expect(screen.getByTitle('from bundle/AD rule — managed outside this picker')).toBeInTheDocument();
     // the effective table still shows the real provenance for the same key
+    await userEvent.click(screen.getByRole('tab', { name: 'Effective' }));
     expect(screen.getByText('AD group')).toBeInTheDocument();
   });
 
@@ -183,7 +191,7 @@ describe('UsersPage', () => {
       grants: [EFFECTIVE.grants[0]], // inventory.reports.export (admin)
     });
     renderPage();
-    await userEvent.click(await screen.findByText('jdoe'));
+    await openUserAtTab('jdoe', 'Grants');
 
     const direct = await screen.findByRole('checkbox', { name: 'grant inventory.reports.export' });
     expect(direct).toBeChecked();
@@ -197,7 +205,7 @@ describe('UsersPage', () => {
     // no current grants — the tree starts clean
     apiMock.effectiveClaims.mockResolvedValue({ user: EFFECTIVE.user, grants: [] });
     renderPage();
-    await userEvent.click(await screen.findByText('jdoe'));
+    await openUserAtTab('jdoe', 'Grants');
 
     // pick the whole service → every controller and action row shows on
     // (wait for the catalog fetch — the tree is async)
@@ -220,7 +228,7 @@ describe('UsersPage', () => {
     setup();
     apiMock.effectiveClaims.mockResolvedValue({ user: EFFECTIVE.user, grants: [] });
     renderPage();
-    await userEvent.click(await screen.findByText('jdoe'));
+    await openUserAtTab('jdoe', 'Grants');
 
     // pick the products controller, then turn one of its actions off
     const ctrlBox = await screen.findByRole('checkbox', { name: 'grant all of inventory.products (controller wildcard)' });
@@ -242,7 +250,7 @@ describe('UsersPage', () => {
     apiMock.grantClaim.mockResolvedValue(undefined);
     apiMock.effectiveClaims.mockResolvedValue({ user: EFFECTIVE.user, grants: [] });
     renderPage();
-    await userEvent.click(await screen.findByText('jdoe'));
+    await openUserAtTab('jdoe', 'Grants');
 
     // open the controller, then pick its leaf (tree must finish loading first)
     await userEvent.click(await screen.findByRole('button', { name: 'expand inventory.products' }));
@@ -259,7 +267,7 @@ describe('UsersPage', () => {
     setup();
     apiMock.effectiveClaims.mockResolvedValue({ user: EFFECTIVE.user, grants: [] });
     renderPage();
-    await userEvent.click(await screen.findByText('jdoe'));
+    await openUserAtTab('jdoe', 'Grants');
 
     expect(screen.getByRole('button', { name: 'Grant key' })).toBeDisabled();
   });
@@ -271,7 +279,7 @@ describe('UsersPage', () => {
     );
     apiMock.effectiveClaims.mockResolvedValue({ user: EFFECTIVE.user, grants: [] });
     renderPage();
-    await userEvent.click(await screen.findByText('jdoe'));
+    await openUserAtTab('jdoe', 'Grants');
 
     await userEvent.click(await screen.findByRole('checkbox', { name: 'grant all of inventory.products (controller wildcard)' }));
     await userEvent.click(screen.getByRole('button', { name: 'Grant key' }));
@@ -279,26 +287,26 @@ describe('UsersPage', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('not in the approved catalog');
   });
 
-  it('revokes a seeded key from the drawer and refreshes from the API', async () => {
+  it('revokes a seeded key from the modal and refreshes from the API', async () => {
     setup();
     apiMock.revokeClaim.mockResolvedValue(undefined);
     renderPage();
-    await userEvent.click(await screen.findByText('jdoe'));
+    await openUserAtTab('jdoe', 'Grants');
 
     // seeded direct grant → its Revoke button is already there
     await userEvent.click(screen.getByRole('button', { name: 'Revoke inventory.reports.export' }));
 
     await waitFor(() => expect(apiMock.revokeClaim).toHaveBeenCalledWith('user-1', 'inventory.reports.export'));
     expect(await screen.findByRole('status')).toHaveTextContent('revoked inventory.reports.export');
-    // the drawer re-derives its seed from the refreshed effective view
+    // the modal re-derives its seed from the refreshed effective view
     expect(apiMock.effectiveClaims.mock.calls.length).toBeGreaterThanOrEqual(2);
   });
 
-  it('revoke-all-sessions from the drawer sweeps the user (same endpoint as Sessions)', async () => {
+  it('revoke-all-sessions from the modal sweeps the user (same endpoint as Sessions)', async () => {
     setup();
     apiMock.revokeAllSessions.mockResolvedValue(undefined);
     renderPage();
-    await userEvent.click(await screen.findByText('jdoe'));
+    await openUserAtTab('jdoe', 'Overview');
 
     await userEvent.click(screen.getByRole('button', { name: 'Revoke all sessions' }));
     await waitFor(() => expect(apiMock.revokeAllSessions).toHaveBeenCalledWith('user-1'));
@@ -315,10 +323,9 @@ describe('UsersPage', () => {
     ]);
     apiMock.userBundles.mockResolvedValue([]);
     renderPage();
-    await userEvent.click(await screen.findByText('jdoe'));
+    await openUserAtTab('jdoe', 'Bundles');
 
-    await waitFor(() => expect(screen.getByText('Claim bundles')).toBeInTheDocument());
-    const hrBtn = screen.getByRole('button', { name: /hr-editor/ }) as HTMLButtonElement;
+    const hrBtn = (await screen.findByRole('button', { name: /hr-editor/ })) as HTMLButtonElement;
     const crossBtn = screen.getByRole('button', { name: /cross-ns/ }) as HTMLButtonElement;
 
     // hr-editor draws only on hr (held) → assignable
@@ -450,8 +457,10 @@ describe('UsersPage directory sync + bulk grant (docs/03)', () => {
     renderPage();
     await screen.findByText('jdoe');
 
+    // select a row → floating bar → bulk-actions modal (Grant claims tab)
     await userEvent.click(screen.getByLabelText('select jdoe'));
-    await userEvent.click(screen.getByRole('checkbox', { name: 'grant all of inventory.products (controller wildcard)' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Bulk actions' }));
+    await userEvent.click(await screen.findByRole('checkbox', { name: 'grant all of inventory.products (controller wildcard)' }));
     await userEvent.click(screen.getByRole('button', { name: 'Grant to selected' }));
 
     await waitFor(() =>
@@ -466,8 +475,27 @@ describe('UsersPage directory sync + bulk grant (docs/03)', () => {
     await screen.findByText('jdoe');
 
     await userEvent.click(screen.getByLabelText('select jdoe'));
-    expect(screen.getByRole('button', { name: 'Grant to selected' })).toBeDisabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Bulk actions' }));
+    expect(await screen.findByRole('button', { name: 'Grant to selected' })).toBeDisabled();
     expect(apiMock.bulkGrantClaim).not.toHaveBeenCalled();
+  });
+
+  it('bulk modal also assigns bundles to the whole selection', async () => {
+    setup();
+    apiMock.bundles.mockResolvedValue([
+      { id: 'b-hr', name: 'hr-editor', description: null, claims: ['hr.employees.list'], userCount: 0, createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z' },
+    ]);
+    apiMock.assignBundle.mockResolvedValue({ assigned: 1, skipped: [] });
+    renderPage();
+    await screen.findByText('jdoe');
+
+    await userEvent.click(screen.getByLabelText('select jdoe'));
+    await userEvent.click(screen.getByRole('button', { name: 'Bulk actions' }));
+    await userEvent.click(await screen.findByRole('tab', { name: 'Assign bundles' }));
+    await userEvent.click(await screen.findByRole('button', { name: /Assign/ }));
+
+    await waitFor(() => expect(apiMock.assignBundle).toHaveBeenCalledWith('b-hr', ['user-1']));
+    expect(await screen.findByRole('status')).toHaveTextContent(/hr-editor assigned to 1 user/);
   });
 
   it('select-all on the page toggles every visible row', async () => {
