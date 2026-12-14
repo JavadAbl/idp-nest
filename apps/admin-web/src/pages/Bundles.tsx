@@ -302,11 +302,14 @@ export function BundlesPage() {
   ];
 
   return (
-    <section className="flex flex-col gap-6">
+    <section className="flex flex-col gap-4">
       <PageHeader
         title="Claim bundles"
-        desc="Named, reusable collections of claim keys — assign once to many users instead of granting each claim per user."
-        actions={<span className="meta">{bundles.length} defined</span>}
+        actions={
+          <Button variant="contained" color="secondary" size="small" onClick={() => { setForm({ name: '', description: '', claims: [] }); setShowCreate(true); setFormError(null); }}>
+            + Create bundle
+          </Button>
+        }
       />
 
       {error && (
@@ -317,12 +320,6 @@ export function BundlesPage() {
           </IconButton>
         </p>
       )}
-
-      <div>
-        <Button variant="contained" color="secondary" size="small" onClick={() => { setForm({ name: '', description: '', claims: [] }); setShowCreate(true); setFormError(null); }}>
-          + Create bundle
-        </Button>
-      </div>
 
       {showCreate && (
         <Modal

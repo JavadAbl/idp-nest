@@ -123,10 +123,46 @@ export function SecurityPage() {
   ];
 
   return (
-    <section className="flex flex-col gap-6">
+    <section className="flex flex-col gap-4">
       <PageHeader
         title="Security audit"
-        desc="Login attempts, lockouts, session and token revocations — the stream docs/08 audits, plus directory group→claim rules."
+        filters={
+          <>
+            <Select
+              size="small"
+              value={typeFilter}
+              onChange={(e) => setTypeFilter(e.target.value as string)}
+              aria-label="filter by event type"
+              sx={{ minWidth: 160 }}
+            >
+              {types.map((t) => (
+                <MenuItem key={t} value={t}>
+                  {t === 'all' ? 'all types' : t}
+                </MenuItem>
+              ))}
+            </Select>
+            <TextField
+              size="small"
+              sx={{ width: 224 }}
+              placeholder="filter by user id"
+              value={userFilter}
+              onChange={(e) => setUserFilter(e.target.value)}
+              slotProps={{ input: { 'aria-label': 'filter by user id' } }}
+            />
+            {(typeFilter !== 'all' || userFilter) && (
+              <Button
+                variant="text"
+                size="small"
+                onClick={() => {
+                  setTypeFilter('all');
+                  setUserFilter('');
+                }}
+              >
+                clear
+              </Button>
+            )}
+          </>
+        }
         actions={
           alertCount > 0 && (
             <Chip
@@ -150,41 +186,6 @@ export function SecurityPage() {
 
       <div className="flex flex-col gap-3">
         <h3 className="flex items-center gap-2 font-semibold">Recent events</h3>
-        <div className="flex flex-wrap items-center gap-2">
-          <Select
-            size="small"
-            value={typeFilter}
-            onChange={(e) => setTypeFilter(e.target.value as string)}
-            aria-label="filter by event type"
-            sx={{ minWidth: 160 }}
-          >
-            {types.map((t) => (
-              <MenuItem key={t} value={t}>
-                {t === 'all' ? 'all types' : t}
-              </MenuItem>
-            ))}
-          </Select>
-          <TextField
-            size="small"
-            sx={{ width: 224 }}
-            placeholder="filter by user id"
-            value={userFilter}
-            onChange={(e) => setUserFilter(e.target.value)}
-            slotProps={{ input: { 'aria-label': 'filter by user id' } }}
-          />
-          {(typeFilter !== 'all' || userFilter) && (
-            <Button
-              variant="text"
-              size="small"
-              onClick={() => {
-                setTypeFilter('all');
-                setUserFilter('');
-              }}
-            >
-              clear
-            </Button>
-          )}
-        </div>
         <DataTable
           columns={eventColumns}
           rows={shown}

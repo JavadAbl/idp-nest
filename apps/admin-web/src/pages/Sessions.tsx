@@ -137,15 +137,14 @@ export function SessionsPage() {
   ];
 
   return (
-    <section className="flex flex-col gap-6">
+    <section className="flex flex-col gap-4">
       <PageHeader
         title="Online sessions"
-        desc="Who is signed in right now, per user and per session — revocable individually or as a full family sweep."
+        filters={
+          <Chip size="small" variant="outlined" label={`${groups.length} user${groups.length === 1 ? '' : 's'} · ${totalSessions} session${totalSessions === 1 ? '' : 's'}`} />
+        }
         actions={
-          <>
-            <Chip size="small" label={`${groups.length} user${groups.length === 1 ? '' : 's'} · ${totalSessions} session${totalSessions === 1 ? '' : 's'}`} />
-            <Button variant="text" size="small" onClick={() => void load()}>refresh</Button>
-          </>
+          <Button variant="text" size="small" onClick={() => void load()}>refresh</Button>
         }
       />
       {error && (

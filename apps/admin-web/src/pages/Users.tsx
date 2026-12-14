@@ -389,11 +389,55 @@ export function UsersPage() {
   ];
 
   return (
-    <section className="flex flex-col gap-6">
+    <section className="flex flex-col gap-4">
       <PageHeader
         title="Users"
-        desc="Directory identities — grants, bundles, namespaces and effective permissions per user."
-        actions={<span className="meta">{totalCount} total</span>}
+        filters={
+          <>
+            <Chip size="small" variant="outlined" label={`${totalCount} total`} />
+            <TextField
+              size="small"
+              sx={{ width: 256 }}
+              placeholder="search username / email / name"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              slotProps={{ input: { 'aria-label': 'search users' } }}
+            />
+            {search && (
+              <Button variant="text" size="small" onClick={() => setSearch('')}>
+                clear
+              </Button>
+            )}
+            <ToggleButtonGroup
+              size="small"
+              exclusive
+              value={source}
+              onChange={(_, value: '' | 'ad' | 'local' | null) => {
+                const next = value ?? '';
+                setSource(next);
+                setChecked(new Set());
+                void load({ page: 1, source: next });
+              }}
+              aria-label="filter by source"
+            >
+              {([['', 'All'], ['ad', 'AD'], ['local', 'Local']] as const).map(([value, label]) => (
+                <ToggleButton key={value || 'all'} value={value} aria-pressed={source === value}>
+                  {label}
+                </ToggleButton>
+              ))}
+            </ToggleButtonGroup>
+          </>
+        }
+        actions={
+          <Button
+            variant="contained"
+            color="secondary"
+            size="small"
+            onClick={() => { setShowCreate(true); setFormError(null); }}
+          >
+            + Create user
+          </Button>
+        }
       />
       {error && (
         <p className="error" role="alert">
@@ -441,48 +485,6 @@ export function UsersPage() {
             </>
           )}
       </Paper>
-
-      <div className="flex flex-wrap items-center gap-2">
-        <TextField
-          size="small"
-          sx={{ width: 256 }}
-          placeholder="search username / email / name"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          slotProps={{ input: { 'aria-label': 'search users' } }}
-        />
-        {search && (
-          <Button variant="text" size="small" onClick={() => setSearch('')}>
-            clear
-          </Button>
-        )}
-        <ToggleButtonGroup
-          size="small"
-          exclusive
-          value={source}
-          onChange={(_, value: '' | 'ad' | 'local' | null) => {
-            const next = value ?? '';
-            setSource(next);
-            setChecked(new Set());
-            void load({ page: 1, source: next });
-          }}
-          aria-label="filter by source"
-        >
-          {([['', 'All'], ['ad', 'AD'], ['local', 'Local']] as const).map(([value, label]) => (
-            <ToggleButton key={value || 'all'} value={value} aria-pressed={source === value}>
-              {label}
-            </ToggleButton>
-          ))}
-        </ToggleButtonGroup>
-        <Button
-          variant="contained"
-          color="secondary"
-          size="small"
-          onClick={() => { setShowCreate(true); setFormError(null); }}
-        >
-          + Create user
-        </Button>
-      </div>
 
       {/* relative anchor so the floating selection bar sticks to the grid */}
       <div className="relative">

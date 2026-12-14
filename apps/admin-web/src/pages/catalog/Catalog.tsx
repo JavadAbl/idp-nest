@@ -14,7 +14,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { api, type CatalogService } from '../../api/client.js';
-import { Alert, Button, IconButton, TextField } from '@mui/material';
+import { Alert, Button, Chip, IconButton, TextField } from '@mui/material';
 import { useToast } from '../../components/Toasts.js';
 import { Modal } from '../../components/Modal.js';
 import { PageHeader } from '../../components/PageHeader.js';
@@ -182,10 +182,37 @@ export function CatalogPage() {
   }
 
   return (
-    <section className="flex flex-col gap-6">
+    <section className="flex flex-col gap-4">
       <PageHeader
         title="Claim catalog"
-        desc={`${plural(totals.services, 'service')} · ${plural(totals.controllers, 'controller')} · ${plural(totals.actions, 'action')} — every row here is grantable`}
+        filters={
+          <>
+            <Chip size="small" variant="outlined" label={`${plural(totals.services, 'service')} · ${plural(totals.controllers, 'controller')} · ${plural(totals.actions, 'action')}`} />
+            <TextField
+              type="search"
+              size="small"
+              sx={{ maxWidth: 448, width: '100%' }}
+              placeholder="filter services, controllers, actions…"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+              // aria-label on the input element itself, so getByLabelText
+              // resolves to the form control the tests type into
+              slotProps={{ input: { 'aria-label': 'filter catalog' } }}
+            />
+            {/* Legend for the source icons on each action row. */}
+            <div className="flex items-center gap-3 text-xs text-base-content/60">
+              {Object.entries(SOURCE_META).map(([source, meta]) => {
+                const Icon = meta.icon;
+                return (
+                  <span key={source} className="flex items-center gap-1">
+                    <Icon className={`size-3.5 ${meta.tone}`} aria-hidden />
+                    {source === 'broker' ? 'service' : source}
+                  </span>
+                );
+              })}
+            </div>
+          </>
+        }
         actions={
           <Button variant="contained" size="small" onClick={() => openBuilder()}>
             <Plus className="size-4" aria-hidden />
@@ -202,33 +229,6 @@ export function CatalogPage() {
           </Button>
         </Alert>
       )}
-
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <TextField
-          type="search"
-          size="small"
-          sx={{ maxWidth: 448, width: '100%' }}
-          placeholder="filter services, controllers, actions…"
-          value={filter}
-          onChange={(e) => setFilter(e.target.value)}
-          // aria-label on the input element itself, so getByLabelText
-          // resolves to the form control the tests type into
-          slotProps={{ input: { 'aria-label': 'filter catalog' } }}
-        />
-
-        {/* Legend for the source icons on each action row. */}
-        <div className="flex items-center gap-3 text-xs text-base-content/60">
-          {Object.entries(SOURCE_META).map(([source, meta]) => {
-            const Icon = meta.icon;
-            return (
-              <span key={source} className="flex items-center gap-1">
-                <Icon className={`size-3.5 ${meta.tone}`} aria-hidden />
-                {source === 'broker' ? 'service' : source}
-              </span>
-            );
-          })}
-        </div>
-      </div>
 
       {loading ? (
         <div className="flex items-center justify-center gap-2 rounded-box border border-base-300 bg-base-100 p-8">

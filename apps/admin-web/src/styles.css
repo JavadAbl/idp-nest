@@ -54,7 +54,7 @@
   --row-h: 2.75rem;
   --row-h-compact: 2.25rem;
   --card-pad: 1.5rem;
-  --section-gap: 1.5rem;
+  --section-gap: 1rem;
 }
 
 /* Radii: cards rounder than controls; badges pill when short. */
@@ -80,10 +80,12 @@
 .topbar .breadcrumbs ul { @apply m-0; }
 .topbar .breadcrumbs ul li > * { @apply m-0; }
 
-/* ── Page header (docs/15 G6): title + description + actions slot ──── */
-.page-header { @apply mb-6 flex flex-wrap items-start justify-between gap-4; }
-.page-header h1 { @apply text-xl font-semibold tracking-tight; }
-.page-header .page-desc { @apply mt-1 text-base text-base-content/60; }
+/* ── Page header: name + primary actions + grid filters on one strip.
+   No top margin — the header hugs the topbar; the section gap below
+   (page section's gap-4) is the only breathing room it gets. */
+.page-header { @apply flex flex-wrap items-center justify-between gap-3 pb-4; }
+.page-header h2 { @apply text-xl font-semibold tracking-tight; }
+.page-header .page-filters { @apply flex flex-wrap items-center gap-2; }
 .page-header .page-actions { @apply flex flex-wrap items-center gap-2; }
 
 /* ── Stat cards (Dashboard): value + label + optional hint ─────────── */

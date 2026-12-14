@@ -223,11 +223,15 @@ export function ClientsPage() {
   ];
 
   return (
-    <section className="flex flex-col gap-6">
+    <section className="flex flex-col gap-4">
       <PageHeader
         title="Clients"
-        desc="Relying services and their credentials — secrets are shown exactly once, the same UX as GitHub PATs."
-        actions={<span className="meta">{clients.length} registered</span>}
+        filters={<Chip size="small" variant="outlined" label={`${clients.length} registered`} />}
+        actions={
+          <Button variant="contained" color="secondary" size="small" onClick={() => { setShowCreate(!showCreate); setFormError(null); }} aria-expanded={showCreate}>
+            + Register client
+          </Button>
+        }
       />
 
       {secret && (
@@ -256,12 +260,6 @@ export function ClientsPage() {
           </IconButton>
         </p>
       )}
-
-      <div>
-        <Button variant="contained" color="secondary" size="small" onClick={() => { setShowCreate(!showCreate); setFormError(null); }} aria-expanded={showCreate}>
-          + Register client
-        </Button>
-      </div>
 
       {showCreate && (
         <Paper component="form" className="form-card" variant="outlined" sx={{ p: 3, display: 'flex', flexDirection: 'column', gap: 2.5 }} onSubmit={(e) => { e.preventDefault(); void createClient(); }} aria-label="register client">

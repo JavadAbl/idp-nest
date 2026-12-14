@@ -134,11 +134,14 @@ export function ScopesPage() {
   ];
 
   return (
-    <section className="flex flex-col gap-6">
+    <section className="flex flex-col gap-4">
       <PageHeader
         title="Scopes"
-        desc="Named bundles of service namespaces a client may request to widen its token claims."
-        actions={<span className="meta">{scopes.length} defined</span>}
+        actions={
+          <Button variant="contained" color="secondary" size="small" onClick={() => { setShowCreate(!showCreate); setFormError(null); }} aria-expanded={showCreate}>
+            + Create scope
+          </Button>
+        }
       />
 
       {error && (
@@ -149,12 +152,6 @@ export function ScopesPage() {
           </IconButton>
         </p>
       )}
-
-      <div>
-        <Button variant="contained" color="secondary" size="small" onClick={() => { setShowCreate(!showCreate); setFormError(null); }} aria-expanded={showCreate}>
-          + Create scope
-        </Button>
-      </div>
 
       {showCreate && (
         <Paper component="form" className="form-card" variant="outlined" sx={{ p: 3, display: 'flex', flexDirection: 'column', gap: 2.5 }} onSubmit={(e) => { e.preventDefault(); void createScope(); }} aria-label="create scope">

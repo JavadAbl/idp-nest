@@ -122,11 +122,8 @@ export function TokensPage() {
   }
 
   return (
-    <section className="flex flex-col gap-6">
-      <PageHeader
-        title="Tokens"
-        desc="Runtime token-lifetime settings — access, refresh and SSO session durations; saves apply to the next issued token."
-      />
+    <section className="flex flex-col gap-4">
+      <PageHeader title="Tokens" />
       {error && (
         <p className="error" role="alert">
           {error}{' '}

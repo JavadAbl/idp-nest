@@ -181,12 +181,7 @@ export function DashboardPage({ has }: { has: Has }) {
   return (
     <div>
       <div className="page-header">
-        <div>
-          <h2 className="text-xl font-semibold tracking-tight">Dashboard</h2>
-          <p className="page-desc">
-            Identity, access and security at a glance — the numbers behind the pages.
-          </p>
-        </div>
+        <h2 className="text-xl font-semibold tracking-tight">Dashboard</h2>
       </div>
 
       {cards.length === 0 && (
