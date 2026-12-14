@@ -10,6 +10,8 @@ import {
 } from '../api/client.js';
 import { useToast } from '../components/Toasts.js';
 import { ClaimTreePicker } from '../components/ClaimTreePicker.js';
+import { PageHeader } from '../components/PageHeader.js';
+import { DataTable, type Column } from '../components/DataTable.js';
 
 /** badge tone per provenance/catalog status (effective-permissions table). */
 const PROV_TONE: Record<string, string> = {
@@ -320,11 +322,53 @@ export function UsersPage() {
   const lastRun = syncStatus?.runs[0];
   const allOnPageChecked = users.length > 0 && users.every((u) => checked.has(u.id));
 
+  const userColumns: Column<AdminUser>[] = [
+    {
+      header: (
+        <input
+          type="checkbox"
+          className="checkbox checkbox-xs"
+          aria-label="select all on page"
+          checked={allOnPageChecked}
+          onChange={toggleAllOnPage}
+        />
+      ),
+      cell: (u) => (
+        <span onClick={(e) => e.stopPropagation()}>
+          <input
+            type="checkbox"
+            className="checkbox checkbox-xs"
+            aria-label={`select ${u.username}`}
+            checked={checked.has(u.id)}
+            onChange={() => toggleChecked(u.id)}
+          />
+        </span>
+      ),
+      className: 'w-10',
+    },
+    { header: 'Username', cell: (u) => <span className="font-medium">{u.username}</span> },
+    { header: 'Source', cell: (u) => u.source },
+    { header: 'Display name', cell: (u) => u.displayName ?? '—' },
+    {
+      header: 'Status',
+      cell: (u) => (
+        <>
+          <span className={`badge badge-sm ${u.status === 'active' ? 'badge-success' : 'badge-ghost'}`}>{u.status}</span>
+          {u.source === 'ad' && u.adEnabled === false && (
+            <span className="badge badge-error badge-sm ml-1">disabled in AD</span>
+          )}
+        </>
+      ),
+    },
+  ];
+
   return (
-    <section className="flex flex-col gap-4">
-      <h2 className="text-xl font-bold">
-        Users <span className="meta font-normal">{totalCount} total</span>
-      </h2>
+    <section className="flex flex-col gap-6">
+      <PageHeader
+        title="Users"
+        desc="Directory identities — grants, bundles, namespaces and effective permissions per user."
+        actions={<span className="meta">{totalCount} total</span>}
+      />
       {error && (
         <p className="error" role="alert">
           {error} <button className="btn btn-ghost btn-xs" onClick={() => setError(null)}>×</button>
@@ -514,64 +558,29 @@ export function UsersPage() {
           </div>
         </form>
       )}
-      <div className="overflow-x-auto rounded-box border border-base-300 bg-base-100">
-        <table className="table table-sm">
-          <thead>
-            <tr>
-              <th>
-                <input
-                  type="checkbox"
-                  className="checkbox checkbox-xs"
-                  aria-label="select all on page"
-                  checked={allOnPageChecked}
-                  onChange={toggleAllOnPage}
-                />
-              </th>
-              <th>Username</th>
-              <th>Source</th>
-              <th>Display name</th>
-              <th>Status</th>
-            </tr>
-          </thead>
-          <tbody>
-            {users.map((u) => (
-              <tr key={u.id} className={selected?.id === u.id ? 'bg-primary/10 hover' : 'hover'} onClick={() => void openUser(u.id)}>
-                <td onClick={(e) => e.stopPropagation()}>
-                  <input
-                    type="checkbox"
-                    className="checkbox checkbox-xs"
-                    aria-label={`select ${u.username}`}
-                    checked={checked.has(u.id)}
-                    onChange={() => toggleChecked(u.id)}
-                  />
-                </td>
-                <td className="font-medium">{u.username}</td>
-                <td>{u.source}</td>
-                <td>{u.displayName ?? '—'}</td>
-                <td>
-                  <span className={`badge badge-sm ${u.status === 'active' ? 'badge-success' : 'badge-ghost'}`}>{u.status}</span>
-                  {u.source === 'ad' && u.adEnabled === false && (
-                    <span className="badge badge-error badge-sm ml-1">disabled in AD</span>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      {users.length === 0 && <p className="meta">{search ? `no users match "${search}"` : 'no users'}</p>}
-
-      <div className="join" role="navigation" aria-label="users pagination">
-        <button className="join-item btn btn-sm" disabled={page <= 1} onClick={() => void load({ page: page - 1 })}>
-          « prev
-        </button>
-        <button className="join-item btn btn-sm btn-disabled">
-          page {page} / {pageCount}
-        </button>
-        <button className="join-item btn btn-sm" disabled={page >= pageCount} onClick={() => void load({ page: page + 1 })}>
-          next »
-        </button>
-      </div>
+      <DataTable
+        columns={userColumns}
+        rows={users}
+        rowKey={(u) => u.id}
+        rowClassName={(u) => (selected?.id === u.id ? 'bg-primary/10 cursor-pointer' : 'cursor-pointer')}
+        onRowClick={(u) => void openUser(u.id)}
+        error={error}
+        emptyTitle={search ? `no users match "${search}"` : 'no users'}
+        footer={
+          <div className="join" role="navigation" aria-label="users pagination">
+            <button className="join-item btn btn-sm" disabled={page <= 1} onClick={() => void load({ page: page - 1 })}>
+              « prev
+            </button>
+            <button className="join-item btn btn-sm btn-disabled">
+              page {page} / {pageCount}
+            </button>
+            <button className="join-item btn btn-sm" disabled={page >= pageCount} onClick={() => void load({ page: page + 1 })}>
+              next »
+            </button>
+          </div>
+        }
+        aria-label="users"
+      />
 
       {selected && (
         <div className="card bg-base-100 shadow-sm">

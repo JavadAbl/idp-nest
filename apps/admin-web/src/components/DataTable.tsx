@@ -13,8 +13,9 @@ import { EmptyState } from './EmptyState.js';
  */
 
 export interface Column<Row> {
-  /** header cell text; `null` renders an empty header (action columns) */
-  header: string | null;
+  /** header cell content; `null` renders an empty header (action columns);
+   *  ReactNode for interactive headers (the Users select-all checkbox) */
+  header: ReactNode;
   /** content for each body cell */
   cell: (row: Row, index: number) => ReactNode;
   /** th/td className for alignment or density tweaks */
