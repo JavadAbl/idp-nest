@@ -17,6 +17,7 @@ import {
 import { api, type CatalogService } from '../../api/client.js';
 import { useToast } from '../../components/Toasts.js';
 import { Modal } from '../../components/Modal.js';
+import { PageHeader } from '../../components/PageHeader.js';
 import { ClaimBuilderDialog } from './ClaimBuilderDialog.js';
 
 /**
@@ -181,23 +182,17 @@ export function CatalogPage() {
   }
 
   return (
-    <section className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="flex items-center gap-2 text-xl font-bold">
-            <Boxes className="size-5 text-primary" aria-hidden />
-            Claim catalog
-          </h2>
-          <p className="meta">
-            {plural(totals.services, 'service')} · {plural(totals.controllers, 'controller')} ·{' '}
-            {plural(totals.actions, 'action')} — every row here is grantable
-          </p>
-        </div>
-        <button className="btn btn-primary btn-sm" onClick={() => openBuilder()}>
-          <Plus className="size-4" aria-hidden />
-          Add claims
-        </button>
-      </div>
+    <section className="flex flex-col gap-6">
+      <PageHeader
+        title="Claim catalog"
+        desc={`${plural(totals.services, 'service')} · ${plural(totals.controllers, 'controller')} · ${plural(totals.actions, 'action')} — every row here is grantable`}
+        actions={
+          <button className="btn btn-primary btn-sm" onClick={() => openBuilder()}>
+            <Plus className="size-4" aria-hidden />
+            Add claims
+          </button>
+        }
+      />
 
       {error && (
         <div className="alert alert-error py-2 text-sm" role="alert">
