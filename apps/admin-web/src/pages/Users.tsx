@@ -389,7 +389,7 @@ export function UsersPage() {
   ];
 
   return (
-    <section className="flex flex-col gap-4">
+    <section className="flex flex-col gap-3">
       <PageHeader
         title="Users"
         filters={

@@ -223,7 +223,7 @@ export function ClientsPage() {
   ];
 
   return (
-    <section className="flex flex-col gap-4">
+    <section className="flex flex-col gap-3">
       <PageHeader
         title="Clients"
         filters={<Chip size="small" variant="outlined" label={`${clients.length} registered`} />}

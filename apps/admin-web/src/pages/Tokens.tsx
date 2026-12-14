@@ -122,7 +122,7 @@ export function TokensPage() {
   }
 
   return (
-    <section className="flex flex-col gap-4">
+    <section className="flex flex-col gap-3">
       <PageHeader title="Tokens" />
       {error && (
         <p className="error" role="alert">

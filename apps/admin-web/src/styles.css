@@ -77,10 +77,11 @@
 
 /* Topbar: sticky chrome bar between sidebar and content. */
 
-/* ── Page header: name + primary actions + grid filters on one strip.
-   No top margin — the header hugs the topbar; the section gap below
-   (page section's gap-4) is the only breathing room it gets. */
-.page-header { @apply flex flex-wrap items-center justify-between gap-3 pb-4; }
+/* ── Page header: name + primary actions + grid filters on one strip,
+   divided from the page body by a hairline. No top margin — the header
+   hugs the shell top; the section gap below (page section's gap-3) is
+   the only breathing room it gets. */
+.page-header { @apply flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-base-300/60; }
 .page-header h2 { @apply text-xl font-semibold tracking-tight; }
 .page-header .page-filters { @apply flex flex-wrap items-center gap-2; }
 .page-header .page-actions { @apply flex flex-wrap items-center gap-2; }
