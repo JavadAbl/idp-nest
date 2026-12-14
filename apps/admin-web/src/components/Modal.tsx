@@ -85,7 +85,10 @@ export function Modal({
             <X className="size-4" aria-hidden />
           </button>
         </header>
-        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5 py-4">{children}</div>
+        {/* min-h keeps tabbed dialogs from collapsing/jumping when a sparse
+            tab (e.g. a short Overview) follows a dense one (the claim tree);
+            every current consumer is a multi-tab or table dialog. */}
+        <div className="flex min-h-64 flex-1 flex-col gap-3 overflow-y-auto px-5 py-4">{children}</div>
         {footer && (
           <footer className="form-actions px-5">{footer}</footer>
         )}

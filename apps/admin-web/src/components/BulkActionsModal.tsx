@@ -100,67 +100,71 @@ export function BulkActionsModal({
       onClose={onClose}
     >
       <Tabs
-        tabs={[
-          { key: 'claims', label: 'Grant claims' },
-          { key: 'bundles', label: 'Assign bundles' },
-        ]}
         active={tab}
         onChange={setTab}
-      />
-
-      {tab === 'claims' && (
-        <div className="flex flex-col gap-3">
-          <ClaimTreePicker
-            label="Claim keys"
-            help="every checked key is granted to all selected users — service/controller rows are wildcards"
-            selected={bulkKeys}
-            onChange={setBulkKeys}
-          />
-          <div className="flex justify-end border-t border-base-200 pt-3">
-            <button
-              className="btn btn-primary btn-sm gap-2"
-              disabled={busy || bulkKeys.length === 0}
-              onClick={() => void bulkGrant()}
-            >
-              <CheckSquare className="size-4" aria-hidden />
-              Grant to selected
-            </button>
-          </div>
-        </div>
-      )}
-
-      {tab === 'bundles' && (
-        <div className="flex flex-col gap-3">
-          <p className="hint">
-            a bundle's keys union with each user's direct grants at mint time; users must hold every
-            namespace the bundle draws from — skips are reported per user
-          </p>
-          {allBundles === null ? (
-            <div className="flex justify-center py-8" aria-label="loading">
-              <span className="loading loading-spinner" />
-            </div>
-          ) : allBundles.length === 0 ? (
-            <p className="hint">no bundles defined yet — create one on the Bundles page</p>
-          ) : (
-            <div className="flex flex-col gap-2">
-              {allBundles.map((b) => (
-                <div key={b.id} className="flex items-center justify-between gap-3 rounded-lg border border-base-200 bg-base-100 px-3 py-2">
-                  <div className="min-w-0">
-                    <p className="text-sm font-medium">{b.name}</p>
-                    <p className="hint truncate">
-                      {b.claims.join(' · ')}{b.description ? ` — ${b.description}` : ''}
-                    </p>
-                  </div>
-                  <button className="btn btn-outline btn-sm shrink-0 gap-2" disabled={busy} onClick={() => void bulkAssign(b)}>
-                    <PackagePlus className="size-4" aria-hidden />
-                    Assign
+        tabs={[
+          {
+            key: 'claims',
+            label: 'Grant claims',
+            content: (
+              <div className="flex flex-col gap-3">
+                <ClaimTreePicker
+                  label="Claim keys"
+                  help="every checked key is granted to all selected users — service/controller rows are wildcards"
+                  selected={bulkKeys}
+                  onChange={setBulkKeys}
+                />
+                <div className="flex justify-end border-t border-base-200 pt-3">
+                  <button
+                    className="btn btn-primary btn-sm gap-2"
+                    disabled={busy || bulkKeys.length === 0}
+                    onClick={() => void bulkGrant()}
+                  >
+                    <CheckSquare className="size-4" aria-hidden />
+                    Grant to selected
                   </button>
                 </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
+              </div>
+            ),
+          },
+          {
+            key: 'bundles',
+            label: 'Assign bundles',
+            content: (
+              <div className="flex flex-col gap-3">
+                <p className="hint">
+                  a bundle's keys union with each user's direct grants at mint time; users must hold every
+                  namespace the bundle draws from — skips are reported per user
+                </p>
+                {allBundles === null ? (
+                  <div className="flex justify-center py-8" aria-label="loading">
+                    <span className="loading loading-spinner" />
+                  </div>
+                ) : allBundles.length === 0 ? (
+                  <p className="hint">no bundles defined yet — create one on the Bundles page</p>
+                ) : (
+                  <div className="flex flex-col gap-2">
+                    {allBundles.map((b) => (
+                      <div key={b.id} className="flex items-center justify-between gap-3 rounded-lg border border-base-200 bg-base-100 px-3 py-2">
+                        <div className="min-w-0">
+                          <p className="text-sm font-medium">{b.name}</p>
+                          <p className="hint truncate">
+                            {b.claims.join(' · ')}{b.description ? ` — ${b.description}` : ''}
+                          </p>
+                        </div>
+                        <button className="btn btn-outline btn-sm shrink-0 gap-2" disabled={busy} onClick={() => void bulkAssign(b)}>
+                          <PackagePlus className="size-4" aria-hidden />
+                          Assign
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ),
+          },
+        ]}
+      />
     </Modal>
   );
 }
