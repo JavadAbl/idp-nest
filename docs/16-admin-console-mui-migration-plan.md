@@ -2,7 +2,7 @@
 
 Planning doc, branch `feature/admin-console-mui-redesign`, forked from `feature/admin-console-ui-redesign` at `aa01c0a` (2026-12-14). Target: replace **daisyUI 5** (on Tailwind CSS 4) with **Material UI (MUI v9 + Emotion)** as the component/design system for `apps/admin-web`, keeping the API layer, the claim-gated navigation semantics, the shared component architecture from docs/15, and the existing test contracts intact.
 
-> **Status: PLANNED (2026-12-14)** — nothing implemented yet. This doc is the execution contract; phases land per the commit sequence in §7, each with the admin-web suite green.
+> **Status: COMPLETE (2026-12-14)** — all 12 phases landed on the branch, one commit per phase (`393287b` → `8d29b4f` and the phase-9 fixup `f57e7aa`), every phase with the full admin-web suite green (105/105, up from the 105/105 baseline after the plan's two approved test rewrites in ledger §4), `tsc` clean and `vite build` clean. daisyUI is fully removed (no `@plugin`, dependency uninstalled, zero daisy component classes in any `className`); the handful of ex-daisy classes the markup still references (`.kbd`, `.badge`, `details.collapse`, `.label-text`, `.alert` bases for `.error`/`.ok`/`.toast-*`) are hand-ported as plain CSS riding the bridged MUI palette vars. Phase-by-phase table in docs/10.
 
 ## 1. Where the console stands today (measured, not estimated)
 

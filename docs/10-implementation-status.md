@@ -450,3 +450,37 @@ new tests cover DataTable + Dashboard).
 Verification per phase: `npm test` (vitest, 102/102), `npm run build`
 (tsc + vite, clean), `npm run lint` (oxlint, 0 warnings). No changes under
 `src/api/` — presentation-only, per the plan's non-goals.
+
+
+## Admin console MUI migration (branch `feature/admin-console-mui-redesign`, 2026-12-14)
+
+Status: **all phases complete**, per the plan in
+[16-admin-console-mui-migration-plan.md](./16-admin-console-mui-migration-plan.md).
+Forked from the docs/15 branch at `aa01c0a`; shipped as one commit per
+phase; every phase landed with the full admin-web suite green (105/105 —
+the same count as the fork point after the plan's two approved test
+rewrites), `tsc` clean, `vite build` clean. daisyUI removed entirely by
+the final phase; no daisy component class remains in the markup.
+
+| Phase | Commit | What shipped |
+| --- | --- | --- |
+| 0 — foundation | `393287b` | MUI 9.6 + Emotion installed; `theme.tsx` with the palette captured programmatically from daisyUI's own oklch theme files (light/dark), CSS-variables mode + color schemes + CssBaseline; Tailwind `@theme inline` bridge maps the semantic color utilities onto `--mui-palette-*`; provider mounted inside `App` so the 13 test files stay provider-free; `matchMedia` stub for jsdom. |
+| 1 — atoms | `22942f1` | `StatusBadge` on MUI Chip (tone map → palette colors); toast dismiss on IconButton. EmptyState/PageHeader left as pure-Tailwind markup (no daisy coupling). |
+| 2 — login | `766410d` | Login page on Paper/TextField/Button/CircularProgress (h1 name + error role=alert contracts kept); dead `Form.tsx` deleted — pages always assembled `.field` markup directly. |
+| 3 — modal + toast a11y | `785351b` | `Modal` rewritten on MUI Dialog (role=dialog, focus trap, Escape, scroll lock — hand-rolled equivalents deleted). Found and fixed: MUI's modal manager aria-hides every body sibling while a dialog is open, blinding the toast layer; the layer now portals into a `<slot>` element (on W3C's cannot-hide list, which MUI's own exemption logic skips). |
+| 4 — table + security | `f3e894d` | `DataTable` on MUI Table (semantic roles, `rowClassName` passthrough → `alert-row`, sticky header, footer slot); Security page converted (Select/TextField/Chip/Button). Ledger §4 #1: the 3 `selectOptions` sites rewritten to open-listbox + click-option. |
+| 5 — tabs + topbar | `efde4c0` | `Tabs` on MUI Tabs/Tab — the daisyUI immediate-sibling-selector hack deleted; Topbar: dark mode on `useColorScheme` (same localStorage key `idp-admin-theme`), account menu on Menu, toggle tooltip. |
+| 6 — shell | `844b456` | daisyUI checkbox-hack drawer → MUI Drawer (permanent ≥ lg, temporary + backdrop below); Sidebar nav on MUI List (claim gating byte-identical); hamburger in Topbar. |
+| 7 — tokens/sessions/scopes | `c6811d3` | Three pages on Paper/TextField/Button/Chip; TTL aria-labels (`…duration in minutes`) kept verbatim; Sessions' in-modal table on MUI Table. |
+| 8 — clients | `3015a2f` | Secret reveal on Alert (role=alertdialog 'client secret' contract kept); trusted toggle on Switch with `slotProps input role=checkbox` (state-describing label + checkbox role preserved for tests); badges → Chip. |
+| 9 — catalog + pickers | `3116a6a` + `f57e7aa` | Catalog surroundings converted; `<details>/<summary>` tree KEPT (disclosure semantics are the test contract) with hand-ported CSS in phase 11; ClaimBuilderDialog selects; NamespacePicker; ClaimTreePicker checkboxes — aria-labels moved into the input slot. Ledger §4 #2: combobox `selectOptions` sites rewritten. Fixup: staged-keys badges keep the plain remove-button markup (Chip's built-in delete icon doesn't expose the `remove <key>` accessible name). |
+| 10 — users | `b4ece17` | Users toolbar/table chrome/create form; UserDetailModal (facts, namespace toggles, bundle rows, grants, effective table on MUI Table; svc: tooltip rides the label span so title assertions hold); BulkActionsModal. |
+| 11 — daisyUI removal | `8d29b4f` | Last unconverted page (Bundles) moved to MUI; `@plugin 'daisyui'` deleted from styles.css; the ex-daisy classes still referenced (`.kbd`, `.badge`+tones, `details.collapse` with arrow, `.label-text`, `.alert` bases behind `.error`/`.ok`/`.toast-*`) hand-ported as plain CSS over the bridged MUI vars (scheme-aware); `daisyui` devDependency uninstalled. Built CSS verified: ported rules present, zero daisy remnants. |
+
+Verification per phase: `npm test` (vitest, 105/105), `npx tsc -b` clean,
+`vite build` clean; phase 11 additionally verified the built stylesheet
+contains the ported rules and none of the removed plugin's. No changes
+under `src/api/` — presentation-only, per the plan's non-goals. The two
+test rewrites were the plan's pre-approved ledger items (§4 #1 select
+options, #2 combobox+option-list assertions), not silent drift: every
+other test file passes byte-identical.

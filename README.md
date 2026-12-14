@@ -27,6 +27,7 @@ All planning and design material lives in [`docs/`](./docs):
 | [12 — Deploy Runbook](./docs/12-deploy-runbook.md) | docker-compose stack, first boot, verification checklist |
 | [13 — Running the Stack](./docs/13-running-the-stack.md) | Dev & prod: backend, frontend, demo — commands, env, credentials |
 | [15 — Admin Console UI Redesign Plan](./docs/15-admin-console-ui-redesign-plan.md) | Pro admin dashboard redesign: goals, component architecture, per-page conversion plan |
+| [16 — Admin Console MUI Migration Plan](./docs/16-admin-console-mui-migration-plan.md) | daisyUI → MUI v9 migration: palette capture, Tailwind var bridge, per-phase component/page conversions |
 
 ## Stack
 
