@@ -100,7 +100,7 @@ function Console({ sub, claims, logout }: { sub: string; claims: string[]; logou
       >
         {sidebar}
       </MuiDrawer>
-      <Box component="main" className="page flex-1 min-w-0" sx={{ p: { xs: 2, lg: 3 } }}>
+      <Box component="main" className="page flex-1 min-w-0" sx={{ p: { xs: 2, lg: 3 }, pt: { xs: 2, lg: 2 } }}>
         {/* Mobile-only hamburger (sidebar is permanent on lg+). */}
         <Box sx={{ display: { xs: 'flex', lg: 'none' }, alignItems: 'center', mb: 1 }}>
           <IconButton aria-label="open navigation" onClick={() => setNavOpen(true)} size="small">

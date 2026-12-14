@@ -66,9 +66,10 @@
 /* Numeric columns (IDs, counts, timestamps): align the digits. */
 .tnum { font-variant-numeric: tabular-nums; }
 
-/* Layout: main content region — one max-width for readability on wide
-   screens, applied by the shell (App.tsx). */
-.page { @apply mx-auto w-full max-w-7xl; }
+/* Layout: main content region — full width of the main pane (the old
+   mx-auto/max-w-7xl readability column is what left a large left/right
+   margin around the page headers). */
+.page { @apply w-full; }
 
 /* ── Shell (docs/15 §3): sidebar (topbar removed with the breadcrumbs) ── */
 /* Sidebar: neutral surface so it reads as chrome, not content. */
