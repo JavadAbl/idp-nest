@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { Box, Button, CircularProgress, Paper, TextField, Typography } from '@mui/material';
 import { useAuth } from '../auth/AuthContext.js';
 
 /**
@@ -6,6 +7,8 @@ import { useAuth } from '../auth/AuthContext.js';
  * Bearer. The admin is an env-defined identity on the IdP
  * (IDP_ADMIN_USERNAME / IDP_ADMIN_PASSWORD), independent of local and AD
  * users: no SSO/OIDC login, no DB user row, works in every environment.
+ * MUI conversion docs/16 phase 2; the h1 accessible name and the error
+ * role=alert are pinned by App.test.
  */
 export function LoginPage() {
   const { login } = useAuth();
@@ -28,40 +31,49 @@ export function LoginPage() {
   }
 
   return (
-    <div className="min-h-screen grid place-items-center bg-neutral">
-      <form className="card w-90 max-w-[90vw] bg-base-100 shadow-xl" onSubmit={submit}>
-        <div className="card-body gap-4">
-          <h1 className="card-title text-xl">IdP Admin Console</h1>
-          {error && <p className="error" role="alert">{error}</p>}
-          <label className="form-control w-full">
-            <div className="label pb-1"><span className="label-text">Username</span></div>
-            <input
-              className="input input-bordered w-full"
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              autoComplete="username"
-              required
-            />
-          </label>
-          <label className="form-control w-full">
-            <div className="label pb-1"><span className="label-text">Password</span></div>
-            <input
-              className="input input-bordered w-full"
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              autoComplete="current-password"
-              required
-            />
-          </label>
-          <button className="btn btn-primary" disabled={busy}>
-            {busy ? <span className="loading loading-spinner loading-sm" /> : 'Sign in'}
-          </button>
-          <p className="hint text-center">
-            the IdP admin is configured in the IdP's .env — not a local or AD user
-          </p>
-        </div>
-      </form>
-    </div>
+    <Box className="grid min-h-screen place-items-center bg-neutral text-neutral-content">
+      <Paper
+        component="form"
+        className="w-90 max-w-[90vw]"
+        onSubmit={submit}
+        sx={{ borderRadius: '10px', p: 4, display: 'flex', flexDirection: 'column', gap: 2 }}
+      >
+        <Typography variant="h5" component="h1" sx={{ fontWeight: 700 }}>
+          IdP Admin Console
+        </Typography>
+        {error && <p className="error" role="alert">{error}</p>}
+        <TextField
+          label="Username"
+          value={username}
+          onChange={(e) => setUsername(e.target.value)}
+          autoComplete="username"
+          required
+          size="small"
+          fullWidth
+        />
+        <TextField
+          label="Password"
+          type="password"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          autoComplete="current-password"
+          required
+          size="small"
+          fullWidth
+        />
+        <Button
+          type="submit"
+          variant="contained"
+          color="primary"
+          disabled={busy}
+          startIcon={busy ? <CircularProgress size={16} color="inherit" /> : null}
+        >
+          Sign in
+        </Button>
+        <p className="hint text-center">
+          the IdP admin is configured in the IdP's .env — not a local or AD user
+        </p>
+      </Paper>
+    </Box>
   );
 }
