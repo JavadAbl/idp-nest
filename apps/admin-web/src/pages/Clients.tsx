@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, type ClientSecretView, type OidcClientView, type ScopeView } from '../api/client.js';
 import { useToast } from '../components/Toasts.js';
+import { PageHeader } from '../components/PageHeader.js';
+import { DataTable, type Column } from '../components/DataTable.js';
 
 /**
  * Clients: register relying services and manage their credentials —
@@ -174,11 +176,57 @@ export function ClientsPage() {
   const createIncomplete =
     !form.clientId.trim() || form.clientId.trim().length < 3 || !form.clientName.trim() || !form.serviceNamespace.trim() || !form.redirectUris.trim();
 
+  const clientColumns: Column<OidcClientView>[] = [
+    { header: 'Client id', cell: (c) => <code className="kbd kbd-sm">{c.clientId}</code> },
+    { header: 'Name', cell: (c) => c.clientName },
+    {
+      header: 'Namespace',
+      cell: (c) => (
+        <>
+          <code className="kbd kbd-sm">{c.serviceNamespace}</code>
+          {c.trusted && <span className="badge badge-warning badge-sm ml-1" title="trusted — may set its related users' claims via the /svc API">trusted</span>}
+        </>
+      ),
+    },
+    {
+      header: 'Scopes',
+      cell: (c) => (
+        <div className="flex max-w-56 flex-wrap gap-1">
+          {c.scopeNames.length > 0
+            ? c.scopeNames.map((n) => (
+                <span
+                  key={n}
+                  className="badge badge-success badge-sm"
+                  title={scopes.find((s) => s.name === n)?.services.join(', ') ?? ''}
+                >
+                  {n}
+                </span>
+              ))
+            : <span className="badge badge-ghost badge-sm" title="no widening — own namespace claims only">none</span>}
+        </div>
+      ),
+    },
+    { header: 'Redirect URIs', cell: (c) => <span className="hint break-all">{c.redirectUris.join(', ')}</span>, className: 'max-w-64' },
+    { header: 'Created', cell: (c) => <span className="hint">{new Date(c.createdAt).toLocaleDateString()}</span>, className: 'whitespace-nowrap' },
+    {
+      header: null,
+      cell: (c) => (
+        <div className="flex justify-end gap-1">
+          <button className="btn btn-ghost btn-xs" onClick={() => openEdit(c)}>edit</button>
+          <button className="btn btn-ghost btn-xs text-error" disabled={busy} onClick={() => void rotate(c.id, c.clientId)}>rotate secret</button>
+        </div>
+      ),
+      className: 'text-right',
+    },
+  ];
+
   return (
-    <section className="flex flex-col gap-4">
-      <h2 className="text-xl font-bold">
-        Clients <span className="meta font-normal">{clients.length} registered</span>
-      </h2>
+    <section className="flex flex-col gap-6">
+      <PageHeader
+        title="Clients"
+        desc="Relying services and their credentials — secrets are shown exactly once, the same UX as GitHub PATs."
+        actions={<span className="meta">{clients.length} registered</span>}
+      />
 
       {secret && (
         <div className="alert alert-warning shadow-sm" role="alertdialog" aria-label="client secret">
@@ -268,57 +316,13 @@ export function ClientsPage() {
         </form>
       )}
 
-      <div className="overflow-x-auto rounded-box border border-base-300 bg-base-100">
-        <table className="table table-sm">
-          <thead>
-            <tr>
-              <th>Client id</th>
-              <th>Name</th>
-              <th>Namespace</th>
-              <th>Scopes</th>
-              <th>Redirect URIs</th>
-              <th>Created</th>
-              <th></th>
-            </tr>
-          </thead>
-          <tbody>
-            {clients.map((c) => (
-              <tr key={c.id} className="hover">
-                <td><code className="kbd kbd-sm">{c.clientId}</code></td>
-                <td>{c.clientName}</td>
-                <td>
-                  <code className="kbd kbd-sm">{c.serviceNamespace}</code>
-                  {c.trusted && <span className="badge badge-warning badge-sm ml-1" title="trusted — may set its related users' claims via the /svc API">trusted</span>}
-                </td>
-                <td>
-                  <div className="flex max-w-56 flex-wrap gap-1">
-                    {c.scopeNames.length > 0
-                      ? c.scopeNames.map((n) => (
-                          <span
-                            key={n}
-                            className="badge badge-success badge-sm"
-                            title={scopes.find((s) => s.name === n)?.services.join(', ') ?? ''}
-                          >
-                            {n}
-                          </span>
-                        ))
-                      : <span className="badge badge-ghost badge-sm" title="no widening — own namespace claims only">none</span>}
-                  </div>
-                </td>
-                <td className="max-w-64"><span className="hint break-all">{c.redirectUris.join(', ')}</span></td>
-                <td><span className="hint">{new Date(c.createdAt).toLocaleDateString()}</span></td>
-                <td>
-                  <div className="flex gap-1">
-                    <button className="btn btn-ghost btn-xs" onClick={() => openEdit(c)}>edit</button>
-                    <button className="btn btn-ghost btn-xs text-error" disabled={busy} onClick={() => void rotate(c.id, c.clientId)}>rotate secret</button>
-                  </div>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      {clients.length === 0 && <p className="meta">no clients registered — register one to let a service authenticate</p>}
+      <DataTable
+        columns={clientColumns}
+        rows={clients}
+        rowKey={(c) => c.id}
+        emptyTitle="no clients registered — register one to let a service authenticate"
+        aria-label="oidc clients"
+      />
 
       {editing && (
         <div className="form-card">

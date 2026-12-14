@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, type BundleView, type AdminUser } from '../api/client.js';
 import { useToast } from '../components/Toasts.js';
 import { ClaimTreePicker } from '../components/ClaimTreePicker.js';
+import { PageHeader } from '../components/PageHeader.js';
+import { DataTable, type Column } from '../components/DataTable.js';
 
 /**
  * Claim bundles (docs/04): named, reusable collections of claim keys.
@@ -176,11 +178,44 @@ export function BundlesPage() {
   const visibleUsers = assignUsers.filter((u) =>
     u.username.toLowerCase().includes(assignSearch.toLowerCase()));
 
+  const bundleColumns: Column<BundleView>[] = [
+    { header: 'Bundle', cell: (b) => <code className="kbd kbd-sm">{b.name}</code> },
+    {
+      header: 'Claims',
+      cell: (b) => (
+        <span className="flex max-w-md flex-wrap gap-1">
+          {b.claims.map((k) => <span key={k} className="badge badge-primary badge-sm font-mono">{k}</span>)}
+        </span>
+      ),
+    },
+    {
+      header: 'Holders',
+      cell: (b) =>
+        b.userCount > 0
+          ? <span className="hint">{b.userCount} user(s)</span>
+          : <span className="hint opacity-50">none</span>,
+    },
+    { header: 'Description', cell: (b) => <span className="hint">{b.description ?? '—'}</span> },
+    {
+      header: null,
+      cell: (b) => (
+        <div className="flex justify-end gap-1">
+          <button className="btn btn-ghost btn-xs" onClick={() => { setEditing(b); setEditForm({ name: b.name, description: b.description ?? '', claims: b.claims }); }}>edit</button>
+          <button className="btn btn-ghost btn-xs" disabled={busy} onClick={() => void openAssign(b)}>assign</button>
+          <button className="btn btn-ghost btn-xs text-error" disabled={busy} onClick={() => void remove(b)}>delete</button>
+        </div>
+      ),
+      className: 'text-right',
+    },
+  ];
+
   return (
-    <section className="flex flex-col gap-4">
-      <h2 className="text-xl font-bold">
-        Claim bundles <span className="meta font-normal">{bundles.length} defined</span>
-      </h2>
+    <section className="flex flex-col gap-6">
+      <PageHeader
+        title="Claim bundles"
+        desc="Named, reusable collections of claim keys — assign once to many users instead of granting each claim per user."
+        actions={<span className="meta">{bundles.length} defined</span>}
+      />
 
       {error && (
         <p className="error" role="alert">
@@ -235,43 +270,13 @@ export function BundlesPage() {
         </form>
       )}
 
-      <div className="overflow-x-auto rounded-box border border-base-300 bg-base-100">
-        <table className="table table-sm">
-          <thead>
-            <tr>
-              <th>Bundle</th>
-              <th>Claims</th>
-              <th>Holders</th>
-              <th>Description</th>
-              <th></th>
-            </tr>
-          </thead>
-          <tbody>
-            {bundles.map((b) => (
-              <tr key={b.id} className="hover">
-                <td><code className="kbd kbd-sm">{b.name}</code></td>
-                <td className="flex flex-wrap gap-1 max-w-md">
-                  {b.claims.map((k) => <span key={k} className="badge badge-primary badge-sm font-mono">{k}</span>)}
-                </td>
-                <td>
-                  {b.userCount > 0
-                    ? <span className="hint">{b.userCount} user(s)</span>
-                    : <span className="hint opacity-50">none</span>}
-                </td>
-                <td><span className="hint">{b.description ?? '—'}</span></td>
-                <td>
-                  <div className="flex gap-1">
-                        <button className="btn btn-ghost btn-xs" onClick={() => { setEditing(b); setEditForm({ name: b.name, description: b.description ?? '', claims: b.claims }); }}>edit</button>
-                    <button className="btn btn-ghost btn-xs" disabled={busy} onClick={() => void openAssign(b)}>assign</button>
-                    <button className="btn btn-ghost btn-xs text-error" disabled={busy} onClick={() => void remove(b)}>delete</button>
-                  </div>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      {bundles.length === 0 && <p className="meta">no bundles — create one, then assign it to users from this page or the Users page</p>}
+      <DataTable
+        columns={bundleColumns}
+        rows={bundles}
+        rowKey={(b) => b.id}
+        emptyTitle="no bundles — create one, then assign it to users from this page or the Users page"
+        aria-label="claim bundles"
+      />
 
       {editing && (
         <div className="form-card">
