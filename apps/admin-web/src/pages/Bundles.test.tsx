@@ -69,6 +69,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   apiMock.bundles.mockResolvedValue([EDITOR]);
   apiMock.catalog.mockResolvedValue(CATALOG);
+  apiMock.userBundles.mockResolvedValue([]); // the assign drawer's holder probe
 });
 
 describe('BundlesPage', () => {
@@ -179,15 +180,18 @@ describe('BundlesPage', () => {
     );
   });
 
-  it('deletes a bundle after confirm', async () => {
-    vi.stubGlobal('confirm', vi.fn(() => true));
+  it('deletes a bundle after a confirm modal that states the holder impact', async () => {
     apiMock.deleteBundle.mockResolvedValue(undefined);
     renderPage();
     await screen.findByText('HR editor role');
 
     await userEvent.click(screen.getAllByRole('button', { name: 'delete' })[0]);
+    // the confirm modal states what deleting costs before the API fires
+    expect(await screen.findByRole('dialog')).toHaveTextContent(/3 users hold/);
+    expect(apiMock.deleteBundle).not.toHaveBeenCalled();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Delete bundle' }));
     await waitFor(() => expect(apiMock.deleteBundle).toHaveBeenCalledWith('bundle-1'));
-    vi.unstubAllGlobals();
   });
 
   it('assigns a bundle to a user from the assign drawer', async () => {
@@ -222,5 +226,49 @@ describe('BundlesPage', () => {
     });
     await userEvent.click(removeBtn);
     await waitFor(() => expect(apiMock.unassignBundle).toHaveBeenCalledWith('bundle-1', 'user-1'));
+  });
+
+  it('probes existing holders on open — a holder row offers remove, not assign', async () => {
+    apiMock.users.mockResolvedValue({ items: USERS, totalCount: 2, page: 1, pageSize: 100 });
+    // jdoe already holds the bundle (assigned elsewhere): the probe sees it
+    apiMock.userBundles.mockImplementation((userId: string) =>
+      userId === 'user-1'
+        ? Promise.resolve([{ id: 'bundle-1', name: 'hr-editor', claims: [...EDITOR.claims] }])
+        : Promise.resolve([]));
+    renderPage();
+    await screen.findByText('HR editor role');
+
+    await userEvent.click(screen.getAllByRole('button', { name: 'assign' })[0]);
+    await waitFor(() => expect(apiMock.userBundles).toHaveBeenCalledWith('user-1'));
+    await waitFor(() => expect(apiMock.userBundles).toHaveBeenCalledWith('user-2'));
+    // holder row offers remove straight away, no assign dead-end
+    const jdoeRow = (await screen.findByText('jdoe')).closest('tr')!;
+    await waitFor(() => {
+      expect(within(jdoeRow).queryByRole('button', { name: 'remove' })).toBeTruthy();
+      expect(within(jdoeRow).queryByRole('button', { name: 'assign' })).toBeNull();
+    });
+    // a fresh search reload must not resurrect the removed state (probed set)
+    await userEvent.click(within(jdoeRow).getByRole('button', { name: 'remove' }));
+    apiMock.unassignBundle.mockResolvedValue(undefined);
+    await waitFor(() => expect(apiMock.unassignBundle).toHaveBeenCalledWith('bundle-1', 'user-1'));
+    await waitFor(() => {
+      expect(within(jdoeRow).queryByRole('button', { name: 'assign' })).toBeTruthy();
+    });
+  });
+
+  it('searches server-side: the query travels to api.users, results reload', async () => {
+    apiMock.users.mockResolvedValue({ items: [USERS[0]], totalCount: 1, page: 1, pageSize: 100 });
+    renderPage();
+    await screen.findByText('HR editor role');
+
+    await userEvent.click(screen.getAllByRole('button', { name: 'assign' })[0]);
+    await screen.findByText('jdoe');
+    await userEvent.type(screen.getByLabelText('search users'), 'jdo');
+    await waitFor(() =>
+      expect(apiMock.users).toHaveBeenCalledWith(expect.objectContaining({ search: 'jdo', pageSize: 100 })),
+    );
+    // the reloaded list is what renders
+    expect(await screen.findByText('jdoe')).toBeInTheDocument();
+    expect(screen.queryByText('admin')).not.toBeInTheDocument();
   });
 });

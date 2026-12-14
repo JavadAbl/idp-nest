@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
+import { Search, TriangleAlert } from 'lucide-react';
 import { api, type BundleView, type AdminUser } from '../api/client.js';
 import { useToast } from '../components/Toasts.js';
 import { ClaimTreePicker } from '../components/ClaimTreePicker.js';
 import { PageHeader } from '../components/PageHeader.js';
 import { DataTable, type Column } from '../components/DataTable.js';
+import { Modal } from '../components/Modal.js';
 
 /**
  * Claim bundles (docs/04): named, reusable collections of claim keys.
@@ -16,6 +18,9 @@ import { DataTable, type Column } from '../components/DataTable.js';
  * service and controller rows are wildcard grants, action rows are full
  * leaf keys — the same keys the IdP's grant gate accepts, so the old
  * free-text grammar errors cannot happen here at all.
+ *
+ * Create stays an inline form; edit / assign / delete are modals (the
+ * docs/15 pattern) instead of stacked cards that push the table off-screen.
  */
 export function BundlesPage() {
   const [bundles, setBundles] = useState<BundleView[]>([]);
@@ -29,11 +34,25 @@ export function BundlesPage() {
 
   const [editing, setEditing] = useState<BundleView | null>(null);
   const [editForm, setEditForm] = useState({ name: '', description: '', claims: [] as string[] });
+  const [editError, setEditError] = useState<string | null>(null);
 
-  // assign drawer: the bundle being assigned + its current holders + search
+  // assign modal: the bundle being assigned + the loaded user page + search
   const [assigning, setAssigning] = useState<BundleView | null>(null);
   const [assignUsers, setAssignUsers] = useState<AdminUser[]>([]);
+  const [assignLoading, setAssignLoading] = useState(false);
   const [assignSearch, setAssignSearch] = useState('');
+
+  // delete confirm modal
+  const [deleting, setDeleting] = useState<BundleView | null>(null);
+
+  /**
+   * The API exposes no per-bundle holders list (the bundle view carries
+   * only a count), so the drawer probes each loaded user's bundles. Only
+   * unprobed users are fetched — a search reload must not re-add a user
+   * that was just unassigned in this same drawer.
+   */
+  const [knownHolders, setKnownHolders] = useState<Set<string>>(new Set());
+  const [probed, setProbed] = useState<Set<string>>(new Set());
 
   const load = useCallback(async () => {
     try {
@@ -59,11 +78,14 @@ export function BundlesPage() {
     return null;
   }
 
+  const NAME_RE = /^[a-z0-9][a-z0-9_-]{1,49}$/;
+  const NAME_HELP = 'bundle name: 2-50 chars, start with a letter/digit, then letters/digits/_/- (lowercase)';
+
   async function createBundle() {
     setFormError(null);
     const name = form.name.trim();
-    if (!/^[a-z0-9][a-z0-9_-]{1,49}$/.test(name)) {
-      setFormError('bundle name: 2-50 chars, start with a letter/digit, then letters/digits/_/- (lowercase)');
+    if (!NAME_RE.test(name)) {
+      setFormError(NAME_HELP);
       return;
     }
     const claimsErr = validClaims(form.claims);
@@ -85,8 +107,14 @@ export function BundlesPage() {
 
   async function saveEdit() {
     if (!editing) return;
+    setEditError(null);
+    // same gate as create — edit used to lean on the server for this
+    if (!NAME_RE.test(editForm.name.trim())) {
+      setEditError(NAME_HELP);
+      return;
+    }
     const claimsErr = validClaims(editForm.claims);
-    if (claimsErr) { toast(claimsErr, 'error'); return; }
+    if (claimsErr) { setEditError(claimsErr); return; }
     setBusy(true);
     try {
       await api.updateBundle(editing.id, {
@@ -98,19 +126,20 @@ export function BundlesPage() {
       setEditing(null);
       await load();
     } catch (err) {
-      toast((err as Error).message, 'error');
+      setEditError((err as Error).message);
     } finally {
       setBusy(false);
     }
   }
 
   async function remove(b: BundleView) {
-    const holdersNote = b.userCount > 0 ? ` ${b.userCount} user(s) hold it and lose its claims.` : '';
-    if (!window.confirm(`Delete bundle '${b.name}'?${holdersNote}`)) return;
     setBusy(true);
     try {
       await api.deleteBundle(b.id);
       toast(`bundle '${b.name}' deleted`, 'ok');
+      setDeleting(null);
+      // the assign modal dies with its bundle
+      if (assigning?.id === b.id) setAssigning(null);
       await load();
     } catch (err) {
       toast((err as Error).message, 'error');
@@ -119,25 +148,65 @@ export function BundlesPage() {
     }
   }
 
-  // -- assignment drawer ----------------------------------------------
+  // -- assign modal ---------------------------------------------------
 
-  /** user ids already holding this bundle, filled lazily per visible user
-   *  via the assign result's 'already assigned' skip — the API has no
-   *  bulk-holders endpoint by design (the bundle view carries only a count). */
-  const [knownHolders, setKnownHolders] = useState<Set<string>>(new Set());
+  /** seed holder state for users we haven't probed in this drawer session */
+  async function probeHolders(b: BundleView, users: AdminUser[]) {
+    const fresh = users.filter((u) => !probed.has(u.id));
+    if (fresh.length === 0) return;
+    setProbed((prev) => {
+      const next = new Set(prev);
+      for (const u of fresh) next.add(u.id);
+      return next;
+    });
+    const results = await Promise.allSettled(fresh.map((u) => api.userBundles(u.id)));
+    const holders = new Set<string>();
+    results.forEach((r, i) => {
+      if (r.status === 'fulfilled' && Array.isArray(r.value) && r.value.some((row) => row.id === b.id)) {
+        holders.add(fresh[i].id);
+      }
+    });
+    setKnownHolders((prev) => {
+      const next = new Set(prev);
+      for (const id of holders) next.add(id);
+      return next;
+    });
+  }
 
-  async function openAssign(b: BundleView) {
+  // opening the modal resets the session; the effect below does the loading
+  function openAssign(b: BundleView) {
     setAssigning(b);
     setAssignSearch('');
+    setAssignUsers([]);
     setKnownHolders(new Set());
-    try {
-      const users = await api.users({ pageSize: 100 });
-      setAssignUsers(users.items);
-    } catch (err) {
-      toast((err as Error).message, 'error');
-      setAssigning(null);
-    }
+    setProbed(new Set());
   }
+
+  // user list (re)loads on open and on every debounced search change —
+  // server-side, so it reaches past the first 100 users unlike the old
+  // client-side filter
+  useEffect(() => {
+    if (!assigning) return;
+    let cancelled = false;
+    setAssignLoading(true);
+    const t = setTimeout(async () => {
+      try {
+        const users = await api.users({ pageSize: 100, search: assignSearch });
+        if (cancelled) return;
+        setAssignUsers(users.items);
+        await probeHolders(assigning, users.items);
+      } catch (err) {
+        if (!cancelled) toast((err as Error).message, 'error');
+      } finally {
+        if (!cancelled) setAssignLoading(false);
+      }
+    }, assignSearch === '' ? 0 : 300);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [assigning, assignSearch]);
 
   async function assignSelected(b: BundleView, userIds: string[]) {
     if (userIds.length === 0) { toast('select at least one user', 'error'); return; }
@@ -166,6 +235,9 @@ export function BundlesPage() {
     try {
       await api.unassignBundle(b.id, userId);
       setKnownHolders((prev) => { const next = new Set(prev); next.delete(userId); return next; });
+      // allow a later search reload to probe this user again — the row
+      // just flipped to 'assign', a stale probe must not flip it back
+      setProbed((prev) => { const next = new Set(prev); next.delete(userId); return next; });
       toast(`assignment removed — direct grants untouched`, 'ok');
       await load();
     } catch (err) {
@@ -175,11 +247,16 @@ export function BundlesPage() {
     }
   }
 
-  const visibleUsers = assignUsers.filter((u) =>
-    u.username.toLowerCase().includes(assignSearch.toLowerCase()));
-
   const bundleColumns: Column<BundleView>[] = [
-    { header: 'Bundle', cell: (b) => <code className="kbd kbd-sm">{b.name}</code> },
+    {
+      header: 'Bundle',
+      cell: (b) => (
+        <div className="min-w-0">
+          <code className="kbd kbd-sm">{b.name}</code>
+          {b.description && <p className="hint mt-0.5 max-w-xs truncate">{b.description}</p>}
+        </div>
+      ),
+    },
     {
       header: 'Claims',
       cell: (b) => (
@@ -195,14 +272,14 @@ export function BundlesPage() {
           ? <span className="hint">{b.userCount} user(s)</span>
           : <span className="hint opacity-50">none</span>,
     },
-    { header: 'Description', cell: (b) => <span className="hint">{b.description ?? '—'}</span> },
+    { header: 'Updated', cell: (b) => <span className="hint">{new Date(b.updatedAt).toLocaleDateString()}</span> },
     {
       header: null,
       cell: (b) => (
         <div className="flex justify-end gap-1">
-          <button className="btn btn-ghost btn-xs" onClick={() => { setEditing(b); setEditForm({ name: b.name, description: b.description ?? '', claims: b.claims }); }}>edit</button>
-          <button className="btn btn-ghost btn-xs" disabled={busy} onClick={() => void openAssign(b)}>assign</button>
-          <button className="btn btn-ghost btn-xs text-error" disabled={busy} onClick={() => void remove(b)}>delete</button>
+          <button className="btn btn-ghost btn-xs" onClick={() => { setEditing(b); setEditForm({ name: b.name, description: b.description ?? '', claims: b.claims }); setEditError(null); }}>edit</button>
+          <button className="btn btn-ghost btn-xs" disabled={busy} onClick={() => openAssign(b)}>assign</button>
+          <button className="btn btn-ghost btn-xs text-error" disabled={busy} onClick={() => setDeleting(b)}>delete</button>
         </div>
       ),
       className: 'text-right',
@@ -279,123 +356,163 @@ export function BundlesPage() {
       />
 
       {editing && (
-        <div className="form-card">
-          <div className="card-body">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="font-semibold flex items-center gap-2">
-                Edit <code className="kbd kbd-sm">{editing.name}</code>
-              </h3>
-              <button className="btn btn-ghost btn-xs" onClick={() => setEditing(null)}>close</button>
-            </div>
-
-            <div className="form-grid">
-              <label className="field">
-                <span className="label-text">Name</span>
-                <input className="field-input" value={editForm.name} onChange={(e) => setEditForm({ ...editForm, name: e.target.value })} />
-              </label>
-              <label className="field">
-                <span className="label-text">Description</span>
-                <input className="field-input" value={editForm.description} onChange={(e) => setEditForm({ ...editForm, description: e.target.value })} />
-              </label>
-            </div>
-
-            <ClaimTreePicker
-              label="Claim keys"
-              help="edits apply to every holder's next token — already-issued tokens die with their exp/sid"
-              selected={editForm.claims}
-              onChange={(claims) => setEditForm({ ...editForm, claims })}
-            />
-
-            <div className="form-actions">
+        <Modal
+          title={`Edit ${editing.name}`}
+          description="edits apply to every holder's next token — already-issued tokens die with their exp/sid"
+          size="lg"
+          onClose={() => setEditing(null)}
+          footer={
+            <>
               <button className="btn btn-primary btn-sm" disabled={busy || editForm.claims.length === 0} onClick={() => void saveEdit()}>Save</button>
               <button className="btn btn-ghost btn-sm" onClick={() => setEditing(null)}>cancel</button>
-            </div>
+            </>
+          }
+        >
+          <div className="form-grid">
+            <label className="field">
+              <span className="label-text">Name</span>
+              <input className="field-input" value={editForm.name} onChange={(e) => setEditForm({ ...editForm, name: e.target.value })} />
+              <span className="field-help">renaming keeps assignments — holders see the new name on their next token</span>
+            </label>
+            <label className="field">
+              <span className="label-text">Description</span>
+              <input className="field-input" value={editForm.description} onChange={(e) => setEditForm({ ...editForm, description: e.target.value })} />
+            </label>
           </div>
-        </div>
+
+          <ClaimTreePicker
+            label="Claim keys"
+            help="edits apply to every holder's next token — already-issued tokens die with their exp/sid"
+            selected={editForm.claims}
+            onChange={(claims) => setEditForm({ ...editForm, claims })}
+          />
+
+          {editError && <p className="error" role="alert">{editError}</p>}
+        </Modal>
       )}
 
       {assigning && (
-        <div className="form-card">
-          <div className="card-body">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="font-semibold flex items-center gap-2">
-                Assign <code className="kbd kbd-sm">{assigning.name}</code>
-                <span className="meta">{assigning.claims.length} claims</span>
-              </h3>
-              <button className="btn btn-ghost btn-xs" onClick={() => setAssigning(null)}>close</button>
-            </div>
-
+        <Modal
+          title={`Assign ${assigning.name}`}
+          description={`${assigning.claims.length} claim${assigning.claims.length === 1 ? '' : 's'} — the keys union with each user's direct grants at mint time`}
+          size="lg"
+          onClose={() => setAssigning(null)}
+        >
+          <label className="input input-sm flex items-center gap-2">
+            <Search className="size-4 shrink-0 text-base-content/40" aria-hidden />
             <input
-              className="field-input"
+              type="search"
+              className="grow"
               placeholder="search users by username…"
+              aria-label="search users"
               value={assignSearch}
               onChange={(e) => setAssignSearch(e.target.value)}
             />
+          </label>
 
-            <div className="overflow-x-auto rounded-box border border-base-300">
-              <table className="table table-sm">
-                <thead>
-                  <tr>
-                    <th>User</th>
-                    <th>Source</th>
-                    <th>Status</th>
-                    <th>Namespaces</th>
-                    <th></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {visibleUsers.map((u) => {
-                    const holds = knownHolders.has(u.id);
-                    // Rule (docs/06): assigning requires the user to hold
-                    // EVERY namespace the bundle draws from — same gate as
-                    // the Users drawer; the backend skips with this exact
-                    // reason, so the button is disabled here instead.
-                    const needed = [...new Set(assigning.claims.map((k) => k.split('.')[0]!))];
-                    const missing = needed.filter((ns) => !(u.namespaces ?? []).includes(ns));
-                    const ineligible = u.status !== 'active' || missing.length > 0;
-                    return (
-                      <tr key={u.id} className="hover">
-                        <td><span className="font-mono">{u.username}</span></td>
-                        <td><span className="hint">{u.source}</span></td>
-                        <td><span className="hint">{u.status}</span></td>
-                        <td>
-                          <span className="hint">
-                            {u.namespaces && u.namespaces.length > 0 ? u.namespaces.join(' · ') : 'none'}
+          <div className="relative overflow-x-auto rounded-box border border-base-300">
+            <table className="table table-sm">
+              <thead>
+                <tr>
+                  <th>User</th>
+                  <th>Source</th>
+                  <th>Status</th>
+                  <th>Namespaces</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                {assignUsers.map((u) => {
+                  const holds = knownHolders.has(u.id);
+                  // Rule (docs/06): assigning requires the user to hold
+                  // EVERY namespace the bundle draws from — same gate as
+                  // the Users drawer; the backend skips with this exact
+                  // reason, so the button is disabled here instead.
+                  const needed = [...new Set(assigning.claims.map((k) => k.split('.')[0]!))];
+                  const missing = needed.filter((ns) => !(u.namespaces ?? []).includes(ns));
+                  const ineligible = u.status !== 'active' || missing.length > 0;
+                  return (
+                    <tr key={u.id} className="hover">
+                      <td><span className="font-mono">{u.username}</span></td>
+                      <td><span className="hint">{u.source}</span></td>
+                      <td><span className="hint">{u.status}</span></td>
+                      <td>
+                        <span className="hint">
+                          {u.namespaces && u.namespaces.length > 0 ? u.namespaces.join(' · ') : 'none'}
+                        </span>
+                        {missing.length > 0 && (
+                          <span className="badge badge-warning badge-xs ml-1" title={`needs: ${missing.join(', ')} — assign the namespace(s) first`}>
+                            needs {missing.join(', ')}
                           </span>
-                        </td>
-                        <td>
-                          {holds ? (
-                            <button className="btn btn-ghost btn-xs text-error" disabled={busy} onClick={() => void unassignOne(assigning, u.id)}>remove</button>
-                          ) : (
-                            <button
-                              className={`btn btn-ghost btn-xs ${ineligible ? 'opacity-50' : ''}`}
-                              disabled={busy || ineligible}
-                              title={
-                                missing.length > 0
-                                  ? `needs: ${missing.join(', ')} — assign the namespace(s) first`
-                                  : u.status !== 'active'
-                                    ? 'user is not active'
-                                    : 'assign this bundle'
-                              }
-                              onClick={() => void assignSelected(assigning, [u.id])}
-                            >
-                              assign
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+                        )}
+                      </td>
+                      <td>
+                        {holds ? (
+                          <button className="btn btn-ghost btn-xs text-error" disabled={busy} onClick={() => void unassignOne(assigning, u.id)}>remove</button>
+                        ) : (
+                          <button
+                            className={`btn btn-ghost btn-xs ${ineligible ? 'opacity-50' : ''}`}
+                            disabled={busy || ineligible}
+                            title={
+                              missing.length > 0
+                                ? `needs: ${missing.join(', ')} — assign the namespace(s) first`
+                                : u.status !== 'active'
+                                  ? 'user is not active'
+                                  : 'assign this bundle'
+                            }
+                            onClick={() => void assignSelected(assigning, [u.id])}
+                          >
+                            assign
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+            {assignLoading && (
+              <div className="absolute inset-0 flex items-center justify-center bg-base-100/60">
+                <span className="loading loading-spinner" aria-label="loading" />
+              </div>
+            )}
+            {!assignLoading && assignUsers.length === 0 && (
+              <p className="hint p-4 text-center">
+                {assignSearch.trim() ? `no users match “${assignSearch.trim()}”` : 'no users found'}
+              </p>
+            )}
+          </div>
 
-            <p className="hint">
-              the bundle's keys union with the user's direct grants at mint time — no per-user grant rows are
-              written. Assigning requires the user to hold every namespace the bundle draws from
+          <p className="hint">
+            the bundle's keys union with the user's direct grants at mint time — no per-user grant rows are
+            written. Assigning requires the user to hold every namespace the bundle draws from
+          </p>
+        </Modal>
+      )}
+
+      {deleting && (
+        <Modal
+          title={`Delete ${deleting.name}?`}
+          size="sm"
+          onClose={() => setDeleting(null)}
+          footer={
+            <>
+              <button className="btn btn-error btn-sm" disabled={busy} onClick={() => void remove(deleting)}>
+                Delete bundle
+              </button>
+              <button className="btn btn-ghost btn-sm" onClick={() => setDeleting(null)}>cancel</button>
+            </>
+          }
+        >
+          <div className="flex items-start gap-3 rounded-lg border border-error/25 bg-error/5 px-3 py-2.5">
+            <TriangleAlert className="mt-0.5 size-4 shrink-0 text-error" aria-hidden />
+            <p className="text-sm">
+              {deleting.userCount > 0
+                ? `${deleting.userCount} user${deleting.userCount === 1 ? '' : 's'} hold${deleting.userCount === 1 ? 's' : ''} this bundle and lose its claims on their next token. Direct grants are untouched.`
+                : 'nobody holds this bundle — nothing else changes.'}
             </p>
           </div>
-        </div>
+        </Modal>
       )}
     </section>
   );
