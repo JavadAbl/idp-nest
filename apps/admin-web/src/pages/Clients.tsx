@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, type ClientSecretView, type OidcClientView, type ScopeView } from '../api/client.js';
+import { Alert, Box, Button, Chip, FormControlLabel, IconButton, Paper, Switch, TextField } from '@mui/material';
 import { useToast } from '../components/Toasts.js';
 import { PageHeader } from '../components/PageHeader.js';
 import { DataTable, type Column } from '../components/DataTable.js';
@@ -184,7 +185,7 @@ export function ClientsPage() {
       cell: (c) => (
         <>
           <code className="kbd kbd-sm">{c.serviceNamespace}</code>
-          {c.trusted && <span className="badge badge-warning badge-sm ml-1" title="trusted — may set its related users' claims via the /svc API">trusted</span>}
+          {c.trusted && <Chip size="small" color="warning" className="ml-1" label="trusted" title="trusted — may set its related users' claims via the /svc API" /> }
         </>
       ),
     },
@@ -194,15 +195,16 @@ export function ClientsPage() {
         <div className="flex max-w-56 flex-wrap gap-1">
           {c.scopeNames.length > 0
             ? c.scopeNames.map((n) => (
-                <span
+                <Chip
                   key={n}
-                  className="badge badge-success badge-sm"
+                  size="small"
+                  color="success"
+                  variant="outlined"
+                  label={n}
                   title={scopes.find((s) => s.name === n)?.services.join(', ') ?? ''}
-                >
-                  {n}
-                </span>
+                />
               ))
-            : <span className="badge badge-ghost badge-sm" title="no widening — own namespace claims only">none</span>}
+            : <Chip size="small" label="none" title="no widening — own namespace claims only" /> }
         </div>
       ),
     },
@@ -212,8 +214,8 @@ export function ClientsPage() {
       header: null,
       cell: (c) => (
         <div className="flex justify-end gap-1">
-          <button className="btn btn-ghost btn-xs" onClick={() => openEdit(c)}>edit</button>
-          <button className="btn btn-ghost btn-xs text-error" disabled={busy} onClick={() => void rotate(c.id, c.clientId)}>rotate secret</button>
+          <Button variant="text" size="small" onClick={() => openEdit(c)}>edit</Button>
+          <Button variant="text" color="error" size="small" disabled={busy} onClick={() => void rotate(c.id, c.clientId)}>rotate secret</Button>
         </div>
       ),
       className: 'text-right',
@@ -229,72 +231,85 @@ export function ClientsPage() {
       />
 
       {secret && (
-        <div className="alert alert-warning shadow-sm" role="alertdialog" aria-label="client secret">
-          <div className="flex flex-col gap-2 w-full">
-            <div className="flex items-center justify-between gap-2 flex-wrap">
+        <Alert severity="warning" role="alertdialog" aria-label="client secret" icon={false} sx={{ alignItems: 'flex-start' }}>
+          <Box className="flex w-full flex-col gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="font-semibold">
                 Secret for <code className="kbd kbd-sm">{secret.clientId}</code>
               </h3>
-              <button className="btn btn-ghost btn-xs" onClick={() => setSecret(null)}>dismiss</button>
+              <Button variant="text" size="small" onClick={() => setSecret(null)}>dismiss</Button>
             </div>
             <p className="hint">shown once — copy it now; the IdP will never return it again</p>
-            <div className="flex items-center gap-2 flex-wrap">
+            <div className="flex flex-wrap items-center gap-2">
               <code className="secret">{secret.clientSecret}</code>
-              <button className="btn btn-sm" onClick={() => void copySecret(secret.clientSecret)}>Copy</button>
+              <Button variant="contained" size="small" onClick={() => void copySecret(secret.clientSecret)}>Copy</Button>
             </div>
-          </div>
-        </div>
+          </Box>
+        </Alert>
       )}
 
       {error && (
         <p className="error" role="alert">
-          {error} <button className="btn btn-ghost btn-xs" onClick={() => setError(null)}>×</button>
+          {error}{' '}
+          <IconButton aria-label="dismiss error" size="small" onClick={() => setError(null)}>
+            <span aria-hidden>×</span>
+          </IconButton>
         </p>
       )}
 
       <div>
-        <button className="btn btn-secondary btn-sm" onClick={() => { setShowCreate(!showCreate); setFormError(null); }} aria-expanded={showCreate}>
+        <Button variant="contained" color="secondary" size="small" onClick={() => { setShowCreate(!showCreate); setFormError(null); }} aria-expanded={showCreate}>
           + Register client
-        </button>
+        </Button>
       </div>
 
       {showCreate && (
-        <form className="form-card" onSubmit={(e) => { e.preventDefault(); void createClient(); }} aria-label="register client">
-          <div className="card-body">
-            <div>
-              <h3 className="font-semibold">Register a client</h3>
-              <p className="hint">a confidential OIDC client (client_secret_basic) — the service exchanges code for token with id + secret</p>
-            </div>
+        <Paper component="form" className="form-card" variant="outlined" sx={{ p: 3, display: 'flex', flexDirection: 'column', gap: 2.5 }} onSubmit={(e) => { e.preventDefault(); void createClient(); }} aria-label="register client">
+          <div>
+            <h3 className="font-semibold">Register a client</h3>
+            <p className="hint">a confidential OIDC client (client_secret_basic) — the service exchanges code for token with id + secret</p>
+          </div>
 
-            <div className="form-grid">
-              <label className="field">
-                <span className="label-text">Client id *</span>
-                <input className="field-input" value={form.clientId} onChange={(e) => setForm({ ...form, clientId: e.target.value })} placeholder="billing-portal" autoComplete="off" />
-                <span className="field-help">used in the authorization request (&amp; token endpoint auth)</span>
-              </label>
-              <label className="field">
-                <span className="label-text">Display name *</span>
-                <input className="field-input" value={form.clientName} onChange={(e) => setForm({ ...form, clientName: e.target.value })} placeholder="Billing Portal" autoComplete="off" />
-              </label>
-              <label className="field">
-                <span className="label-text">Service namespace *</span>
-                <input className="field-input" value={form.serviceNamespace} onChange={(e) => setForm({ ...form, serviceNamespace: e.target.value })} placeholder="billing" autoComplete="off" />
-                <span className="field-help">its claims namespace — this client's tokens carry &lt;ns&gt;.* by default</span>
-              </label>
-            </div>
+          <div className="form-grid">
+            <TextField
+              label="Client id *"
+              size="small"
+              value={form.clientId}
+              onChange={(e) => setForm({ ...form, clientId: e.target.value })}
+              placeholder="billing-portal"
+              slotProps={{ input: { autoComplete: 'off' } }}
+              helperText="used in the authorization request (& token endpoint auth)"
+            />
+            <TextField
+              label="Display name *"
+              size="small"
+              value={form.clientName}
+              onChange={(e) => setForm({ ...form, clientName: e.target.value })}
+              placeholder="Billing Portal"
+              slotProps={{ input: { autoComplete: 'off' } }}
+            />
+            <TextField
+              label="Service namespace *"
+              size="small"
+              value={form.serviceNamespace}
+              onChange={(e) => setForm({ ...form, serviceNamespace: e.target.value })}
+              placeholder="billing"
+              slotProps={{ input: { autoComplete: 'off' } }}
+              helperText="its claims namespace — this client's tokens carry <ns>.* by default"
+            />
+          </div>
 
-            <label className="field">
-              <span className="label-text">Redirect URIs * <span className="field-help">(one per line)</span></span>
-              <textarea
-                className="field-textarea"
-                value={form.redirectUris}
-                onChange={(e) => setForm({ ...form, redirectUris: e.target.value })}
-                placeholder={'http://localhost:5000/callback'}
-                rows={2}
-                autoComplete="off"
-              />
-              <span className="field-help">exact-match only — the callback(s) the service registered</span>
-            </label>
+          <TextField
+            label="Redirect URIs * (one per line)"
+            size="small"
+            multiline
+            minRows={2}
+            value={form.redirectUris}
+            onChange={(e) => setForm({ ...form, redirectUris: e.target.value })}
+            placeholder="http://localhost:5000/callback"
+            slotProps={{ input: { autoComplete: 'off' } }}
+            helperText="exact-match only — the callback(s) the service registered"
+          />
 
             <div className="field">
               <span className="label-text">Claim scopes</span>
@@ -304,16 +319,15 @@ export function ClientsPage() {
 
             {formError && <p className="error" role="alert">{formError}</p>}
 
-            <div className="form-actions">
-              <button type="submit" className="btn btn-primary btn-sm" disabled={busy || createIncomplete}>
-                Register client
-              </button>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setShowCreate(false); setFormError(null); }}>
-                cancel
-              </button>
-            </div>
+          <div className="form-actions">
+            <Button type="submit" variant="contained" size="small" disabled={busy || createIncomplete}>
+              Register client
+            </Button>
+            <Button type="button" variant="text" size="small" onClick={() => { setShowCreate(false); setFormError(null); }}>
+              cancel
+            </Button>
           </div>
-        </form>
+        </Paper>
       )}
 
       <DataTable
@@ -325,26 +339,31 @@ export function ClientsPage() {
       />
 
       {editing && (
-        <div className="form-card">
-          <div className="card-body">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="font-semibold flex items-center gap-2">
-                Edit <code className="kbd kbd-sm">{editing.clientId}</code>
-              </h3>
-              <button className="btn btn-ghost btn-xs" onClick={() => setEditing(null)}>close</button>
-            </div>
+        <Paper className="form-card" variant="outlined" sx={{ p: 3, display: 'flex', flexDirection: 'column', gap: 2.5 }}>
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="font-semibold flex items-center gap-2">
+              Edit <code className="kbd kbd-sm">{editing.clientId}</code>
+            </h3>
+            <Button variant="text" size="small" onClick={() => setEditing(null)}>close</Button>
+          </div>
 
-            <div className="form-grid">
-              <label className="field">
-                <span className="label-text">Display name</span>
-                <input className="field-input" value={editForm.clientName} onChange={(e) => setEditForm({ ...editForm, clientName: e.target.value })} />
-              </label>
-            </div>
+          <div className="form-grid">
+            <TextField
+              label="Display name"
+              size="small"
+              value={editForm.clientName}
+              onChange={(e) => setEditForm({ ...editForm, clientName: e.target.value })}
+            />
+          </div>
 
-            <label className="field">
-              <span className="label-text">Redirect URIs <span className="field-help">(one per line)</span></span>
-              <textarea className="field-textarea" value={editForm.redirectUris} onChange={(e) => setEditForm({ ...editForm, redirectUris: e.target.value })} rows={3} />
-            </label>
+          <TextField
+            label="Redirect URIs (one per line)"
+            size="small"
+            multiline
+            minRows={3}
+            value={editForm.redirectUris}
+            onChange={(e) => setEditForm({ ...editForm, redirectUris: e.target.value })}
+          />
 
             <div className="field">
               <span className="label-text">Claim scopes</span>
@@ -358,23 +377,30 @@ export function ClientsPage() {
                 a trusted client may set its related users' claims directly through the /svc API (its own
                 namespace, related users only) — namespace memberships stay console-only
               </span>
-              <label className="label cursor-pointer justify-start gap-3">
-                <input
-                  type="checkbox"
-                  className="toggle toggle-success toggle-sm"
-                  checked={editForm.trusted}
-                  onChange={(e) => setEditForm({ ...editForm, trusted: e.target.checked })}
-                />
-                <span className="label-text">{editForm.trusted ? 'trusted — can write user claims via API' : 'not trusted — read-only /svc access'}</span>
-              </label>
+              <FormControlLabel
+                control={
+                  <Switch
+                    size="small"
+                    color="success"
+                    checked={editForm.trusted}
+                    onChange={(e) => setEditForm({ ...editForm, trusted: e.target.checked })}
+                    // role=checkbox (not MUI's default 'switch') keeps the
+                    // accessible name query and semantics of the old
+                    // checkbox-based toggle; the state-describing label
+                    // text is the tests' hook.
+                    slotProps={{ input: { role: 'checkbox' } }}
+                  />
+                }
+                label={editForm.trusted ? 'trusted — can write user claims via API' : 'not trusted — read-only /svc access'}
+                sx={{ mt: 1 }}
+              />
             </div>
 
-            <div className="form-actions">
-              <button className="btn btn-primary btn-sm" disabled={busy} onClick={() => void saveEdit()}>Save</button>
-              <button className="btn btn-ghost btn-sm" onClick={() => setEditing(null)}>cancel</button>
-            </div>
+          <div className="form-actions">
+            <Button variant="contained" size="small" disabled={busy} onClick={() => void saveEdit()}>Save</Button>
+            <Button variant="text" size="small" onClick={() => setEditing(null)}>cancel</Button>
           </div>
-        </div>
+        </Paper>
       )}
     </section>
   );
