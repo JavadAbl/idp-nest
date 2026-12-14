@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, type GroupRule, type SecurityEvent } from '../api/client.js';
 import { PageHeader } from '../components/PageHeader.js';
 import { DataTable, type Column } from '../components/DataTable.js';
-import { StatusBadge } from '../components/StatusBadge.js';
 import { Button, Chip, IconButton, MenuItem, Select, TextField } from '@mui/material';
 import { ShieldAlert } from 'lucide-react';
 
@@ -157,9 +156,6 @@ export function SecurityPage() {
             value={typeFilter}
             onChange={(e) => setTypeFilter(e.target.value as string)}
             aria-label="filter by event type"
-            // the popup listbox inherits the control's label for queries
-            // (tests open it and read options by role)
-            slotProps={{ listbox: { 'aria-label': 'filter by event type' } }}
             sx={{ minWidth: 160 }}
           >
             {types.map((t) => (

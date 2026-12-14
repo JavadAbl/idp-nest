@@ -1,12 +1,19 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { Moon, Sun, LogOut, CircleUserRound } from 'lucide-react';
+import { IconButton, ListItemButton, ListItemIcon, ListItemText, Menu, Tooltip } from '@mui/material';
+import { useColorScheme } from '@mui/material/styles';
 
 /**
- * Topbar — sticky page-context bar (docs/15 §3): breadcrumb for the
- * current section, dark-mode toggle persisted to localStorage, and the
+ * Topbar (docs/15 §3, MUI since docs/16 phase 5) — sticky page-context
+ * bar: breadcrumb for the current section, dark-mode toggle, and the
  * signed-in admin identity with sign-out. Purely presentational; auth
  * comes from props so the shell keeps single ownership of useAuth().
+ *
+ * Dark mode rides MUI's useColorScheme (setMode) instead of the old
+ * manual data-theme writer; the preference keeps the same localStorage
+ * key ('idp-admin-theme') so existing admins don't lose their choice.
+ * The toggle's aria-labels are pinned by the UI contract.
  */
 
 const SECTION: Record<string, { section: string; page: string }> = {
@@ -23,21 +30,18 @@ const SECTION: Record<string, { section: string; page: string }> = {
 
 const THEME_KEY = 'idp-admin-theme';
 
-function initialTheme(): 'light' | 'dark' {
-  const stored = localStorage.getItem(THEME_KEY);
-  if (stored === 'light' || stored === 'dark') return stored;
-  return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-}
-
 export function Topbar({ sub, onLogout }: { sub: string; onLogout: () => void }) {
   const { pathname } = useLocation();
-  const [theme, setTheme] = useState<'light' | 'dark'>(initialTheme);
+  const { mode, setMode } = useColorScheme();
+  const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null);
   const crumbs = SECTION[pathname] ?? SECTION['/'];
+  const dark = mode === 'dark';
 
-  useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    localStorage.setItem(THEME_KEY, theme);
-  }, [theme]);
+  function toggleTheme() {
+    const next = dark ? 'light' : 'dark';
+    setMode(next);
+    localStorage.setItem(THEME_KEY, next);
+  }
 
   return (
     <header className="topbar">
@@ -48,28 +52,38 @@ export function Topbar({ sub, onLogout }: { sub: string; onLogout: () => void })
         </ul>
       </nav>
       <div className="flex items-center gap-1">
-        <button
-          type="button"
-          className="btn btn-ghost btn-square btn-sm"
-          onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-          aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-          title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-        >
-          {theme === 'dark' ? <Sun className="h-4 w-4" aria-hidden /> : <Moon className="h-4 w-4" aria-hidden />}
-        </button>
-        <div className="dropdown dropdown-end">
-          <button type="button" className="btn btn-ghost btn-sm gap-2" aria-label="Account menu">
+        <Tooltip title={dark ? 'Switch to light mode' : 'Switch to dark mode'}>
+          <IconButton
+            aria-label={dark ? 'Switch to light mode' : 'Switch to dark mode'}
+            onClick={toggleTheme}
+            size="small"
+          >
+            {dark ? <Sun className="h-4 w-4" aria-hidden /> : <Moon className="h-4 w-4" aria-hidden />}
+          </IconButton>
+        </Tooltip>
+        <div>
+          <IconButton
+            aria-label="Account menu"
+            onClick={(e) => setMenuAnchor(e.currentTarget)}
+            size="small"
+          >
             <CircleUserRound className="h-4 w-4" aria-hidden />
-            <span className="max-w-40 truncate font-normal">{sub}</span>
-          </button>
-          <ul className="menu dropdown-content z-50 mt-1 w-52 rounded-box border border-base-300 bg-base-100 p-2 shadow-lg">
-            <li>
-              <button type="button" onClick={onLogout}>
+          </IconButton>
+          <span className="max-w-40 truncate font-normal">{sub}</span>
+          <Menu
+            anchorEl={menuAnchor}
+            open={menuAnchor !== null}
+            onClose={() => setMenuAnchor(null)}
+            anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+            transformOrigin={{ vertical: 'top', horizontal: 'right' }}
+          >
+            <ListItemButton onClick={onLogout} sx={{ minWidth: 168 }}>
+              <ListItemIcon>
                 <LogOut className="h-4 w-4" aria-hidden />
-                Sign out
-              </button>
-            </li>
-          </ul>
+              </ListItemIcon>
+              <ListItemText primary="Sign out" />
+            </ListItemButton>
+          </Menu>
         </div>
       </div>
     </header>
