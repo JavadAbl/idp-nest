@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { CheckSquare, PackagePlus } from 'lucide-react';
+import { CheckSquare, KeyRound, Package, PackagePlus } from 'lucide-react';
 import { api, type BundleView } from '../api/client.js';
 import { useToast } from './Toasts.js';
 import { Modal } from './Modal.js';
@@ -105,7 +105,12 @@ export function BulkActionsModal({
         tabs={[
           {
             key: 'claims',
-            label: 'Grant claims',
+            label: (
+              <span className="flex items-center gap-1.5">
+                <KeyRound className="size-4" aria-hidden />
+                Grant claims
+              </span>
+            ),
             content: (
               <div className="flex flex-col gap-3">
                 <ClaimTreePicker
@@ -114,7 +119,14 @@ export function BulkActionsModal({
                   selected={bulkKeys}
                   onChange={setBulkKeys}
                 />
-                <div className="flex justify-end border-t border-base-200 pt-3">
+                {/* staged-keys action bar: the selection size travels with the
+                    button so the admin sees what one click will touch */}
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-base-200 pt-3">
+                  <p className="hint">
+                    {bulkKeys.length === 0
+                      ? 'pick keys in the tree to enable the grant'
+                      : `will grant ${bulkKeys.length} key${bulkKeys.length === 1 ? '' : 's'} to ${userIds.length} user${userIds.length === 1 ? '' : 's'}`}
+                  </p>
                   <button
                     className="btn btn-primary btn-sm gap-2"
                     disabled={busy || bulkKeys.length === 0}
@@ -129,7 +141,12 @@ export function BulkActionsModal({
           },
           {
             key: 'bundles',
-            label: 'Assign bundles',
+            label: (
+              <span className="flex items-center gap-1.5">
+                <Package className="size-4" aria-hidden />
+                Assign bundles
+              </span>
+            ),
             content: (
               <div className="flex flex-col gap-3">
                 <p className="hint">
@@ -145,14 +162,20 @@ export function BulkActionsModal({
                 ) : (
                   <div className="flex flex-col gap-2">
                     {allBundles.map((b) => (
-                      <div key={b.id} className="flex items-center justify-between gap-3 rounded-lg border border-base-200 bg-base-100 px-3 py-2">
+                      <div
+                        key={b.id}
+                        className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-base-200 bg-base-100 px-3 py-2.5"
+                      >
                         <div className="min-w-0">
-                          <p className="text-sm font-medium">{b.name}</p>
+                          <p className="flex items-center gap-2 text-sm font-medium">
+                            {b.name}
+                            <span className="badge badge-ghost badge-xs">{b.claims.length} claims</span>
+                          </p>
                           <p className="hint truncate">
                             {b.claims.join(' · ')}{b.description ? ` — ${b.description}` : ''}
                           </p>
                         </div>
-                        <button className="btn btn-outline btn-sm shrink-0 gap-2" disabled={busy} onClick={() => void bulkAssign(b)}>
+                        <button className="btn btn-outline btn-sm shrink-0 gap-1.5" disabled={busy} onClick={() => void bulkAssign(b)}>
                           <PackagePlus className="size-4" aria-hidden />
                           Assign
                         </button>

@@ -331,10 +331,12 @@ describe('UsersPage', () => {
     // hr-editor draws only on hr (held) → assignable
     expect(hrBtn.disabled).toBe(false);
     expect(hrBtn.title).not.toMatch(/needs:/);
-    // cross-ns also needs sales (not held) → disabled with the reason in the title
+    // cross-ns also needs sales (not held) → disabled, reason in the title
+    // and a visible 'needs sales' badge on the row (redesign: the reason is
+    // on the page, not only in the tooltip)
     expect(crossBtn.disabled).toBe(true);
     expect(crossBtn.title).toMatch(/needs: sales — assign the namespace\(s\) first/);
-    expect(crossBtn.textContent).toContain('⊘');
+    expect(screen.getByText('needs sales')).toBeInTheDocument();
   });
 });
 

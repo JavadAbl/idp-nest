@@ -1,5 +1,20 @@
-import { useState } from 'react';
-import { ShieldOff } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
+import {
+  BadgeCheck,
+  CalendarDays,
+  CircleUser,
+  Globe,
+  KeyRound,
+  LayoutDashboard,
+  Mail,
+  Package,
+  PackagePlus,
+  Save,
+  ScrollText,
+  ShieldOff,
+  TriangleAlert,
+  X,
+} from 'lucide-react';
 import type {
   AdminUser,
   BundleView,
@@ -13,16 +28,16 @@ import { ClaimTreePicker } from './ClaimTreePicker.js';
 
 /**
  * UserDetailModal — the single-user operations, as daisyUI tabs inside a
- * modal (docs/15 UX pass) instead of one long stacked drawer under the grid:
- *
- * - Overview: identity facts + Revoke all sessions (the dangerous action
- *   gets its own quiet corner, not a spot in the middle of the page)
- * - Namespaces: memberships (login + grant gates)
- * - Bundles: assign/unassign curated claim collections
- * - Grants: the claim tree — direct grants editable, covered ones locked
- * - Effective: the token's-eye view of every held claim + provenance
+ * modal (docs/15 UX pass) instead of one long stacked drawer under the grid.
+ * Each panel is proper card UI, not a loose list: fact cards + a separated
+ * danger zone (Overview), a toggle grid that tracks pending changes
+ * (Namespaces), bundle rows that state their own eligibility (Bundles), a
+ * staged-grants panel with revocable chips (Grants), and a summary-badged
+ * permissions table (Effective).
  *
  * All state and API handlers stay in UsersPage; this is presentation.
+ * Accessible names are test contracts — see Users.test.tsx before renaming
+ * any button, tab, badge or title attribute.
  */
 
 /** badge tone per provenance (effective-permissions table). */
@@ -41,6 +56,19 @@ const CATALOG_TONE: Record<string, string> = {
   retired: 'badge-error',
   absent: 'badge-ghost',
 };
+
+/** compact labelled fact for the Overview grid — icon, label, value. */
+function Fact({ icon, label, children }: { icon: ReactNode; label: string; children: ReactNode }) {
+  return (
+    <div className="flex items-start gap-3 rounded-lg border border-base-200 bg-base-200/30 px-3 py-2.5">
+      <span className="text-base-content/40">{icon}</span>
+      <div className="min-w-0">
+        <dt className="hint">{label}</dt>
+        <dd className="text-sm">{children}</dd>
+      </div>
+    </div>
+  );
+}
 
 export function UserDetailModal({
   user,
@@ -89,6 +117,13 @@ export function UserDetailModal({
   const [tab, setTab] = useState('overview');
   const grants = effective?.grants ?? [];
 
+  // Namespaces: the draft vs saved delta, to badge what Save would change.
+  const nsDirty = nsView !== null && !sameSet(nsDraft, nsView.namespaces);
+
+  // Bundles: how many of the user's distinct effective claims come from
+  // bundles — the headline over the assign list.
+  const bundleClaimCount = new Set(userBundles.flatMap((ub) => ub.claims)).size;
+
   return (
     <Modal
       title={user.username}
@@ -106,43 +141,41 @@ export function UserDetailModal({
         tabs={[
           {
             key: 'overview',
-            label: 'Overview',
+            label: (
+              <span className="flex items-center gap-1.5">
+                <LayoutDashboard className="size-4" aria-hidden />
+                Overview
+              </span>
+            ),
             content: (
               <div className="flex flex-col gap-4">
-                <dl className="grid grid-cols-1 gap-x-8 gap-y-3 sm:grid-cols-2">
-                  <div>
-                    <dt className="hint">Email</dt>
-                    <dd className="text-sm">{user.email ?? 'no email'}</dd>
-                  </div>
-                  <div>
-                    <dt className="hint">Source</dt>
-                    <dd className="text-sm">
-                      {user.source === 'ad' ? (
-                        <>
-                          AD · objectSid <code className="kbd kbd-sm">{user.externalId ?? 'unknown'}</code>
-                        </>
-                      ) : (
-                        'local — password managed here'
-                      )}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="hint">Created</dt>
-                    <dd className="text-sm">{new Date(user.createdAt).toLocaleDateString()}</dd>
-                  </div>
-                  <div>
-                    <dt className="hint">Status</dt>
-                    <dd className="text-sm">
-                      <span className={`badge badge-sm ${user.status === 'active' ? 'badge-success' : 'badge-ghost'}`}>{user.status}</span>
-                      {user.source === 'ad' && user.adEnabled === false && (
-                        <span className="badge badge-error badge-sm ml-1">disabled in AD</span>
-                      )}
-                    </dd>
-                  </div>
+                <dl className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <Fact icon={<Mail className="size-4" aria-hidden />} label="Email">
+                    <span className="break-all">{user.email ?? 'no email'}</span>
+                  </Fact>
+                  <Fact icon={<CircleUser className="size-4" aria-hidden />} label="Source">
+                    {user.source === 'ad' ? (
+                      <>
+                        AD · objectSid <code className="kbd kbd-sm">{user.externalId ?? 'unknown'}</code>
+                      </>
+                    ) : (
+                      'local — password managed here'
+                    )}
+                  </Fact>
+                  <Fact icon={<CalendarDays className="size-4" aria-hidden />} label="Created">
+                    {new Date(user.createdAt).toLocaleDateString()}
+                  </Fact>
+                  <Fact icon={<ShieldOff className="size-4" aria-hidden />} label="Status">
+                    <span className={`badge badge-sm ${user.status === 'active' ? 'badge-success' : 'badge-ghost'}`}>{user.status}</span>
+                    {user.source === 'ad' && user.adEnabled === false && (
+                      <span className="badge badge-error badge-sm ml-1">disabled in AD</span>
+                    )}
+                  </Fact>
                   {user.source === 'ad' && user.adSyncedAt && (
                     <div className="sm:col-span-2">
-                      <dt className="hint">Last directory sync</dt>
-                      <dd className="text-sm">{new Date(user.adSyncedAt).toLocaleString()}</dd>
+                      <Fact icon={<Globe className="size-4" aria-hidden />} label="Last directory sync">
+                        {new Date(user.adSyncedAt).toLocaleString()}
+                      </Fact>
                     </div>
                   )}
                 </dl>
@@ -150,18 +183,31 @@ export function UserDetailModal({
                   direct grants live on the user until revoked — directory group claims are governed by group
                   rules (Security page)
                 </p>
-                <div className="mt-auto flex justify-end border-t border-base-200 pt-3">
-                  <button className="btn btn-error btn-outline btn-sm gap-2" disabled={busy} onClick={onRevokeAllSessions}>
-                    <ShieldOff className="size-4" aria-hidden />
-                    Revoke all sessions
-                  </button>
+                {/* danger zone: separated + tinted so the destructive action
+                    can't be mistaken for a neutral one */}
+                <div className="mt-auto rounded-lg border border-error/25 bg-error/5 px-3 py-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="hint flex items-center gap-1.5">
+                      <TriangleAlert className="size-3.5 shrink-0" aria-hidden />
+                      signing out every device kills live tokens on their next refresh
+                    </p>
+                    <button className="btn btn-error btn-outline btn-sm gap-2" disabled={busy} onClick={onRevokeAllSessions}>
+                      <ShieldOff className="size-4" aria-hidden />
+                      Revoke all sessions
+                    </button>
+                  </div>
                 </div>
               </div>
             ),
           },
           {
             key: 'namespaces',
-            label: 'Namespaces',
+            label: (
+              <span className="flex items-center gap-1.5">
+                <Globe className="size-4" aria-hidden />
+                Namespaces
+              </span>
+            ),
             content: (
               <div className="flex flex-col gap-3">
                 <p className="hint">
@@ -171,11 +217,17 @@ export function UserDetailModal({
                 <div className="flex flex-wrap gap-2 items-center">
                   {nsOptions.map((ns) => {
                     const on = nsDraft.includes(ns);
+                    const saved = nsView?.namespaces.includes(ns);
                     return (
                       <button
                         key={ns}
-                        className={`btn btn-xs ${on ? 'btn-primary' : 'btn-outline'}`}
+                        // held=dashed tint, pending-change=contrast outline
+                        // (btn-outline over btn-primary keeps it readable)
+                        className={`btn btn-xs ${on ? 'btn-primary' : 'btn-outline'} ${
+                          on !== saved ? 'outline-2 outline-offset-2 outline-primary' : ''
+                        }`}
                         disabled={nsBusy}
+                        title={on !== saved ? (on ? `adding ${ns} — not saved yet` : `removing ${ns} — not saved yet`) : undefined}
                         onClick={() => onNsDraftChange(on ? nsDraft.filter((x) => x !== ns) : [...nsDraft, ns])}
                       >
                         {ns}
@@ -183,9 +235,15 @@ export function UserDetailModal({
                     );
                   })}
                   {nsOptions.length === 0 && <span className="hint">no registered clients yet</span>}
-                  <button className="btn btn-primary btn-xs" disabled={nsBusy || !nsView || sameSet(nsDraft, nsView?.namespaces ?? [])} onClick={onNsSave}>
+                  <button
+                    className="btn btn-primary btn-xs gap-1.5"
+                    disabled={nsBusy || !nsView || !nsDirty}
+                    onClick={onNsSave}
+                  >
+                    <Save className="size-3.5" aria-hidden />
                     save memberships
                   </button>
+                  {nsDirty && <span className="badge badge-warning badge-xs">unsaved changes</span>}
                 </div>
                 {nsView && (
                   <p className="hint">
@@ -197,7 +255,12 @@ export function UserDetailModal({
           },
           {
             key: 'bundles',
-            label: 'Bundles',
+            label: (
+              <span className="flex items-center gap-1.5">
+                <Package className="size-4" aria-hidden />
+                Bundles
+              </span>
+            ),
             content: (
               <div className="flex flex-col gap-3">
                 <p className="hint">
@@ -205,7 +268,14 @@ export function UserDetailModal({
                   mint time; no per-user grant rows are written, so editing the bundle re-propagates here.
                   Assigning requires the user to hold EVERY namespace the bundle draws from
                 </p>
-                <div className="flex flex-wrap gap-2 items-center">
+                {userBundles.length > 0 && (
+                  <p className="flex items-center gap-1.5 text-sm">
+                    <BadgeCheck className="size-4 shrink-0 text-success" aria-hidden />
+                    holding {userBundles.map((ub) => ub.name).join(' · ')} — contributing{' '}
+                    <strong>{bundleClaimCount}</strong> distinct claims
+                  </p>
+                )}
+                <div className="flex flex-col gap-2">
                   {allBundles.map((b) => {
                     const held = userBundles.some((ub) => ub.id === b.id);
                     // Rule (docs/06): the user may receive the bundle only if
@@ -219,36 +289,74 @@ export function UserDetailModal({
                       : needed.filter((ns) => !(user.namespaces ?? []).includes(ns));
                     const ineligible = !held && (user.status !== 'active' || missing.length > 0);
                     return (
-                      <button
+                      <div
                         key={b.id}
-                        className={`btn btn-xs ${held ? 'btn-primary' : ineligible ? 'btn-outline opacity-50' : 'btn-outline'}`}
-                        disabled={bundleBusy || ineligible}
-                        title={
-                          `${b.claims.join('\n')}\n(${b.claims.length} claims)` +
-                          (missing.length > 0
-                            ? `\n⚠ needs: ${missing.join(', ')} — assign the namespace(s) first`
-                            : '')
-                        }
-                        onClick={() => onBundleToggle(b, held)}
+                        className={`flex flex-wrap items-center justify-between gap-3 rounded-lg border px-3 py-2.5 ${
+                          held
+                            ? 'border-primary/40 bg-primary/5'
+                            : ineligible
+                              ? 'border-base-200 bg-base-200/30 opacity-80'
+                              : 'border-base-200 bg-base-100'
+                        }`}
                       >
-                        {held ? '✓' : missing.length > 0 ? '⊘' : '+'} {b.name}
-                      </button>
+                        <div className="min-w-0">
+                          <p className="flex items-center gap-2 text-sm font-medium">
+                            {b.name}
+                            {held && <span className="badge badge-primary badge-xs">assigned</span>}
+                            {missing.length > 0 && (
+                              <span className="badge badge-warning badge-xs" title={`needs: ${missing.join(', ')}`}>
+                                needs {missing.join(', ')}
+                              </span>
+                            )}
+                          </p>
+                          <p className="hint">
+                            {b.claims.join(' · ')}{b.description ? ` — ${b.description}` : ''}
+                          </p>
+                        </div>
+                        <button
+                          className={`btn btn-sm shrink-0 gap-1.5 ${held ? 'btn-error btn-outline' : 'btn-outline'}`}
+                          disabled={bundleBusy || ineligible}
+                          // accessible name carries the bundle name (tests
+                          // click by it) and says what the click does
+                          aria-label={`${held ? 'remove' : 'assign'} ${b.name}`}
+                          title={
+                            `${b.claims.join('\n')}\n(${b.claims.length} claims)` +
+                            (held
+                              ? '\nremove this bundle'
+                              : missing.length > 0
+                                ? `\n⚠ needs: ${missing.join(', ')} — assign the namespace(s) first`
+                                : '\nassign this bundle')
+                          }
+                          onClick={() => onBundleToggle(b, held)}
+                        >
+                          {held ? (
+                            <>
+                              <X className="size-4" aria-hidden />
+                              Remove
+                            </>
+                          ) : (
+                            <>
+                              <PackagePlus className="size-4" aria-hidden />
+                              Assign
+                            </>
+                          )}
+                        </button>
+                      </div>
                     );
                   })}
-                  {allBundles.length === 0 && <span className="hint">no bundles defined yet (Bundles page)</span>}
+                  {allBundles.length === 0 && <p className="hint">no bundles defined yet (Bundles page)</p>}
                 </div>
-                {userBundles.length > 0 && (
-                  <p className="hint">
-                    holding: {userBundles.map((ub) => ub.name).join(' · ')} — contributing{' '}
-                    {new Set(userBundles.flatMap((ub) => ub.claims)).size} distinct claims
-                  </p>
-                )}
               </div>
             ),
           },
           {
             key: 'grants',
-            label: 'Grants',
+            label: (
+              <span className="flex items-center gap-1.5">
+                <KeyRound className="size-4" aria-hidden />
+                Grants
+              </span>
+            ),
             content: (
               <div className="flex flex-col gap-3">
                 <ClaimTreePicker
@@ -287,12 +395,27 @@ export function UserDetailModal({
           },
           {
             key: 'effective',
-            label: 'Effective',
+            label: (
+              <span className="flex items-center gap-1.5">
+                <ScrollText className="size-4" aria-hidden />
+                Effective
+              </span>
+            ),
             content: (
               <div className="flex flex-col gap-3">
-                <h4 className="font-semibold">Effective permissions</h4>
+                <h4 className="flex flex-wrap items-center gap-2 font-semibold">
+                  Effective permissions
+                  {effective !== null && grants.length > 0 && (
+                    <span className="badge badge-neutral badge-sm">{grants.length} claims</span>
+                  )}
+                  {effective !== null && grants.some((g) => g.claimKey.split('.').length < 3) && (
+                    <span className="badge badge-warning badge-sm">includes wildcards</span>
+                  )}
+                </h4>
                 {effective === null ? (
-                  <p className="hint">loading…</p>
+                  <div className="flex justify-center py-8" aria-label="loading">
+                    <span className="loading loading-spinner" />
+                  </div>
                 ) : grants.length === 0 ? (
                   <p className="hint">no grants — this user has no claims at their next token</p>
                 ) : (
