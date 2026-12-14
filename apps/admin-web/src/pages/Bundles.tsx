@@ -6,6 +6,21 @@ import { ClaimTreePicker } from '../components/ClaimTreePicker.js';
 import { PageHeader } from '../components/PageHeader.js';
 import { DataTable, type Column } from '../components/DataTable.js';
 import { Modal } from '../components/Modal.js';
+import {
+  Alert,
+  Button,
+  Chip,
+  CircularProgress,
+  IconButton,
+  Paper,
+  Table,
+  TableBody,
+  TableCell,
+  TableContainer,
+  TableHead,
+  TableRow,
+  TextField,
+} from '@mui/material';
 
 /**
  * Claim bundles (docs/04): named, reusable collections of claim keys.
@@ -261,7 +276,7 @@ export function BundlesPage() {
       header: 'Claims',
       cell: (b) => (
         <span className="flex max-w-md flex-wrap gap-1">
-          {b.claims.map((k) => <span key={k} className="badge badge-primary badge-sm font-mono">{k}</span>)}
+          {b.claims.map((k) => <Chip key={k} size="small" color="primary" variant="outlined" className="font-mono" label={k} />)}
         </span>
       ),
     },
@@ -277,9 +292,9 @@ export function BundlesPage() {
       header: null,
       cell: (b) => (
         <div className="flex justify-end gap-1">
-          <button className="btn btn-ghost btn-xs" onClick={() => { setEditing(b); setEditForm({ name: b.name, description: b.description ?? '', claims: b.claims }); setEditError(null); }}>edit</button>
-          <button className="btn btn-ghost btn-xs" disabled={busy} onClick={() => openAssign(b)}>assign</button>
-          <button className="btn btn-ghost btn-xs text-error" disabled={busy} onClick={() => setDeleting(b)}>delete</button>
+          <Button variant="text" size="small" onClick={() => { setEditing(b); setEditForm({ name: b.name, description: b.description ?? '', claims: b.claims }); setEditError(null); }}>edit</Button>
+          <Button variant="text" size="small" disabled={busy} onClick={() => openAssign(b)}>assign</Button>
+          <Button variant="text" color="error" size="small" disabled={busy} onClick={() => setDeleting(b)}>delete</Button>
         </div>
       ),
       className: 'text-right',
@@ -296,14 +311,17 @@ export function BundlesPage() {
 
       {error && (
         <p className="error" role="alert">
-          {error} <button className="btn btn-ghost btn-xs" onClick={() => setError(null)}>×</button>
+          {error}{' '}
+          <IconButton aria-label="dismiss error" size="small" onClick={() => setError(null)}>
+            <span aria-hidden>×</span>
+          </IconButton>
         </p>
       )}
 
       <div>
-        <button className="btn btn-secondary btn-sm" onClick={() => { setForm({ name: '', description: '', claims: [] }); setShowCreate(true); setFormError(null); }}>
+        <Button variant="contained" color="secondary" size="small" onClick={() => { setForm({ name: '', description: '', claims: [] }); setShowCreate(true); setFormError(null); }}>
           + Create bundle
-        </button>
+        </Button>
       </div>
 
       {showCreate && (
@@ -314,23 +332,31 @@ export function BundlesPage() {
           onClose={() => { setShowCreate(false); setFormError(null); }}
           footer={
             <>
-              <button className="btn btn-primary btn-sm" disabled={busy || !form.name.trim() || form.claims.length === 0} onClick={() => void createBundle()}>
+              <Button variant="contained" size="small" disabled={busy || !form.name.trim() || form.claims.length === 0} onClick={() => void createBundle()}>
                 Create bundle
-              </button>
-              <button className="btn btn-ghost btn-sm" onClick={() => { setShowCreate(false); setFormError(null); }}>cancel</button>
+              </Button>
+              <Button variant="text" size="small" onClick={() => { setShowCreate(false); setFormError(null); }}>cancel</Button>
             </>
           }
         >
           <div className="form-grid">
-            <label className="field">
-              <span className="label-text">Name *</span>
-              <input className="field-input" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="hr-editor" autoComplete="off" />
-              <span className="field-help">lowercase letters/digits/_/- — shown on the Users page</span>
-            </label>
-            <label className="field">
-              <span className="label-text">Description</span>
-              <input className="field-input" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder="HR editor role" autoComplete="off" />
-            </label>
+            <TextField
+              label="Name *"
+              size="small"
+              value={form.name}
+              onChange={(e) => setForm({ ...form, name: e.target.value })}
+              placeholder="hr-editor"
+              slotProps={{ input: { autoComplete: 'off' } }}
+              helperText="lowercase letters/digits/_/- — shown on the Users page"
+            />
+            <TextField
+              label="Description"
+              size="small"
+              value={form.description}
+              onChange={(e) => setForm({ ...form, description: e.target.value })}
+              placeholder="HR editor role"
+              slotProps={{ input: { autoComplete: 'off' } }}
+            />
           </div>
 
           <ClaimTreePicker
@@ -340,7 +366,7 @@ export function BundlesPage() {
             onChange={(claims) => setForm({ ...form, claims })}
           />
 
-          {formError && <p className="error" role="alert">{formError}</p>}
+          {formError && <Alert severity="error" role="alert">{formError}</Alert>}
 
           <p className="hint">the keys union with direct grants at mint time; editing the bundle re-propagates to every holder on their next token</p>
         </Modal>
@@ -362,21 +388,25 @@ export function BundlesPage() {
           onClose={() => setEditing(null)}
           footer={
             <>
-              <button className="btn btn-primary btn-sm" disabled={busy || editForm.claims.length === 0} onClick={() => void saveEdit()}>Save</button>
-              <button className="btn btn-ghost btn-sm" onClick={() => setEditing(null)}>cancel</button>
+              <Button variant="contained" size="small" disabled={busy || editForm.claims.length === 0} onClick={() => void saveEdit()}>Save</Button>
+              <Button variant="text" size="small" onClick={() => setEditing(null)}>cancel</Button>
             </>
           }
         >
           <div className="form-grid">
-            <label className="field">
-              <span className="label-text">Name</span>
-              <input className="field-input" value={editForm.name} onChange={(e) => setEditForm({ ...editForm, name: e.target.value })} />
-              <span className="field-help">renaming keeps assignments — holders see the new name on their next token</span>
-            </label>
-            <label className="field">
-              <span className="label-text">Description</span>
-              <input className="field-input" value={editForm.description} onChange={(e) => setEditForm({ ...editForm, description: e.target.value })} />
-            </label>
+            <TextField
+              label="Name"
+              size="small"
+              value={editForm.name}
+              onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
+              helperText="renaming keeps assignments — holders see the new name on their next token"
+            />
+            <TextField
+              label="Description"
+              size="small"
+              value={editForm.description}
+              onChange={(e) => setEditForm({ ...editForm, description: e.target.value })}
+            />
           </div>
 
           <ClaimTreePicker
@@ -386,7 +416,7 @@ export function BundlesPage() {
             onChange={(claims) => setEditForm({ ...editForm, claims })}
           />
 
-          {editError && <p className="error" role="alert">{editError}</p>}
+          {editError && <Alert severity="error" role="alert">{editError}</Alert>}
         </Modal>
       )}
 
@@ -397,31 +427,35 @@ export function BundlesPage() {
           size="lg"
           onClose={() => setAssigning(null)}
         >
-          <label className="input input-sm flex items-center gap-2">
-            <Search className="size-4 shrink-0 text-base-content/40" aria-hidden />
-            <input
-              type="search"
-              className="grow"
-              placeholder="search users by username…"
-              aria-label="search users"
-              value={assignSearch}
-              onChange={(e) => setAssignSearch(e.target.value)}
-            />
-          </label>
+          <TextField
+            type="search"
+            size="small"
+            fullWidth
+            placeholder="search users by username…"
+            value={assignSearch}
+            onChange={(e) => setAssignSearch(e.target.value)}
+            slotProps={{
+              input: {
+                'aria-label': 'search users',
+                startAdornment: <Search className="mx-2 size-4 shrink-0 text-base-content/40" aria-hidden />,
+              },
+            }}
+          />
 
-          <div className="relative overflow-x-auto rounded-box border border-base-300">
-            <table className="table table-sm">
-              <thead>
-                <tr>
-                  <th>User</th>
-                  <th>Source</th>
-                  <th>Status</th>
-                  <th>Namespaces</th>
-                  <th></th>
-                </tr>
-              </thead>
-              <tbody>
-                {assignUsers.map((u) => {
+          <Paper variant="outlined" className="relative" sx={{ overflow: 'hidden' }}>
+            <TableContainer>
+              <Table size="small">
+                <TableHead>
+                  <TableRow>
+                    <TableCell>User</TableCell>
+                    <TableCell>Source</TableCell>
+                    <TableCell>Status</TableCell>
+                    <TableCell>Namespaces</TableCell>
+                    <TableCell />
+                  </TableRow>
+                </TableHead>
+                <TableBody>
+                  {assignUsers.map((u) => {
                   const holds = knownHolders.has(u.id);
                   // Rule (docs/06): assigning requires the user to hold
                   // EVERY namespace the bundle draws from — same gate as
@@ -431,26 +465,26 @@ export function BundlesPage() {
                   const missing = needed.filter((ns) => !(u.namespaces ?? []).includes(ns));
                   const ineligible = u.status !== 'active' || missing.length > 0;
                   return (
-                    <tr key={u.id} className="hover">
-                      <td><span className="font-mono">{u.username}</span></td>
-                      <td><span className="hint">{u.source}</span></td>
-                      <td><span className="hint">{u.status}</span></td>
-                      <td>
+                    <TableRow key={u.id} hover>
+                      <TableCell><span className="font-mono">{u.username}</span></TableCell>
+                      <TableCell><span className="hint">{u.source}</span></TableCell>
+                      <TableCell><span className="hint">{u.status}</span></TableCell>
+                      <TableCell>
                         <span className="hint">
                           {u.namespaces && u.namespaces.length > 0 ? u.namespaces.join(' · ') : 'none'}
                         </span>
                         {missing.length > 0 && (
-                          <span className="badge badge-warning badge-xs ml-1" title={`needs: ${missing.join(', ')} — assign the namespace(s) first`}>
-                            needs {missing.join(', ')}
-                          </span>
+                          <Chip size="small" color="warning" className="ml-1" title={`needs: ${missing.join(', ')} — assign the namespace(s) first`} label={`needs ${missing.join(', ')}`} />
                         )}
-                      </td>
-                      <td>
+                      </TableCell>
+                      <TableCell>
                         {holds ? (
-                          <button className="btn btn-ghost btn-xs text-error" disabled={busy} onClick={() => void unassignOne(assigning, u.id)}>remove</button>
+                          <Button variant="text" color="error" size="small" disabled={busy} onClick={() => void unassignOne(assigning, u.id)}>remove</Button>
                         ) : (
-                          <button
-                            className={`btn btn-ghost btn-xs ${ineligible ? 'opacity-50' : ''}`}
+                          <Button
+                            variant="text"
+                            size="small"
+                            className={ineligible ? 'opacity-50' : ''}
                             disabled={busy || ineligible}
                             title={
                               missing.length > 0
@@ -462,17 +496,18 @@ export function BundlesPage() {
                             onClick={() => void assignSelected(assigning, [u.id])}
                           >
                             assign
-                          </button>
+                          </Button>
                         )}
-                      </td>
-                    </tr>
+                      </TableCell>
+                    </TableRow>
                   );
                 })}
-              </tbody>
-            </table>
+              </TableBody>
+            </Table>
+            </TableContainer>
             {assignLoading && (
               <div className="absolute inset-0 flex items-center justify-center bg-base-100/60">
-                <span className="loading loading-spinner" aria-label="loading" />
+                <CircularProgress size={20} aria-label="loading" />
               </div>
             )}
             {!assignLoading && assignUsers.length === 0 && (
@@ -480,7 +515,7 @@ export function BundlesPage() {
                 {assignSearch.trim() ? `no users match “${assignSearch.trim()}”` : 'no users found'}
               </p>
             )}
-          </div>
+          </Paper>
 
           <p className="hint">
             the bundle's keys union with the user's direct grants at mint time — no per-user grant rows are
@@ -496,21 +531,18 @@ export function BundlesPage() {
           onClose={() => setDeleting(null)}
           footer={
             <>
-              <button className="btn btn-error btn-sm" disabled={busy} onClick={() => void remove(deleting)}>
+              <Button variant="contained" color="error" size="small" disabled={busy} onClick={() => void remove(deleting)}>
                 Delete bundle
-              </button>
-              <button className="btn btn-ghost btn-sm" onClick={() => setDeleting(null)}>cancel</button>
+              </Button>
+              <Button variant="text" size="small" onClick={() => setDeleting(null)}>cancel</Button>
             </>
           }
         >
-          <div className="flex items-start gap-3 rounded-lg border border-error/25 bg-error/5 px-3 py-2.5">
-            <TriangleAlert className="mt-0.5 size-4 shrink-0 text-error" aria-hidden />
-            <p className="text-sm">
-              {deleting.userCount > 0
-                ? `${deleting.userCount} user${deleting.userCount === 1 ? '' : 's'} hold${deleting.userCount === 1 ? 's' : ''} this bundle and lose its claims on their next token. Direct grants are untouched.`
-                : 'nobody holds this bundle — nothing else changes.'}
-            </p>
-          </div>
+          <Alert severity="error" icon={<TriangleAlert className="shrink-0" aria-hidden />}>
+            {deleting.userCount > 0
+              ? `${deleting.userCount} user${deleting.userCount === 1 ? '' : 's'} hold${deleting.userCount === 1 ? 's' : ''} this bundle and lose its claims on their next token. Direct grants are untouched.`
+              : 'nobody holds this bundle — nothing else changes.'}
+          </Alert>
         </Modal>
       )}
     </section>
