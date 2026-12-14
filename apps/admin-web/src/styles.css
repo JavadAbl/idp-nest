@@ -1,14 +1,70 @@
 /*
   IdP admin console styling — daisyUI 5 on Tailwind 4.
-  Components are daisyUI classes in the markup; this file only carries the
-  plugin entry, the theme, and the handful of semantic helpers the pages
-  share (.meta/.hint/.error etc. — kept so page markup stays readable and
-  tests keep their contracts, e.g. Security.test's 'alert-row').
+  Components are daisyUI classes in the markup; this file carries the
+  plugin entry, the theme, the design-token layer, and the handful of
+  semantic helpers the pages share (.meta/.hint/.error etc. — kept so
+  page markup stays readable and tests keep their contracts, e.g.
+  Security.test's 'alert-row').
+
+  ── Design tokens (docs/15 §5) ────────────────────────────────────────
+  Status colors, density, radii and type steps sit on top of daisyUI's
+  semantic vars. Pages/components reference these, never raw colors, so
+  the light and dark themes stay in lockstep. Test-asserted class names
+  (meta, hint, error, ok, field-*, form-*, check-row, alert-row, toasts,
+  toast-*) are NEVER renamed — the token layer only adds on top.
 */
 @import 'tailwindcss';
 @plugin 'daisyui' {
-  themes: light --default;
+  themes: light --default, dark --prefersdark;
 }
+
+/* Density: table row heights and card padding share these knobs so
+   every page's tables breathe identically (compact = 36px rows). */
+:root {
+  --row-h: 2.75rem;
+  --row-h-compact: 2.25rem;
+  --card-pad: 1.5rem;
+  --section-gap: 1.5rem;
+}
+
+/* Radii: cards rounder than controls; badges pill when short. */
+:root {
+  --radius-card: 10px;
+  --radius-control: 8px;
+}
+
+/* Numeric columns (IDs, counts, timestamps): align the digits. */
+.tnum { font-variant-numeric: tabular-nums; }
+
+/* Layout: main content region — one max-width for readability on wide
+   screens, applied by the shell (App.tsx). */
+.page { @apply mx-auto w-full max-w-7xl; }
+
+/* ── Page header (docs/15 G6): title + description + actions slot ──── */
+.page-header { @apply mb-6 flex flex-wrap items-start justify-between gap-4; }
+.page-header h1 { @apply text-xl font-semibold tracking-tight; }
+.page-header .page-desc { @apply mt-1 text-base text-base-content/60; }
+.page-header .page-actions { @apply flex flex-wrap items-center gap-2; }
+
+/* ── Stat cards (Dashboard): value + label + optional hint ─────────── */
+.stat-card { @apply card bg-base-100 shadow-sm border border-base-200; }
+.stat-card .stat-card-body { @apply flex flex-col gap-1 p-5; }
+.stat-card .stat-card-value { @apply text-2xl font-semibold; font-variant-numeric: tabular-nums; }
+.stat-card .stat-card-label { @apply text-sm font-medium text-base-content/60; }
+.stat-card .stat-card-hint { @apply text-xs text-base-content/50; }
+
+/* ── Table density tokens: the shared data-table look ────────────────
+   daisyUI's table plus our row/density decisions in one place; pages
+   that need compact rows add .table-compact. Sticky header stays inside
+   .table-scroll so wide tables scroll in their card, never the page
+   (docs/15 §7). */
+.table-base { @apply table table-sm; }
+.table-base thead th { @apply sticky top-0 z-10 bg-base-100 text-base-content/60 font-medium whitespace-nowrap border-b border-base-200; }
+.table-base tbody tr { @apply hover:bg-base-200/50; }
+.table-base tbody td { @apply align-middle; }
+.table-base .cell-num { @apply text-right; font-variant-numeric: tabular-nums; }
+.table-base .cell-mono { @apply font-mono text-xs whitespace-nowrap; }
+.table-scroll { @apply overflow-x-auto; }
 
 /* One-time secret reveal (Clients page): warning-yellow, wraps anywhere. */
 .secret {
@@ -21,10 +77,11 @@
 .error { @apply alert alert-error py-2 px-3 text-sm; }
 .ok { @apply alert alert-success py-2 px-3 text-sm; }
 
-/* ── Form styling (shared) ──────────────────────────────────────────────
+/* ── Form styling (shared) ─────────────────────────────────────────────
    daisyUI field parts assembled consistently: label ABOVE input with a
-   consistent 4px gap, help/error BELOW, inputs full-width at a comfortable
-   size (input-md — input-sm everywhere made dense admin forms tiring). */
+   consistent 4px gap, help/error BELOW, inputs full-width at a
+   comfortable size (input-md — input-sm everywhere made dense admin
+   forms tiring). */
 .field { @apply flex w-full flex-col gap-1; }
 .field > .label-text { @apply text-sm font-medium text-base-content/80; }
 .field-input { @apply input w-full; }
@@ -39,7 +96,7 @@
 .form-grid .col-span-2 { @apply sm:col-span-2; }
 
 /* Card-hosted forms: roomier padding + a divider above the actions. */
-.form-card { @apply card bg-base-100 shadow-sm; }
+.form-card { @apply card bg-base-100 shadow-sm border border-base-200; }
 .form-card .card-body { @apply gap-4 p-5; }
 .form-actions { @apply flex flex-wrap items-center gap-2 border-t border-base-200 pt-4; }
 
