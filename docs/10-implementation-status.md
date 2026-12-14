@@ -430,3 +430,23 @@ Validated in-sandbox: compose YAML parse, prod build (no dev values
 baked), entrypoint JWKS logic both cases, live /api/health 200. Image
 builds themselves need a docker host — first `docker compose up -d
 --build` on staging is the remaining verification step (runbook §3-4).
+
+## Console UI redesign (branch `feature/admin-console-ui-redesign`, 2026-12-14)
+
+Status: **all phases complete**, per the plan in
+[15-admin-console-ui-redesign-plan.md](./15-admin-console-ui-redesign-plan.md).
+Shipped as one commit per phase on the branch; every phase landed with the
+full admin-web suite green (102/102, up from the 92/92 baseline — the 10
+new tests cover DataTable + Dashboard).
+
+| Phase | What shipped |
+| --- | --- |
+| 1 — tokens | daisyUI dark theme (`--prefersdark`), density/radii/type tokens, `.page-header`/`.stat-card`/`.table-base`/`.table-scroll` looks, `StatusBadge` (single status→tone map). All test-asserted legacy classes kept. |
+| 2+3 — shell + dashboard | `Sidebar` (grouped nav, lucide icons, claim gating identical) + `Topbar` (breadcrumb, dark toggle persisted to localStorage, admin menu); new `Dashboard` page at `/` with claim-aware stat cards, security attention strip, recent audit activity — composed only from existing GETs; unknown routes land on the Dashboard, not the Users table. |
+| 4 — shared components | `DataTable` (column defs, sticky header, shared empty/loading/error states, footer slot, `onRowClick`), `PageHeader`, `EmptyState`, `useApi` hook. |
+| 5 — form system | `FormField`/`FormGrid`/`FormActions`; Modal gains `sm` size + pinned footer slot. |
+| 6-10 — page conversions | Security, Tokens, Sessions, Scopes, Bundles, Clients, Catalog and Users rebuilt on the shared layers; every test-asserted selector (labels, placeholders, `alert-row`, empty-state texts, pagination) kept — all 8 pages' suites pass unchanged. |
+
+Verification per phase: `npm test` (vitest, 102/102), `npm run build`
+(tsc + vite, clean), `npm run lint` (oxlint, 0 warnings). No changes under
+`src/api/` — presentation-only, per the plan's non-goals.

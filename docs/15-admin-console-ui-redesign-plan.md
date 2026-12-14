@@ -2,6 +2,8 @@
 
 Planning doc, branch `feature/admin-console-ui-redesign`, forked from `dev` (2026-12-14). Target: rebuild the admin console's **presentation layer** into a professional admin dashboard — sidebar navigation, data-dense tables, dashboard overview, polished forms, consistent design tokens — without changing the API contracts, the claim-based navigation semantics, or the existing test contracts.
 
+> **Status: IMPLEMENTED (2026-12-14)** — all phases shipped on this branch, one commit per phase, each landing with the full admin-web suite green (102/102). See the "Console UI redesign" section in [10-implementation-status.md](./10-implementation-status.md) for what shipped per phase. This doc is kept as the design record.
+
 ## 1. Where the console stands today
 
 - **Stack**: React 19 + react-router-dom 7, Vite 6, **Tailwind CSS 4 + daisyUI 5** (`@plugin 'daisyui'`, light theme only), `lucide-react` icons. Pure API client — every management action goes through `/api` (`src/api/client.ts`, OpenAPI-generated types). No state library; each page fetches its own data with `useState`/`useEffect`.
