@@ -168,15 +168,17 @@ export function ClaimTreePicker({
         className="flex min-h-8 w-full flex-wrap items-center gap-1 rounded-lg border border-base-300 bg-base-100 px-2 py-1"
       >
         {selected.map((k) => (
-          <Chip
-            key={k}
-            size="small"
-            color="primary"
-            className="font-mono"
-            label={k}
-            onDelete={() => toggle(k)}
-            aria-label={`remove ${k}`}
-          />
+          <span key={k} className="badge badge-primary badge-sm gap-1 font-mono">
+            {k}
+            <button
+              type="button"
+              aria-label={`remove ${k}`}
+              className="cursor-pointer"
+              onClick={() => toggle(k)}
+            >
+              ×
+            </button>
+          </span>
         ))}
         {covered.map((k) => (
           <Chip
