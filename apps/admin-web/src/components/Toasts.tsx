@@ -1,9 +1,11 @@
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
+import { IconButton } from '@mui/material';
 
 /**
  * Minimal toast layer: success/error/neutral feedback that auto-dismisses.
- * No dependency — the console is small enough that a context + 3 CSS
- * classes beat pulling in a toast library.
+ * MUI IconButton for the dismiss affordance (docs/16 phase 1); the
+ * .toasts/.toast/.toast-* classes stay (test contracts, styles.css) and
+ * carry the visuals via the bridged semantic vars.
  */
 export type ToastKind = 'ok' | 'error' | 'info';
 
@@ -43,9 +45,14 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         {toasts.map((t) => (
           <div key={t.id} className={`toast toast-${t.kind}`} role={t.kind === 'error' ? 'alert' : 'status'}>
             <span>{t.text}</span>
-            <button className="btn btn-ghost btn-xs" aria-label="dismiss" onClick={() => setToasts((x) => x.filter((y) => y.id !== t.id))}>
-              ×
-            </button>
+            <IconButton
+              aria-label="dismiss"
+              size="small"
+              onClick={() => setToasts((x) => x.filter((y) => y.id !== t.id))}
+              sx={{ ml: 'auto', py: 0, px: 0.5 }}
+            >
+              <span aria-hidden>×</span>
+            </IconButton>
           </div>
         ))}
       </div>

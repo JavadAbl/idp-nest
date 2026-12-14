@@ -1,25 +1,27 @@
 import type { LucideIcon } from 'lucide-react';
 import { AlertTriangle, BadgeCheck, BadgeHelp, CircleSlash, Clock } from 'lucide-react';
+import { Chip } from '@mui/material';
 
 /**
  * StatusBadge — the single status→tone vocabulary in the console
  * (docs/15 §5). Every status string the console renders (user
  * provenance, catalog state, session/audit tones) maps to one tone
- * here; pages must not keep private `*_TONE` maps. Tones ride daisyUI
- * semantic classes only, so dark mode follows the theme vars.
+ * here; pages must not keep private `*_TONE` maps. MUI Chip since
+ * docs/16 phase 1; tones map to MUI palette colors so dark mode
+ * follows the color scheme automatically.
  */
 
-/** Tone → daisyUI badge class. Keep in sync with the tokens doc. */
-const TONE_CLASS = {
-  success: 'badge-success',
-  warning: 'badge-warning',
-  error: 'badge-error',
-  info: 'badge-info',
-  primary: 'badge-primary',
-  neutral: 'badge-ghost',
+/** Tone → MUI Chip color. Keep in sync with the tokens doc. */
+const TONE_COLOR = {
+  success: 'success',
+  warning: 'warning',
+  error: 'error',
+  info: 'info',
+  primary: 'primary',
+  neutral: 'default',
 } as const;
 
-export type Tone = keyof typeof TONE_CLASS;
+export type Tone = keyof typeof TONE_COLOR;
 
 /** Every status key the console knows, with label + tone + icon. */
 const STATUS: Record<string, { label: string; tone: Tone; icon?: LucideIcon }> = {
@@ -61,12 +63,19 @@ export function StatusBadge({
   const label = def?.label ?? fallback ?? status;
   const Icon = def?.icon;
   return (
-    <span
-      className={`badge badge-${size} ${TONE_CLASS[def?.tone ?? 'neutral']}`}
+    <Chip
+      color={TONE_COLOR[def?.tone ?? 'neutral']}
+      size="small"
+      label={
+        <span
+          className={`tnum inline-flex items-center gap-1 ${size === 'xs' ? 'text-[11px]' : 'text-xs'}`}
+        >
+          {Icon && <Icon className="h-3 w-3" aria-hidden />}
+          {label}
+        </span>
+      }
       title={title}
-    >
-      {Icon && <Icon className="h-3 w-3" aria-hidden />}
-      {label}
-    </span>
+      sx={{ borderRadius: '9999px', height: 'auto', '& .MuiChip-label': { px: 1 } }}
+    />
   );
 }
