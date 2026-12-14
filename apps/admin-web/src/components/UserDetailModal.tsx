@@ -25,6 +25,18 @@ import type {
 import { Modal } from './Modal.js';
 import { Tabs } from './Tabs.js';
 import { ClaimTreePicker } from './ClaimTreePicker.js';
+import {
+  Button,
+  Chip,
+  CircularProgress,
+  Paper,
+  Table,
+  TableBody,
+  TableCell,
+  TableContainer,
+  TableHead,
+  TableRow,
+} from '@mui/material';
 
 /**
  * UserDetailModal — the single-user operations, as daisyUI tabs inside a
@@ -40,21 +52,21 @@ import { ClaimTreePicker } from './ClaimTreePicker.js';
  * any button, tab, badge or title attribute.
  */
 
-/** badge tone per provenance (effective-permissions table). */
-const PROV_TONE: Record<string, string> = {
-  admin: 'badge-info',
-  'group-rule': 'badge-success',
+/** chip color per provenance (effective-permissions table). */
+const PROV_TONE: Record<string, 'info' | 'success' | 'warning' | 'primary' | 'default'> = {
+  admin: 'info',
+  'group-rule': 'success',
   // legacy only: services could grant before the console-only policy
-  broker: 'badge-warning',
+  broker: 'warning',
   // curated collections assigned once to many users (Bundles page)
-  bundle: 'badge-primary',
+  bundle: 'primary',
 };
-/** badge tone per catalog status (effective-permissions table). */
-const CATALOG_TONE: Record<string, string> = {
-  approved: 'badge-success',
-  pending: 'badge-warning',
-  retired: 'badge-error',
-  absent: 'badge-ghost',
+/** chip color per catalog status (effective-permissions table). */
+const CATALOG_TONE: Record<string, 'success' | 'warning' | 'error' | 'default'> = {
+  approved: 'success',
+  pending: 'warning',
+  retired: 'error',
+  absent: 'default',
 };
 
 /** compact labelled fact for the Overview grid — icon, label, value. */
@@ -166,9 +178,9 @@ export function UserDetailModal({
                     {new Date(user.createdAt).toLocaleDateString()}
                   </Fact>
                   <Fact icon={<ShieldOff className="size-4" aria-hidden />} label="Status">
-                    <span className={`badge badge-sm ${user.status === 'active' ? 'badge-success' : 'badge-ghost'}`}>{user.status}</span>
+                    <Chip size="small" color={user.status === 'active' ? 'success' : 'default'} label={user.status} />
                     {user.source === 'ad' && user.adEnabled === false && (
-                      <span className="badge badge-error badge-sm ml-1">disabled in AD</span>
+                      <Chip size="small" color="error" className="ml-1" label="disabled in AD" />
                     )}
                   </Fact>
                   {user.source === 'ad' && user.adSyncedAt && (
@@ -191,10 +203,10 @@ export function UserDetailModal({
                       <TriangleAlert className="size-3.5 shrink-0" aria-hidden />
                       signing out every device kills live tokens on their next refresh
                     </p>
-                    <button className="btn btn-error btn-outline btn-sm gap-2" disabled={busy} onClick={onRevokeAllSessions}>
+                    <Button variant="outlined" color="error" size="small" className="gap-2" disabled={busy} onClick={onRevokeAllSessions}>
                       <ShieldOff className="size-4" aria-hidden />
                       Revoke all sessions
-                    </button>
+                    </Button>
                   </div>
                 </div>
               </div>
@@ -214,36 +226,38 @@ export function UserDetailModal({
                   a user may only log in to clients whose namespace they hold, and claims may only be granted
                   inside held namespaces — removing one is an instant revoke
                 </p>
-                <div className="flex flex-wrap gap-2 items-center">
+                <div className="flex flex-wrap items-center gap-2">
                   {nsOptions.map((ns) => {
                     const on = nsDraft.includes(ns);
                     const saved = nsView?.namespaces.includes(ns);
                     return (
-                      <button
+                      <Button
                         key={ns}
-                        // held=dashed tint, pending-change=contrast outline
-                        // (btn-outline over btn-primary keeps it readable)
-                        className={`btn btn-xs ${on ? 'btn-primary' : 'btn-outline'} ${
-                          on !== saved ? 'outline-2 outline-offset-2 outline-primary' : ''
-                        }`}
+                        // held=contained, pending-change=outlined contrast ring
+                        variant={on ? 'contained' : 'outlined'}
+                        color={on ? 'primary' : 'inherit'}
+                        size="small"
+                        className={on !== saved ? 'outline-2 outline-offset-2 outline-primary' : ''}
                         disabled={nsBusy}
                         title={on !== saved ? (on ? `adding ${ns} — not saved yet` : `removing ${ns} — not saved yet`) : undefined}
                         onClick={() => onNsDraftChange(on ? nsDraft.filter((x) => x !== ns) : [...nsDraft, ns])}
                       >
                         {ns}
-                      </button>
+                      </Button>
                     );
                   })}
                   {nsOptions.length === 0 && <span className="hint">no registered clients yet</span>}
-                  <button
-                    className="btn btn-primary btn-xs gap-1.5"
+                  <Button
+                    variant="contained"
+                    size="small"
+                    className="gap-1.5"
                     disabled={nsBusy || !nsView || !nsDirty}
                     onClick={onNsSave}
                   >
                     <Save className="size-3.5" aria-hidden />
                     save memberships
-                  </button>
-                  {nsDirty && <span className="badge badge-warning badge-xs">unsaved changes</span>}
+                  </Button>
+                  {nsDirty && <Chip size="small" color="warning" label="unsaved changes" />}
                 </div>
                 {nsView && (
                   <p className="hint">
@@ -302,19 +316,20 @@ export function UserDetailModal({
                         <div className="min-w-0">
                           <p className="flex items-center gap-2 text-sm font-medium">
                             {b.name}
-                            {held && <span className="badge badge-primary badge-xs">assigned</span>}
+                            {held && <Chip size="small" color="primary" label="assigned" />}
                             {missing.length > 0 && (
-                              <span className="badge badge-warning badge-xs" title={`needs: ${missing.join(', ')}`}>
-                                needs {missing.join(', ')}
-                              </span>
+                              <Chip size="small" color="warning" title={`needs: ${missing.join(', ')}`} label={`needs ${missing.join(', ')}`} />
                             )}
                           </p>
                           <p className="hint">
                             {b.claims.join(' · ')}{b.description ? ` — ${b.description}` : ''}
                           </p>
                         </div>
-                        <button
-                          className={`btn btn-sm shrink-0 gap-1.5 ${held ? 'btn-error btn-outline' : 'btn-outline'}`}
+                        <Button
+                          variant="outlined"
+                          color={held ? 'error' : 'inherit'}
+                          size="small"
+                          className="shrink-0 gap-1.5"
                           disabled={bundleBusy || ineligible}
                           // accessible name carries the bundle name (tests
                           // click by it) and says what the click does
@@ -340,7 +355,7 @@ export function UserDetailModal({
                               Assign
                             </>
                           )}
-                        </button>
+                        </Button>
                       </div>
                     );
                   })}
@@ -368,22 +383,25 @@ export function UserDetailModal({
                   coveredNote="from bundle/AD rule"
                 />
                 <div className="flex flex-wrap gap-2">
-                  <button
-                    className="btn btn-primary btn-sm"
+                  <Button
+                    variant="contained"
+                    size="small"
                     disabled={busy || grantKeys.length === 0}
                     onClick={onGrant}
                   >
                     Grant {grantKeys.length > 1 ? `${grantKeys.length} keys` : 'key'}
-                  </button>
+                  </Button>
                   {grantKeys.map((k) => (
-                    <button
+                    <Button
                       key={k}
-                      className="btn btn-error btn-outline btn-xs"
+                      variant="outlined"
+                      color="error"
+                      size="small"
                       disabled={busy}
                       onClick={() => onRevoke(k)}
                     >
                       Revoke {k}
-                    </button>
+                    </Button>
                   ))}
                 </div>
                 <p className="hint">
@@ -406,71 +424,81 @@ export function UserDetailModal({
                 <h4 className="flex flex-wrap items-center gap-2 font-semibold">
                   Effective permissions
                   {effective !== null && grants.length > 0 && (
-                    <span className="badge badge-neutral badge-sm">{grants.length} claims</span>
+                    <Chip size="small" label={`${grants.length} claims`} />
                   )}
                   {effective !== null && grants.some((g) => g.claimKey.split('.').length < 3) && (
-                    <span className="badge badge-warning badge-sm">includes wildcards</span>
+                    <Chip size="small" color="warning" label="includes wildcards" />
                   )}
                 </h4>
                 {effective === null ? (
                   <div className="flex justify-center py-8" aria-label="loading">
-                    <span className="loading loading-spinner" />
+                    <CircularProgress size={20} />
                   </div>
                 ) : grants.length === 0 ? (
                   <p className="hint">no grants — this user has no claims at their next token</p>
                 ) : (
-                  <div className="overflow-x-auto rounded-box border border-base-300">
-                    <table className="table table-sm">
-                      <thead>
-                        <tr>
-                          <th>Claim</th>
-                          <th>Source</th>
-                          <th>Catalog</th>
-                          <th>Granted by</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {grants.map((g) => (
-                          <tr key={g.claimKey}>
-                            <td>
-                              <code className="kbd kbd-sm">{g.claimKey}</code>
-                              {g.claimKey.split('.').length < 3 && (
-                                <span className="hint"> · wildcard (covers future actions)</span>
-                              )}
-                            </td>
-                            <td>
-                              <span
-                                className={`badge badge-sm ${PROV_TONE[g.provenance] ?? 'badge-ghost'}`}
-                                title={
-                                  g.provenance === 'broker'
-                                    ? `${g.grantedBy} — recorded before the console-only grant policy; services can no longer grant claims`
-                                    : g.provenance === 'bundle'
-                                      ? `${g.grantedBy} — a curated collection assigned on the Bundles page; the bundle is the source, not a per-user grant`
-                                      : undefined
-                                }
-                              >
-                                {g.provenance === 'group-rule'
-                                  ? 'AD group'
-                                  : g.provenance === 'broker'
-                                    ? 'service (legacy)'
-                                    : g.provenance === 'bundle'
-                                      ? g.grantedBy.replace('bundle:', '')
-                                      : 'admin'}
-                              </span>
-                            </td>
-                            <td>
-                              {g.claimKey.split('.').length < 3 ? (
-                                <span className="hint">n/a (namespace)</span>
-                              ) : (
-                                <span className={`badge badge-sm ${CATALOG_TONE[g.catalogStatus] ?? 'badge-ghost'}`}>{g.catalogStatus}</span>
-                              )}
-                            </td>
-                            <td className="hint">{g.reason ?? '—'}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                  <Paper variant="outlined" sx={{ overflow: 'hidden' }}>
+                    <TableContainer>
+                      <Table size="small">
+                        <TableHead>
+                          <TableRow>
+                            <TableCell>Claim</TableCell>
+                            <TableCell>Source</TableCell>
+                            <TableCell>Catalog</TableCell>
+                            <TableCell>Granted by</TableCell>
+                          </TableRow>
+                        </TableHead>
+                        <TableBody>
+                          {grants.map((g) => (
+                            <TableRow key={g.claimKey}>
+                              <TableCell>
+                                <code className="kbd kbd-sm">{g.claimKey}</code>
+                                {g.claimKey.split('.').length < 3 && (
+                                  <span className="hint"> · wildcard (covers future actions)</span>
+                                )}
+                              </TableCell>
+                              <TableCell>
+                                {/* label carries the title so the text node
+                                    itself owns the tooltip (tests assert
+                                    title on the rendered text element) */}
+                                <Chip
+                                  size="small"
+                                  color={PROV_TONE[g.provenance] ?? 'default'}
+                                  label={
+                                    <span
+                                      title={
+                                        g.provenance === 'broker'
+                                          ? `${g.grantedBy} — recorded before the console-only grant policy; services can no longer grant claims`
+                                          : g.provenance === 'bundle'
+                                            ? `${g.grantedBy} — a curated collection assigned on the Bundles page; the bundle is the source, not a per-user grant`
+                                            : undefined
+                                      }
+                                    >
+                                      {g.provenance === 'group-rule'
+                                        ? 'AD group'
+                                        : g.provenance === 'broker'
+                                          ? 'service (legacy)'
+                                          : g.provenance === 'bundle'
+                                            ? g.grantedBy.replace('bundle:', '')
+                                            : 'admin'}
+                                    </span>
+                                  }
+                                />
+                              </TableCell>
+                              <TableCell>
+                                {g.claimKey.split('.').length < 3 ? (
+                                  <span className="hint">n/a (namespace)</span>
+                                ) : (
+                                  <Chip size="small" color={CATALOG_TONE[g.catalogStatus] ?? 'default'} label={g.catalogStatus} />
+                                )}
+                              </TableCell>
+                              <TableCell className="hint">{g.reason ?? '—'}</TableCell>
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
+                    </TableContainer>
+                  </Paper>
                 )}
               </div>
             ),

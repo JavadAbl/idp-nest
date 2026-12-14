@@ -5,6 +5,7 @@ import { useToast } from './Toasts.js';
 import { Modal } from './Modal.js';
 import { Tabs } from './Tabs.js';
 import { ClaimTreePicker } from './ClaimTreePicker.js';
+import { Button, Chip, CircularProgress } from '@mui/material';
 
 /**
  * BulkActionsModal — operations on the checked user set, as tabs inside a
@@ -127,14 +128,16 @@ export function BulkActionsModal({
                       ? 'pick keys in the tree to enable the grant'
                       : `will grant ${bulkKeys.length} key${bulkKeys.length === 1 ? '' : 's'} to ${userIds.length} user${userIds.length === 1 ? '' : 's'}`}
                   </p>
-                  <button
-                    className="btn btn-primary btn-sm gap-2"
+                  <Button
+                    variant="contained"
+                    size="small"
+                    className="gap-2"
                     disabled={busy || bulkKeys.length === 0}
                     onClick={() => void bulkGrant()}
                   >
                     <CheckSquare className="size-4" aria-hidden />
                     Grant to selected
-                  </button>
+                  </Button>
                 </div>
               </div>
             ),
@@ -155,7 +158,7 @@ export function BulkActionsModal({
                 </p>
                 {allBundles === null ? (
                   <div className="flex justify-center py-8" aria-label="loading">
-                    <span className="loading loading-spinner" />
+                    <CircularProgress size={20} />
                   </div>
                 ) : allBundles.length === 0 ? (
                   <p className="hint">no bundles defined yet — create one on the Bundles page</p>
@@ -169,16 +172,16 @@ export function BulkActionsModal({
                         <div className="min-w-0">
                           <p className="flex items-center gap-2 text-sm font-medium">
                             {b.name}
-                            <span className="badge badge-ghost badge-xs">{b.claims.length} claims</span>
+                            <Chip size="small" label={`${b.claims.length} claims`} />
                           </p>
                           <p className="hint truncate">
                             {b.claims.join(' · ')}{b.description ? ` — ${b.description}` : ''}
                           </p>
                         </div>
-                        <button className="btn btn-outline btn-sm shrink-0 gap-1.5" disabled={busy} onClick={() => void bulkAssign(b)}>
+                        <Button variant="outlined" size="small" className="shrink-0 gap-1.5" disabled={busy} onClick={() => void bulkAssign(b)}>
                           <PackagePlus className="size-4" aria-hidden />
                           Assign
-                        </button>
+                        </Button>
                       </div>
                     ))}
                   </div>

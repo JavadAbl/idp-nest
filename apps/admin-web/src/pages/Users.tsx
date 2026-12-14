@@ -9,6 +9,7 @@ import {
   type UserNamespacesView,
 } from '../api/client.js';
 import { useToast } from '../components/Toasts.js';
+import { Alert, Button, Checkbox, Chip, IconButton, Paper, TextField, ToggleButton, ToggleButtonGroup } from '@mui/material';
 import { PageHeader } from '../components/PageHeader.js';
 import { DataTable, type Column } from '../components/DataTable.js';
 import { Modal } from '../components/Modal.js';
@@ -352,22 +353,20 @@ export function UsersPage() {
   const userColumns: Column<AdminUser>[] = [
     {
       header: (
-        <input
-          type="checkbox"
-          className="checkbox checkbox-xs"
-          aria-label="select all on page"
+        <Checkbox
+          size="small"
           checked={allOnPageChecked}
           onChange={toggleAllOnPage}
+          slotProps={{ input: { 'aria-label': 'select all on page' } }}
         />
       ),
       cell: (u) => (
         <span onClick={(e) => e.stopPropagation()}>
-          <input
-            type="checkbox"
-            className="checkbox checkbox-xs"
-            aria-label={`select ${u.username}`}
+          <Checkbox
+            size="small"
             checked={checked.has(u.id)}
             onChange={() => toggleChecked(u.id)}
+            slotProps={{ input: { 'aria-label': `select ${u.username}` } }}
           />
         </span>
       ),
@@ -380,9 +379,9 @@ export function UsersPage() {
       header: 'Status',
       cell: (u) => (
         <>
-          <span className={`badge badge-sm ${u.status === 'active' ? 'badge-success' : 'badge-ghost'}`}>{u.status}</span>
+          <Chip size="small" color={u.status === 'active' ? 'success' : 'default'} variant={u.status === 'active' ? 'outlined' : 'filled'} label={u.status} />
           {u.source === 'ad' && u.adEnabled === false && (
-            <span className="badge badge-error badge-sm ml-1">disabled in AD</span>
+            <Chip size="small" color="error" className="ml-1" label="disabled in AD" />
           )}
         </>
       ),
@@ -398,12 +397,14 @@ export function UsersPage() {
       />
       {error && (
         <p className="error" role="alert">
-          {error} <button className="btn btn-ghost btn-xs" onClick={() => setError(null)}>×</button>
+          {error}{' '}
+          <IconButton aria-label="dismiss error" size="small" onClick={() => setError(null)}>
+            <span aria-hidden>×</span>
+          </IconButton>
         </p>
       )}
 
-      <div className="card bg-base-100 shadow-sm" aria-label="directory sync">
-        <div className="card-body p-4 gap-2">
+      <Paper className="form-card" variant="outlined" aria-label="directory sync" sx={{ p: 2.5, display: 'flex', flexDirection: 'column', gap: 1.5 }}>
           <h3 className="font-semibold">Directory</h3>
           {syncStatus === null ? (
             <p className="hint">directory sync not available (dev mode or no domain controller configured)</p>
@@ -420,62 +421,67 @@ export function UsersPage() {
                 {syncStatus.adUsers} AD users imported
               </p>
               {lastRun?.error && (
-                <p className="error" role="alert">
+                <Alert severity="error" role="alert">
                   {lastRun.error}
-                </p>
+                </Alert>
               )}
-              <div className="flex flex-wrap gap-2 items-center">
-                <button
-                  className="btn btn-primary btn-sm"
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  variant="contained"
+                  size="small"
                   disabled={syncing || syncStatus.running}
                   onClick={() => void runSync()}
                 >
-                  {syncing || syncStatus.running ? <span className="loading loading-spinner loading-xs" /> : 'Sync from AD'}
-                </button>
+                  Sync from AD
+                </Button>
                 <span className="hint">
                   imports the whole domain so you can grant claims before a user&apos;s first login
                 </span>
               </div>
             </>
           )}
-        </div>
-      </div>
+      </Paper>
 
-      <div className="flex flex-wrap gap-2 items-center">
-        <input
-          className="input input-bordered input-sm w-64"
+      <div className="flex flex-wrap items-center gap-2">
+        <TextField
+          size="small"
+          sx={{ width: 256 }}
           placeholder="search username / email / name"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          aria-label="search users"
+          slotProps={{ input: { 'aria-label': 'search users' } }}
         />
         {search && (
-          <button className="btn btn-ghost btn-xs" onClick={() => setSearch('')}>
+          <Button variant="text" size="small" onClick={() => setSearch('')}>
             clear
-          </button>
+          </Button>
         )}
-        <div className="join" role="group" aria-label="filter by source">
+        <ToggleButtonGroup
+          size="small"
+          exclusive
+          value={source}
+          onChange={(_, value: '' | 'ad' | 'local' | null) => {
+            const next = value ?? '';
+            setSource(next);
+            setChecked(new Set());
+            void load({ page: 1, source: next });
+          }}
+          aria-label="filter by source"
+        >
           {([['', 'All'], ['ad', 'AD'], ['local', 'Local']] as const).map(([value, label]) => (
-            <button
-              key={value || 'all'}
-              className={`join-item btn btn-sm ${source === value ? 'btn-primary' : 'btn-ghost'}`}
-              aria-pressed={source === value}
-              onClick={() => {
-                setSource(value);
-                setChecked(new Set());
-                void load({ page: 1, source: value });
-              }}
-            >
+            <ToggleButton key={value || 'all'} value={value} aria-pressed={source === value}>
               {label}
-            </button>
+            </ToggleButton>
           ))}
-        </div>
-        <button
-          className="btn btn-secondary btn-sm"
+        </ToggleButtonGroup>
+        <Button
+          variant="contained"
+          color="secondary"
+          size="small"
           onClick={() => { setShowCreate(true); setFormError(null); }}
         >
           + Create user
-        </button>
+        </Button>
       </div>
 
       {/* relative anchor so the floating selection bar sticks to the grid */}
@@ -489,16 +495,14 @@ export function UsersPage() {
           error={error}
           emptyTitle={search ? `no users match "${search}"` : 'no users'}
           footer={
-            <div className="join" role="navigation" aria-label="users pagination">
-              <button className="join-item btn btn-sm" disabled={page <= 1} onClick={() => void load({ page: page - 1 })}>
+            <div className="flex items-center gap-2" role="navigation" aria-label="users pagination">
+              <Button size="small" disabled={page <= 1} onClick={() => void load({ page: page - 1 })}>
                 « prev
-              </button>
-              <button className="join-item btn btn-sm btn-disabled">
-                page {page} / {pageCount}
-              </button>
-              <button className="join-item btn btn-sm" disabled={page >= pageCount} onClick={() => void load({ page: page + 1 })}>
+              </Button>
+              <span className="meta">page {page} / {pageCount}</span>
+              <Button size="small" disabled={page >= pageCount} onClick={() => void load({ page: page + 1 })}>
                 next »
-              </button>
+              </Button>
             </div>
           }
           aria-label="users"
@@ -513,13 +517,13 @@ export function UsersPage() {
             role="region"
             aria-label="bulk actions bar"
           >
-            <span className="badge badge-primary badge-sm">{checked.size} selected</span>
-            <button className="btn btn-primary btn-sm" onClick={() => setBulkOpen(true)}>
+            <Chip size="small" color="primary" label={`${checked.size} selected`} />
+            <Button variant="contained" size="small" onClick={() => setBulkOpen(true)}>
               Bulk actions
-            </button>
-            <button className="btn btn-ghost btn-xs" onClick={() => setChecked(new Set())}>
+            </Button>
+            <Button variant="text" size="small" onClick={() => setChecked(new Set())}>
               clear
-            </button>
+            </Button>
           </div>
         )}
       </div>
@@ -568,68 +572,56 @@ export function UsersPage() {
             onSubmit={(e) => { e.preventDefault(); void createUser(); }}
             aria-label="create user"
           >
-            <div className="grid sm:grid-cols-2 gap-3">
-              <label className="field">
-                <span className="label-text">Username *</span>
-                <input
-                  className="field-input"
-                  value={form.username}
-                  onChange={(e) => setForm({ ...form, username: e.target.value })}
-                  placeholder="jsmith"
-                  autoComplete="off"
-                  required
-                  minLength={3}
-                  maxLength={100}
-                />
-              </label>
-              <label className="field">
-                <span className="label-text">Temporary password *</span>
-                <input
-                  className="field-input"
-                  type="password"
-                  value={form.password}
-                  onChange={(e) => setForm({ ...form, password: e.target.value })}
-                  placeholder="10+ characters"
-                  autoComplete="new-password"
-                  required
-                  minLength={10}
-                  maxLength={128}
-                />
-              </label>
-              <label className="field">
-                <span className="label-text">Email</span>
-                <input
-                  className="field-input"
-                  type="email"
-                  value={form.email}
-                  onChange={(e) => setForm({ ...form, email: e.target.value })}
-                  placeholder="jsmith@corp.local"
-                  autoComplete="off"
-                />
-              </label>
-              <label className="field">
-                <span className="label-text">Display name</span>
-                <input
-                  className="field-input"
-                  value={form.displayName}
-                  onChange={(e) => setForm({ ...form, displayName: e.target.value })}
-                  placeholder="John Smith"
-                  autoComplete="off"
-                />
-              </label>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <TextField
+                label="Username *"
+                size="small"
+                value={form.username}
+                onChange={(e) => setForm({ ...form, username: e.target.value })}
+                placeholder="jsmith"
+                slotProps={{ input: { autoComplete: 'off' } }}
+                required
+              />
+              <TextField
+                label="Temporary password *"
+                size="small"
+                type="password"
+                value={form.password}
+                onChange={(e) => setForm({ ...form, password: e.target.value })}
+                placeholder="10+ characters"
+                slotProps={{ input: { autoComplete: 'new-password' } }}
+                required
+              />
+              <TextField
+                label="Email"
+                size="small"
+                type="email"
+                value={form.email}
+                onChange={(e) => setForm({ ...form, email: e.target.value })}
+                placeholder="jsmith@corp.local"
+                slotProps={{ input: { autoComplete: 'off' } }}
+              />
+              <TextField
+                label="Display name"
+                size="small"
+                value={form.displayName}
+                onChange={(e) => setForm({ ...form, displayName: e.target.value })}
+                placeholder="John Smith"
+                slotProps={{ input: { autoComplete: 'off' } }}
+              />
             </div>
             {formError && (
-              <p className="error" role="alert">
+              <Alert severity="error" role="alert">
                 {formError}
-              </p>
+              </Alert>
             )}
             <div className="form-actions">
-              <button className="btn btn-primary btn-sm" type="submit" disabled={busy || !form.username.trim() || !form.password}>
+              <Button variant="contained" size="small" type="submit" disabled={busy || !form.username.trim() || !form.password}>
                 Create user
-              </button>
-              <button className="btn btn-ghost btn-sm" type="button" onClick={() => setShowCreate(false)}>
+              </Button>
+              <Button variant="text" size="small" type="button" onClick={() => setShowCreate(false)}>
                 cancel
-              </button>
+              </Button>
             </div>
           </form>
         </Modal>
