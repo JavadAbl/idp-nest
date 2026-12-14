@@ -19,6 +19,7 @@ export function Modal({
   description,
   onClose,
   size = 'md',
+  footer,
   children,
 }: {
   title: string;
@@ -26,7 +27,9 @@ export function Modal({
   description?: string;
   onClose: () => void;
   /** daisyUI's .modal-box is max-w-lg; wider dialogs opt in. */
-  size?: 'md' | 'lg' | 'xl';
+  size?: 'sm' | 'md' | 'lg' | 'xl';
+  /** Pinned footer row (form actions / confirm buttons) above the edge. */
+  footer?: ReactNode;
   children: ReactNode;
 }) {
   const titleId = useId();
@@ -65,7 +68,7 @@ export function Modal({
         aria-modal="true"
         aria-labelledby={titleId}
         aria-describedby={description ? descId : undefined}
-        className={`modal-box flex flex-col p-0 ${size === 'lg' ? 'max-w-2xl' : ''} ${size === 'xl' ? 'max-w-5xl w-11/12' : ''}`}
+        className={`modal-box flex flex-col p-0 ${size === 'sm' ? 'max-w-sm' : ''} ${size === 'lg' ? 'max-w-2xl' : ''} ${size === 'xl' ? 'max-w-5xl w-11/12' : ''}`}
       >
         <header className="flex items-start justify-between gap-3 border-b border-base-300 px-5 py-3">
           <div>
@@ -82,7 +85,10 @@ export function Modal({
             <X className="size-4" aria-hidden />
           </button>
         </header>
-        <div className="flex min-h-0 flex-col gap-3 overflow-y-auto px-5 py-4">{children}</div>
+        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5 py-4">{children}</div>
+        {footer && (
+          <footer className="form-actions px-5">{footer}</footer>
+        )}
       </div>
       {/* Backdrop click target. The dimmed background itself is painted by
           .modal-open, so this layer only needs to be clickable. */}
