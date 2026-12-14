@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { CircleAlert, KeyRound, Loader2, Plus, X } from 'lucide-react';
 import { isValidClaimSegment, type CatalogService } from '../../api/client.js';
 import { Modal } from '../../components/Modal.js';
+import { Alert, Button, IconButton, MenuItem, Select, TextField } from '@mui/material';
 
 /** The value of a select that means "type a new one instead". */
 const NEW = '__new__';
@@ -129,77 +130,78 @@ export function ClaimBuilderDialog({
       onClose={onClose}
     >
       <div className="grid gap-3 sm:grid-cols-2">
-        <label className="form-control w-full">
-          <div className="label pb-1">
-            <span className="label-text">Service</span>
-          </div>
-          <select
-            className="select select-bordered select-sm w-full"
+        <div className="flex w-full flex-col gap-1">
+          <span className="label-text">Service</span>
+          <Select
+            size="small"
+            fullWidth
             value={isNewService ? NEW : serviceChoice}
-            onChange={(e) => pickService(e.target.value)}
+            onChange={(e) => pickService(e.target.value as string)}
           >
             {services.map((s) => (
-              <option key={s} value={s}>
+              <MenuItem key={s} value={s}>
                 {s}
-              </option>
+              </MenuItem>
             ))}
-            <option value={NEW}>+ New service…</option>
-          </select>
+            <MenuItem value={NEW}>+ New service…</MenuItem>
+          </Select>
           {isNewService && (
-            <input
-              className="input input-bordered input-sm w-full mt-2 font-mono"
+            <TextField
+              size="small"
+              className="mt-2 w-full font-mono"
               placeholder="new service, e.g. billing"
               value={newService}
               onChange={(e) => {
                 setNewService(e.target.value);
                 setError(null);
               }}
-              autoComplete="off"
+              slotProps={{ input: { autoComplete: 'off' } }}
             />
           )}
-        </label>
+        </div>
 
-        <label className="form-control w-full">
-          <div className="label pb-1">
-            <span className="label-text">Controller</span>
-          </div>
-          <select
-            className="select select-bordered select-sm w-full"
+        <div className="flex w-full flex-col gap-1">
+          <span className="label-text">Controller</span>
+          <Select
+            size="small"
+            fullWidth
             value={isNewController ? NEW : controllerChoice}
             onChange={(e) => {
-              setControllerChoice(e.target.value);
+              setControllerChoice(e.target.value as string);
               setError(null);
             }}
             disabled={isNewService}
             title={isNewService ? 'a new service starts with a new controller' : undefined}
           >
             {controllers.map((c) => (
-              <option key={c} value={c}>
+              <MenuItem key={c} value={c}>
                 {c}
-              </option>
+              </MenuItem>
             ))}
-            <option value={NEW}>+ New controller…</option>
-          </select>
+            <MenuItem value={NEW}>+ New controller…</MenuItem>
+          </Select>
           {isNewController && (
-            <input
-              className="input input-bordered input-sm w-full mt-2 font-mono"
+            <TextField
+              size="small"
+              className="mt-2 w-full font-mono"
               placeholder={isNewService ? 'new controller, e.g. invoices' : `new controller in ${service}`}
               value={newController}
               onChange={(e) => {
                 setNewController(e.target.value);
                 setError(null);
               }}
-              autoComplete="off"
+              slotProps={{ input: { autoComplete: 'off' } }}
             />
           )}
-        </label>
+        </div>
       </div>
 
       <div className="rounded-lg border border-base-300 bg-base-200/40 p-3 flex flex-col gap-2">
         <span className="label-text font-medium">Actions</span>
         <div className="flex flex-wrap gap-2">
-          <input
-            className="input input-bordered input-sm flex-1 min-w-40 font-mono"
+          <TextField
+            size="small"
+            className="min-w-40 flex-1 font-mono"
             placeholder="action, e.g. export"
             value={action}
             onChange={(e) => {
@@ -212,11 +214,11 @@ export function ClaimBuilderDialog({
                 addAction();
               }
             }}
-            autoComplete="off"
-            aria-label="action name"
+            slotProps={{ input: { autoComplete: 'off', 'aria-label': 'action name' } }}
           />
-          <input
-            className="input input-bordered input-sm flex-1 min-w-40"
+          <TextField
+            size="small"
+            className="min-w-40 flex-1"
             placeholder="title (optional)"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
@@ -226,13 +228,12 @@ export function ClaimBuilderDialog({
                 addAction();
               }
             }}
-            autoComplete="off"
-            aria-label="action title"
+            slotProps={{ input: { autoComplete: 'off', 'aria-label': 'action title' } }}
           />
-          <button type="button" className="btn btn-sm btn-soft btn-primary" onClick={addAction}>
+          <Button type="button" variant="contained" color="primary" size="small" onClick={addAction}>
             <Plus className="size-4" aria-hidden />
             Add
-          </button>
+          </Button>
         </div>
         <p className="hint flex items-center gap-1.5 font-mono">
           <KeyRound className="size-3.5" aria-hidden />
@@ -249,40 +250,38 @@ export function ClaimBuilderDialog({
                 <code className="truncate text-sm">{q.key}</code>
                 {q.title && <span className="meta truncate">{q.title}</span>}
               </div>
-              <button
-                type="button"
-                className="btn btn-ghost btn-square btn-xs"
+              <IconButton
                 aria-label={`remove ${q.key}`}
+                size="small"
                 onClick={() => setQueue((items) => items.filter((i) => i.key !== q.key))}
               >
                 <X className="size-3.5" aria-hidden />
-              </button>
+              </IconButton>
             </li>
           ))}
         </ul>
       )}
 
       {error && (
-        <div className="alert alert-error py-2 text-sm" role="alert">
-          <CircleAlert className="size-4" aria-hidden />
-          <span>{error}</span>
-        </div>
+        <Alert severity="error" role="alert" icon={<CircleAlert className="size-4" aria-hidden />}>
+          {error}
+        </Alert>
       )}
 
       {/* modal-action supplies the right-aligned footer row; mt-0 because
           the body's own gap already spaces it. */}
-      <div className="modal-action mt-0">
-        <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>
+      <div className="mt-4 flex justify-end gap-2">
+        <Button type="button" variant="text" size="small" onClick={onClose}>
           Cancel
-        </button>
-        <button type="button" className="btn btn-primary btn-sm" disabled={busy || queue.length === 0} onClick={() => void register()}>
+        </Button>
+        <Button type="button" variant="contained" size="small" disabled={busy || queue.length === 0} onClick={() => void register()}>
           {busy ? (
             <Loader2 className="size-4 animate-spin" aria-hidden />
           ) : (
             <Plus className="size-4" aria-hidden />
           )}
           {queue.length === 0 ? 'Register claims' : `Register ${queue.length} claim${queue.length === 1 ? '' : 's'}`}
-        </button>
+        </Button>
       </div>
     </Modal>
   );

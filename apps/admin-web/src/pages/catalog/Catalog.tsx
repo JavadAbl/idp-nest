@@ -8,13 +8,13 @@ import {
   Loader2,
   Plus,
   RefreshCw,
-  Search,
   Sprout,
   Trash2,
   UserCog,
   type LucideIcon,
 } from 'lucide-react';
 import { api, type CatalogService } from '../../api/client.js';
+import { Alert, Button, IconButton, TextField } from '@mui/material';
 import { useToast } from '../../components/Toasts.js';
 import { Modal } from '../../components/Modal.js';
 import { PageHeader } from '../../components/PageHeader.js';
@@ -187,35 +187,34 @@ export function CatalogPage() {
         title="Claim catalog"
         desc={`${plural(totals.services, 'service')} · ${plural(totals.controllers, 'controller')} · ${plural(totals.actions, 'action')} — every row here is grantable`}
         actions={
-          <button className="btn btn-primary btn-sm" onClick={() => openBuilder()}>
+          <Button variant="contained" size="small" onClick={() => openBuilder()}>
             <Plus className="size-4" aria-hidden />
             Add claims
-          </button>
+          </Button>
         }
       />
 
       {error && (
-        <div className="alert alert-error py-2 text-sm" role="alert">
-          <CircleAlert className="size-4" aria-hidden />
+        <Alert severity="error" role="alert" icon={<CircleAlert className="size-4" aria-hidden />}>
           <span>{error}</span>
-          <button className="btn btn-ghost btn-xs" onClick={() => setError(null)}>
+          <Button variant="text" size="small" onClick={() => setError(null)}>
             dismiss
-          </button>
-        </div>
+          </Button>
+        </Alert>
       )}
 
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <label className="input input-bordered input-sm flex w-full max-w-md items-center gap-2">
-          <Search className="size-4 opacity-50" aria-hidden />
-          <input
-            type="search"
-            className="grow bg-transparent outline-none"
-            placeholder="filter services, controllers, actions…"
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-            aria-label="filter catalog"
-          />
-        </label>
+        <TextField
+          type="search"
+          size="small"
+          sx={{ maxWidth: 448, width: '100%' }}
+          placeholder="filter services, controllers, actions…"
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+          // aria-label on the input element itself, so getByLabelText
+          // resolves to the form control the tests type into
+          slotProps={{ input: { 'aria-label': 'filter catalog' } }}
+        />
 
         {/* Legend for the source icons on each action row. */}
         <div className="flex items-center gap-3 text-xs text-base-content/60">
@@ -243,10 +242,10 @@ export function CatalogPage() {
           <p className="meta mt-1">
             services declare claims by pushing their catalog on the broker at startup — or add them by hand here.
           </p>
-          <button className="btn btn-primary btn-sm mt-3" onClick={() => openBuilder()}>
+          <Button variant="contained" size="small" sx={{ mt: 2 }} onClick={() => openBuilder()}>
             <Plus className="size-4" aria-hidden />
             Add claims
-          </button>
+          </Button>
         </div>
       ) : shown.length === 0 ? (
         <p className="meta">no catalog entries match “{filter}”</p>
@@ -276,8 +275,9 @@ export function CatalogPage() {
                   </div>
                   {/* preventDefault keeps the click from also toggling the
                       <details>, otherwise "add action" would collapse the card */}
-                  <button
-                    className="btn btn-ghost btn-xs"
+                  <Button
+                    variant="text"
+                    size="small"
                     onClick={(e) => {
                       e.preventDefault();
                       e.stopPropagation();
@@ -287,7 +287,7 @@ export function CatalogPage() {
                   >
                     <Plus className="size-3.5" aria-hidden />
                     action
-                  </button>
+                  </Button>
                 </summary>
 
                 <div className="collapse-content">
@@ -306,8 +306,9 @@ export function CatalogPage() {
                             <span className="truncate font-medium">{c.controller}</span>
                             <span className="hint">{plural(c.actions.length, 'action')}</span>
                           </div>
-                          <button
-                            className="btn btn-ghost btn-xs"
+                          <Button
+                            variant="text"
+                            size="small"
                             onClick={(e) => {
                               e.preventDefault();
                               e.stopPropagation();
@@ -317,7 +318,7 @@ export function CatalogPage() {
                           >
                             <Plus className="size-3.5" aria-hidden />
                             action
-                          </button>
+                          </Button>
                         </summary>
 
                         <div className="collapse-content">
@@ -353,11 +354,12 @@ export function CatalogPage() {
                                         just adds noise. */}
                                     <code className="truncate font-mono text-sm font-semibold">{a.action}</code>
                                     <span className="meta truncate">{a.title || '—'}</span>
-                                    <button
-                                      type="button"
-                                      className="btn btn-ghost btn-square btn-xs text-error opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+                                    <IconButton
                                       aria-label={`retire ${key}`}
                                       title={`Retire ${key} — it stops being grantable`}
+                                      size="small"
+                                      color="error"
+                                      className="opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
                                       onClick={() =>
                                         setRetiring({
                                           key,
@@ -370,7 +372,7 @@ export function CatalogPage() {
                                       }
                                     >
                                       <Trash2 className="size-3.5" aria-hidden />
-                                    </button>
+                                    </IconButton>
                                   </li>
                                 );
                               })}
@@ -417,21 +419,18 @@ export function CatalogPage() {
             travel in new tokens.
           </p>
           {retiring.source === 'broker' && (
-            <div className="alert alert-warning py-2 text-sm">
-              <CircleAlert className="size-4" aria-hidden />
-              <span>
-                This claim is declared by the {retiring.service} client — the next catalog sync will open it again.
-              </span>
-            </div>
+            <Alert severity="warning" icon={<CircleAlert className="size-4" aria-hidden />}>
+              This claim is declared by the {retiring.service} client — the next catalog sync will open it again.
+            </Alert>
           )}
-          <div className="modal-action mt-0">
-            <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => setRetiring(null)}>
+          <div className="mt-4 flex justify-end gap-2">
+            <Button variant="text" size="small" disabled={busy} onClick={() => setRetiring(null)}>
               Cancel
-            </button>
-            <button className="btn btn-error btn-sm" disabled={busy} onClick={() => void confirmRetire()}>
+            </Button>
+            <Button variant="contained" color="error" size="small" disabled={busy} onClick={() => void confirmRetire()}>
               {busy ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Trash2 className="size-4" aria-hidden />}
               Retire claim
-            </button>
+            </Button>
           </div>
         </Modal>
       )}

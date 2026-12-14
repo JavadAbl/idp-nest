@@ -207,8 +207,11 @@ describe('CatalogPage', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Add claims' }));
     const dialog = await screen.findByRole('dialog');
 
-    const selects = within(dialog).getAllByRole('combobox');
-    await userEvent.selectOptions(selects[0], '+ New service…');
+    // MUI Select opens a popup listbox; selectOptions is the old native
+    // pattern (docs/16 §4 ledger #2). Click the control, then the option.
+    const serviceSelect = within(dialog).getAllByRole('combobox')[0];
+    await userEvent.click(serviceSelect);
+    await userEvent.click(await screen.findByRole('option', { name: '+ New service…' }));
     await userEvent.type(within(dialog).getByPlaceholderText('new service, e.g. billing'), 'billing');
     await userEvent.type(within(dialog).getByPlaceholderText('new controller, e.g. invoices'), 'invoices');
     await userEvent.type(within(dialog).getByLabelText('action name'), 'approve');
@@ -230,8 +233,10 @@ describe('CatalogPage', () => {
     const dialog = await screen.findByRole('dialog');
 
     const selects = within(dialog).getAllByRole('combobox');
-    expect(selects[0]).toHaveValue('inventory');
-    await userEvent.selectOptions(selects[1], '+ New controller…');
+    // the MUI Select's rendered value is text, the hidden input holds it
+    expect(selects[0]).toHaveTextContent('inventory');
+    await userEvent.click(selects[1]);
+    await userEvent.click(await screen.findByRole('option', { name: '+ New controller…' }));
     await userEvent.type(within(dialog).getByPlaceholderText('new controller in inventory'), 'warehouses');
     await userEvent.type(within(dialog).getByLabelText('action name'), 'move');
     await userEvent.keyboard('{Enter}');

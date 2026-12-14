@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Boxes, ChevronDown, ChevronRight, Layers, Loader2, Lock, Search } from 'lucide-react';
 import { api, type CatalogService } from '../api/client.js';
+import { Button, Checkbox, Chip, TextField } from '@mui/material';
 
 /**
  * Hierarchical claim picker for every grant path (bundle create/edit, user
@@ -167,27 +168,25 @@ export function ClaimTreePicker({
         className="flex min-h-8 w-full flex-wrap items-center gap-1 rounded-lg border border-base-300 bg-base-100 px-2 py-1"
       >
         {selected.map((k) => (
-          <span key={k} className="badge badge-primary badge-sm gap-1 font-mono">
-            {k}
-            <button
-              type="button"
-              aria-label={`remove ${k}`}
-              className="cursor-pointer"
-              onClick={() => toggle(k)}
-            >
-              ×
-            </button>
-          </span>
+          <Chip
+            key={k}
+            size="small"
+            color="primary"
+            className="font-mono"
+            label={k}
+            onDelete={() => toggle(k)}
+            aria-label={`remove ${k}`}
+          />
         ))}
         {covered.map((k) => (
-          <span
+          <Chip
             key={`held-${k}`}
-            className="badge badge-ghost badge-sm gap-1 font-mono"
+            size="small"
+            className="font-mono"
             title={`${coveredNote} — managed outside this picker`}
-          >
-            <Lock className="size-3" aria-hidden />
-            {k}
-          </span>
+            icon={<Lock className="size-3" aria-hidden />}
+            label={k}
+          />
         ))}
         {selected.length === 0 && covered.length === 0 && (
           <span className="hint">none — open the catalog below and pick claims</span>
@@ -196,22 +195,20 @@ export function ClaimTreePicker({
 
       {help && <p className="hint mt-1">{help}</p>}
 
-      <div className="mt-2 flex gap-1">
-        <label className="input input-bordered input-sm flex w-full items-center gap-2">
-          <Search className="size-4 opacity-50" aria-hidden />
-          <input
-            type="search"
-            className="grow bg-transparent outline-none"
-            placeholder="filter services, controllers, actions…"
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-            aria-label={`filter ${label} catalog`}
-          />
-        </label>
+      <div className="mt-2 flex items-center gap-1">
+        <TextField
+          type="search"
+          size="small"
+          className="w-full"
+          placeholder="filter services, controllers, actions…"
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+          slotProps={{ input: { 'aria-label': `filter ${label} catalog`, startAdornment: <Search className="mx-2 size-4 opacity-50" aria-hidden /> } }}
+        />
         {filter && (
-          <button type="button" className="btn btn-ghost btn-xs" onClick={() => setFilter('')}>
+          <Button type="button" variant="text" size="small" onClick={() => setFilter('')}>
             clear
-          </button>
+          </Button>
         )}
       </div>
 
@@ -303,14 +300,13 @@ function ServiceNode({
   return (
     <div className="border-b border-base-300 last:border-b-0">
       <div className="flex items-center gap-2 bg-base-200/50 px-2 py-1.5">
-        <input
-          type="checkbox"
-          className={`checkbox checkbox-xs ${svcLocked ? '' : 'checkbox-primary'}`}
+        <Checkbox
+          size="small"
           checked={svcOn}
           readOnly={svcLocked}
           disabled={svcLocked}
           onChange={() => onToggle(svc.service)}
-          aria-label={`grant the whole ${svc.service} namespace (wildcard)${svcLocked ? ` — ${coveredNote}` : ''}`}
+          slotProps={{ input: { 'aria-label': `grant the whole ${svc.service} namespace (wildcard)${svcLocked ? ` — ${coveredNote}` : ''}` } }}
         />
         <button
           type="button"
@@ -333,12 +329,14 @@ function ServiceNode({
           </span>
         </button>
         {svcLocked ? (
-          <span className="badge badge-ghost badge-xs gap-1" title={`${coveredNote} — read-only here`}>
-            <Lock className="size-2.5" aria-hidden />
-            {coveredNote}
-          </span>
+          <Chip
+            size="small"
+            title={`${coveredNote} — read-only here`}
+            icon={<Lock className="size-2.5" aria-hidden />}
+            label={coveredNote}
+          />
         ) : (
-          svcOn && <span className="badge badge-primary badge-xs">wildcard</span>
+          svcOn && <Chip size="small" color="primary" label="wildcard" />
         )}
       </div>
 
@@ -411,14 +409,13 @@ function ControllerNode({
   return (
     <div className="mt-1 rounded-lg border border-base-300">
       <div className="flex items-center gap-2 px-2 py-1.5">
-        <input
-          type="checkbox"
-          className={`checkbox checkbox-xs ${ctrlLocked ? '' : 'checkbox-primary'}`}
+        <Checkbox
+          size="small"
           checked={ctrlOn}
           readOnly={ctrlLocked}
           disabled={ctrlLocked}
           onChange={() => onToggle(key)}
-          aria-label={`grant all of ${key} (controller wildcard)${ctrlLocked ? ` — ${coveredNote}` : ''}`}
+          slotProps={{ input: { 'aria-label': `grant all of ${key} (controller wildcard)${ctrlLocked ? ` — ${coveredNote}` : ''}` } }}
         />
         <button
           type="button"
@@ -440,12 +437,14 @@ function ControllerNode({
           </span>
         </button>
         {ctrlLocked ? (
-          <span className="badge badge-ghost badge-xs gap-1" title={`${coveredNote} — read-only here`}>
-            <Lock className="size-2.5" aria-hidden />
-            {coveredNote}
-          </span>
+          <Chip
+            size="small"
+            title={`${coveredNote} — read-only here`}
+            icon={<Lock className="size-2.5" aria-hidden />}
+            label={coveredNote}
+          />
         ) : (
-          ctrlWildcardShown && <span className="badge badge-primary badge-xs">wildcard</span>
+          ctrlWildcardShown && <Chip size="small" color="primary" label="wildcard" />
         )}
       </div>
 
@@ -464,14 +463,13 @@ function ControllerNode({
                 key={a.action}
                 className="flex items-center gap-2 px-3 py-1 hover:bg-base-200/60"
               >
-                <input
-                  type="checkbox"
-                  className={`checkbox checkbox-xs ${locked ? '' : 'checkbox-primary'}`}
+                <Checkbox
+                  size="small"
                   checked={on}
                   readOnly={locked}
                   disabled={locked}
                   onChange={() => onToggle(leaf)}
-                  aria-label={`grant ${leaf}${locked ? ` — ${coveredNote}` : ''}`}
+                  slotProps={{ input: { 'aria-label': `grant ${leaf}${locked ? ` — ${coveredNote}` : ''}` } }}
                 />
                 <code className="font-mono text-sm">{a.action}</code>
                 <span className="hint truncate">{a.title || '—'}</span>

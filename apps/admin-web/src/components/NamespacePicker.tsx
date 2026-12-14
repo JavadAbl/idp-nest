@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState, useId } from 'react';
 import type { NamespaceView } from '../api/client.js';
+import { Button, Chip, TextField } from '@mui/material';
 
 /**
  * Multi-select picker for service namespaces (scope create/edit).
@@ -67,39 +68,45 @@ export function NamespacePicker({
         onClick={() => setOpen(true)}
       >
         {selected.map((s) => (
-          <span key={s} className="badge badge-primary badge-sm gap-1">
-            {s}
-            <button
-              type="button"
-              aria-label={`remove ${s}`}
-              className="cursor-pointer"
-              onClick={(e) => {
-                e.stopPropagation();
-                toggle(s);
-              }}
-            >
-              ×
-            </button>
-          </span>
+          <Chip
+            key={s}
+            size="small"
+            color="primary"
+            label={s}
+            onClick={(e) => {
+              e.stopPropagation();
+              toggle(s);
+            }}
+            // aria-label on the whole chip keeps the 'remove <ns>' button
+            // contract the tests click
+            aria-label={`remove ${s}`}
+            onDelete={(e) => {
+              e.stopPropagation();
+              toggle(s);
+            }}
+          />
         ))}
         {selected.length === 0 && <span className="hint">none — pick namespaces below</span>}
       </div>
 
-      <button
+      <Button
         type="button"
-        className="btn btn-ghost btn-xs mt-1 justify-start px-2"
+        variant="text"
+        size="small"
+        className="mt-1 justify-start px-2"
         aria-expanded={open}
         aria-controls={listboxId}
         onClick={() => setOpen((o) => !o)}
       >
         {open ? '▾ hide namespace list' : '▸ pick from known namespaces'}
-      </button>
+      </Button>
 
       {open && (
         <div id={listboxId} className="mt-1 rounded-lg border border-base-300 bg-base-100 p-2">
           <div className="flex gap-1">
-            <input
-              className="input input-bordered input-sm w-full"
+            <TextField
+              size="small"
+              className="w-full"
               placeholder="filter… or type a new namespace + Add"
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
@@ -109,11 +116,11 @@ export function NamespacePicker({
                   addCustom();
                 }
               }}
-              aria-label="filter or add namespace"
+              slotProps={{ input: { 'aria-label': 'filter or add namespace' } }}
             />
-            <button type="button" className="btn btn-secondary btn-xs" onClick={addCustom} disabled={!filter.trim()}>
+            <Button variant="contained" color="secondary" size="small" onClick={addCustom} disabled={!filter.trim()}>
               Add
-            </button>
+            </Button>
           </div>
 
           {custom.length > 0 && (
