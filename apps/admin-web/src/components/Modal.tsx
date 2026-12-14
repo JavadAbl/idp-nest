@@ -1,18 +1,16 @@
-import { useEffect, useId, useRef, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
+import { Dialog, DialogActions, DialogContent, DialogTitle, IconButton } from '@mui/material';
 import { X } from 'lucide-react';
 
 /**
- * Dialog on daisyUI's modal component (`.modal` / `.modal-box` /
- * `.modal-backdrop`), which brings the open/close animation, the page
- * scroll lock and the backdrop layer. Two things it does NOT do for the
- * div-based variant, so we add them here:
+ * Modal (docs/16 phase 3) — MUI Dialog underneath; same props contract
+ * as the daisyUI-era component so all 7 consumers are unchanged.
  *
- * - Escape to close (only the native <dialog>/popover variants get that
- *   for free),
- * - focus: move into the dialog on open, restore to the trigger on unmount.
- *
- * Mounted only while open (callers render it conditionally), so `.modal-open`
- * is always applied — there is no separate open/closed state to sync.
+ * MUI gives us for free what the hand-rolled version had to maintain:
+ * role="dialog" aria-modal wiring, Escape-to-close, backdrop click,
+ * page scroll lock, focus trap and focus restore to the trigger. Callers
+ * mount it conditionally (render-while-open), so it stays uncontrolled:
+ * onClose is the only exit path.
  */
 export function Modal({
   title,
@@ -26,78 +24,58 @@ export function Modal({
   /** Optional one-liner under the title (aria-describedby target). */
   description?: string;
   onClose: () => void;
-  /** daisyUI's .modal-box is max-w-lg; wider dialogs opt in. */
+  /** Width steps: sm 400 / md 640(px default paper) / lg 2xl / xl 5xl. */
   size?: 'sm' | 'md' | 'lg' | 'xl';
   /** Pinned footer row (form actions / confirm buttons) above the edge. */
   footer?: ReactNode;
   children: ReactNode;
 }) {
-  const titleId = useId();
-  const descId = useId();
-  const panel = useRef<HTMLDivElement>(null);
-  const restoreTo = useRef<Element | null>(null);
-
-  // Remember the trigger so keyboard users land back on it after closing.
-  useEffect(() => {
-    restoreTo.current = document.activeElement;
-    const first = panel.current?.querySelector<HTMLElement>(
-      'input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button',
-    );
-    first?.focus();
-    return () => {
-      if (restoreTo.current instanceof HTMLElement) restoreTo.current.focus();
-    };
-  }, []);
-
-  useEffect(() => {
-    function onKey(e: KeyboardEvent) {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        onClose();
-      }
-    }
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  const maxWidth =
+    size === 'sm' ? 'sm' : size === 'lg' ? 'lg' : size === 'xl' ? 'xl' : 'md';
 
   return (
-    <div className="modal modal-open modal-middle">
-      <div
-        ref={panel}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        aria-describedby={description ? descId : undefined}
-        className={`modal-box flex flex-col p-0 ${size === 'sm' ? 'max-w-sm' : ''} ${size === 'lg' ? 'max-w-2xl' : ''} ${size === 'xl' ? 'max-w-5xl w-11/12' : ''}`}
+    <Dialog
+      open
+      onClose={(_, reason) => {
+        // backdrop click and Escape both close; no disabled reasons.
+        if (reason === 'backdropClick' || reason === 'escapeKeyDown') onClose();
+      }}
+      fullWidth={size !== 'sm'}
+      maxWidth={maxWidth}
+      scroll="paper"
+      aria-describedby={description ? 'modal-description' : undefined}
+      sx={{
+        '& .MuiDialog-paper': {
+          display: 'flex',
+          flexDirection: 'column',
+          borderRadius: '10px',
+          // min-h keeps tabbed dialogs from collapsing/jumping when a
+          // sparse tab follows a dense one (carried over from the daisy
+          // modal-box contract, docs/15).
+          minHeight: '16rem',
+        },
+      }}
+    >
+      <DialogTitle
+        component="div"
+        sx={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 2, pb: 1.5 }}
       >
-        <header className="flex items-start justify-between gap-3 border-b border-base-300 px-5 py-3">
-          <div>
-            <h3 id={titleId} className="font-semibold">
-              {title}
-            </h3>
-            {description && (
-              <p id={descId} className="hint mt-0.5">
-                {description}
-              </p>
-            )}
-          </div>
-          <button type="button" className="btn btn-ghost btn-square btn-xs" onClick={onClose} aria-label="close dialog">
-            <X className="size-4" aria-hidden />
-          </button>
-        </header>
-        {/* min-h keeps tabbed dialogs from collapsing/jumping when a sparse
-            tab (e.g. a short Overview) follows a dense one (the claim tree);
-            every current consumer is a multi-tab or table dialog. */}
-        <div className="flex min-h-64 flex-1 flex-col gap-3 overflow-y-auto px-5 py-4">{children}</div>
-        {footer && (
-          <footer className="form-actions px-5">{footer}</footer>
-        )}
-      </div>
-      {/* Backdrop click target. The dimmed background itself is painted by
-          .modal-open, so this layer only needs to be clickable. */}
-      <div className="modal-backdrop" aria-hidden="true">
-        <button type="button" tabIndex={-1} className="h-full w-full" onClick={onClose} />
-      </div>
-    </div>
+        <div>
+          <h3 className="font-semibold">{title}</h3>
+          {description && (
+            <p id="modal-description" className="hint mt-0.5">
+              {description}
+            </p>
+          )}
+        </div>
+        <IconButton aria-label="close dialog" onClick={onClose} size="small" sx={{ mt: -0.5 }}>
+          <X className="size-4" aria-hidden />
+        </IconButton>
+      </DialogTitle>
+      <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+        {children}
+      </DialogContent>
+      {footer && <DialogActions sx={{ px: 3, pb: 2 }}>{footer}</DialogActions>}
+    </Dialog>
   );
 }
