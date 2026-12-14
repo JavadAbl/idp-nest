@@ -1,6 +1,7 @@
 import { Route, Routes } from 'react-router-dom';
 import { ShieldCheck } from 'lucide-react';
 import { useAuth } from './auth/AuthContext.js';
+import { ConsoleThemeProvider } from './theme.js';
 import { LoginPage } from './pages/Login.js';
 import { DashboardPage } from './pages/Dashboard.js';
 import { UsersPage } from './pages/Users.js';
@@ -18,13 +19,21 @@ import { Topbar } from './components/Topbar.js';
  * Shell + routing (docs/15 §3). The nav doubles as the claim-availability
  * map: sections whose admin claim is missing from the token are hidden
  * (the API would 403 anyway — this just avoids dead ends).
+ *
+ * MUI provider mounts INSIDE App (docs/16 §3): the 13 test files render
+ * <App /> bare and keep doing so; main.tsx nests it for real startup.
  */
 export function App() {
   const { token, sub, claims, logout } = useAuth();
 
-  if (!token) {
-    return <LoginPage />;
-  }
+  return (
+    <ConsoleThemeProvider>
+      {token ? <Console sub={sub ?? ''} claims={claims} logout={logout} /> : <LoginPage />}
+    </ConsoleThemeProvider>
+  );
+}
+
+function Console({ sub, claims, logout }: { sub: string; claims: string[]; logout: () => void }) {
 
   // Same prefix-covers semantics as the API's hasClaim() (claims.ts): a
   // granted SHORTER claim covers a longer one ('idp.admin' ⇒ every
@@ -44,7 +53,7 @@ export function App() {
       <input id="app-drawer" type="checkbox" className="drawer-toggle" />
       <div className="drawer-content flex flex-col">
         {/* Sticky page-context bar: breadcrumb, dark-mode toggle, admin menu. */}
-        <Topbar sub={sub ?? ''} onLogout={logout} />
+        <Topbar sub={sub} onLogout={logout} />
         <main className="page flex-1 p-4 pt-0 lg:p-6 lg:pt-0 min-w-0">
           <Routes>
             <Route path="/" element={<DashboardPage has={has} />} />

@@ -1,19 +1,52 @@
 /*
-  IdP admin console styling — daisyUI 5 on Tailwind 4.
-  Components are daisyUI classes in the markup; this file carries the
-  plugin entry, the theme, the design-token layer, and the handful of
-  semantic helpers the pages share (.meta/.hint/.error etc. — kept so
-  page markup stays readable and tests keep their contracts, e.g.
-  Security.test's 'alert-row').
+  IdP admin console styling — Tailwind 4 + daisyUI 5 + MUI 9 (migration
+  phase, docs/16 §5). MUI owns components and the palette's source of
+  truth (src/theme.tsx, CSS-variables mode); Tailwind keeps layout
+  utilities; daisyUI stays ACTIVE until the last daisy class leaves the
+  markup, then its @plugin block is deleted.
+
+  The @theme inline block below bridges daisy's semantic color names
+  onto MUI's palette vars (--mui-palette-*), so utilities like
+  bg-base-100 / text-primary / border-base-300 keep resolving — and
+  switch with the color scheme — regardless of which system owns the
+  color at any migration phase.
 
   ── Design tokens (docs/15 §5) ────────────────────────────────────────
-  Status colors, density, radii and type steps sit on top of daisyUI's
+  Status colors, density, radii and type steps sit on top of the
   semantic vars. Pages/components reference these, never raw colors, so
   the light and dark themes stay in lockstep. Test-asserted class names
   (meta, hint, error, ok, field-*, form-*, check-row, alert-row, toasts,
   toast-*) are NEVER renamed — the token layer only adds on top.
 */
 @import 'tailwindcss';
+
+/* ── daisy→MUI color bridge (docs/16 §5) ──────────────────────────── */
+/* Values come from the live MUI vars, so a scheme switch re-resolves
+   every bridged utility automatically. base-200 maps to a mix of
+   background+divider (daisy's base-200 is a slightly-darker surface). */
+@theme inline {
+  --color-base-100: var(--mui-palette-background-default);
+  --color-base-200: color-mix(in oklab, var(--mui-palette-background-default) 92%, var(--mui-palette-divider) 8%);
+  --color-base-300: var(--mui-palette-divider);
+  --color-base-content: var(--mui-palette-text-primary);
+  --color-primary: var(--mui-palette-primary-main);
+  --color-primary-content: var(--mui-palette-primary-contrastText);
+  --color-secondary: var(--mui-palette-secondary-main);
+  --color-secondary-content: var(--mui-palette-secondary-contrastText);
+  --color-accent: var(--mui-palette-secondary-light);
+  --color-accent-content: var(--mui-palette-secondary-contrastText);
+  --color-neutral: var(--mui-palette-grey-900);
+  --color-neutral-content: var(--mui-palette-grey-A100);
+  --color-info: var(--mui-palette-info-main);
+  --color-info-content: var(--mui-palette-info-contrastText);
+  --color-success: var(--mui-palette-success-main);
+  --color-success-content: var(--mui-palette-success-contrastText);
+  --color-warning: var(--mui-palette-warning-main);
+  --color-warning-content: var(--mui-palette-warning-contrastText);
+  --color-error: var(--mui-palette-error-main);
+  --color-error-content: var(--mui-palette-error-contrastText);
+}
+
 @plugin 'daisyui' {
   themes: light --default, dark --prefersdark;
 }
