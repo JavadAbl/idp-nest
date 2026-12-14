@@ -16,7 +16,9 @@ export function PageHeader({
   return (
     <div className="page-header">
       <div>
-        <h1>{title}</h1>
+        {/* h2 matches the repo's page-title convention (tests pin level 2;
+            the app shell owns the single h1). */}
+        <h2 className="text-xl font-semibold tracking-tight">{title}</h2>
         {desc && <p className="page-desc">{desc}</p>}
       </div>
       {actions && <div className="page-actions">{actions}</div>}

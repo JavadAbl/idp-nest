@@ -182,7 +182,7 @@ export function DashboardPage({ has }: { has: Has }) {
     <div>
       <div className="page-header">
         <div>
-          <h1>Dashboard</h1>
+          <h2 className="text-xl font-semibold tracking-tight">Dashboard</h2>
           <p className="page-desc">
             Identity, access and security at a glance — the numbers behind the pages.
           </p>

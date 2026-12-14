@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, type GroupRule, type SecurityEvent } from '../api/client.js';
+import { PageHeader } from '../components/PageHeader.js';
+import { DataTable, type Column } from '../components/DataTable.js';
+import { ShieldAlert } from 'lucide-react';
 
 /** detail arrives JSON-encoded from the API — best-effort flatten. */
 function formatDetail(detail: string): string {
@@ -93,122 +96,103 @@ export function SecurityPage() {
     }
   }
 
+  const eventColumns: Column<SecurityEvent>[] = [
+    { header: 'Time', cell: (e) => new Date(e.createdAt).toLocaleString(), className: 'whitespace-nowrap' },
+    { header: 'Type', cell: (e) => <code className="kbd kbd-sm">{e.type}</code> },
+    { header: 'User', cell: (e) => e.userId?.slice(0, 8) ?? '—' },
+    { header: 'Detail', cell: (e) => <span className="meta">{formatDetail(e.detail)}</span> },
+  ];
+
+  const ruleColumns: Column<GroupRule>[] = [
+    { header: 'AD group', cell: (r) => r.groupName },
+    { header: 'Claim', cell: (r) => <code className="kbd kbd-sm">{r.claimKey}</code> },
+    { header: 'Approved by', cell: (r) => <span className="meta">{r.approvedBy}</span> },
+    {
+      header: null,
+      cell: (r) => (
+        <button className="btn btn-error btn-outline btn-xs" disabled={busy} onClick={() => void removeRule(r.id)}>
+          remove
+        </button>
+      ),
+      className: 'text-right',
+    },
+  ];
+
   return (
-    <section className="flex flex-col gap-4">
-      <h2 className="text-xl font-bold">Security</h2>
+    <section className="flex flex-col gap-6">
+      <PageHeader
+        title="Security audit"
+        desc="Login attempts, lockouts, session and token revocations — the stream docs/08 audits, plus directory group→claim rules."
+        actions={
+          alertCount > 0 && (
+            <span className="badge badge-error badge-sm gap-1">
+              <ShieldAlert className="h-3 w-3" aria-hidden />
+              ⚠ {alertCount} alert{alertCount === 1 ? '' : 's'} in view
+            </span>
+          )
+        }
+      />
       {error && (
         <p className="error" role="alert">
           {error} <button className="btn btn-ghost btn-xs" onClick={() => setError(null)}>×</button>
         </p>
       )}
 
-      <h3 className="font-semibold text-lg flex items-center gap-2 flex-wrap">
-        Recent events
-        {alertCount > 0 && (
-          <span className="badge badge-error badge-sm">⚠ {alertCount} alert{alertCount === 1 ? '' : 's'} in view</span>
-        )}
-      </h3>
-      <div className="flex flex-wrap gap-2 items-center">
-        <select className="select select-bordered select-sm" value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} aria-label="filter by event type">
-          {types.map((t) => (
-            <option key={t} value={t}>
-              {t === 'all' ? 'all types' : t}
-            </option>
-          ))}
-        </select>
-        <input
-          className="input input-bordered input-sm w-56"
-          placeholder="filter by user id"
-          value={userFilter}
-          onChange={(e) => setUserFilter(e.target.value)}
-          aria-label="filter by user id"
-        />
-        {(typeFilter !== 'all' || userFilter) && (
-          <button
-            className="btn btn-ghost btn-xs"
-            onClick={() => {
-              setTypeFilter('all');
-              setUserFilter('');
-            }}
-          >
-            clear
-          </button>
-        )}
-      </div>
-      <div className="overflow-x-auto rounded-box border border-base-300 bg-base-100">
-        <table className="table table-sm">
-          <thead>
-            <tr>
-              <th>Time</th>
-              <th>Type</th>
-              <th>User</th>
-              <th>Detail</th>
-            </tr>
-          </thead>
-          <tbody>
-            {shown.map((e) => (
-              <tr key={e.id} className={ALERT_TYPES.has(e.type) ? 'alert-row' : 'hover'}>
-                <td>{new Date(e.createdAt).toLocaleString()}</td>
-                <td>
-                  <code className="kbd kbd-sm">{e.type}</code>
-                </td>
-                <td>{e.userId?.slice(0, 8) ?? '—'}</td>
-                <td className="meta">{formatDetail(e.detail)}</td>
-              </tr>
+      <div className="flex flex-col gap-3">
+        <h3 className="flex items-center gap-2 font-semibold">Recent events</h3>
+        <div className="flex flex-wrap items-center gap-2">
+          <select className="select select-bordered select-sm" value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} aria-label="filter by event type">
+            {types.map((t) => (
+              <option key={t} value={t}>
+                {t === 'all' ? 'all types' : t}
+              </option>
             ))}
-            {shown.length === 0 && (
-              <tr>
-                <td colSpan={4} className="meta">
-                  {events.length === 0 ? 'no events yet' : 'no events match the filters'}
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
+          </select>
+          <input
+            className="input input-bordered input-sm w-56"
+            placeholder="filter by user id"
+            value={userFilter}
+            onChange={(e) => setUserFilter(e.target.value)}
+            aria-label="filter by user id"
+          />
+          {(typeFilter !== 'all' || userFilter) && (
+            <button
+              className="btn btn-ghost btn-xs"
+              onClick={() => {
+                setTypeFilter('all');
+                setUserFilter('');
+              }}
+            >
+              clear
+            </button>
+          )}
+        </div>
+        <DataTable
+          columns={eventColumns}
+          rows={shown}
+          rowKey={(e) => e.id}
+          rowClassName={(e) => (ALERT_TYPES.has(e.type) ? 'alert-row' : '')}
+          emptyTitle={events.length === 0 ? 'no events yet' : 'no events match the filters'}
+          aria-label="recent security events"
+        />
       </div>
 
-      <h3 className="font-semibold text-lg">Group rules (directory group → claim)</h3>
-      <div className="overflow-x-auto rounded-box border border-base-300 bg-base-100">
-        <table className="table table-sm">
-          <thead>
-            <tr>
-              <th>AD group</th>
-              <th>Claim</th>
-              <th>Approved by</th>
-              <th></th>
-            </tr>
-          </thead>
-          <tbody>
-            {rules.map((r) => (
-              <tr key={r.id} className="hover">
-                <td>{r.groupName}</td>
-                <td>
-                  <code className="kbd kbd-sm">{r.claimKey}</code>
-                </td>
-                <td className="meta">{r.approvedBy}</td>
-                <td>
-                  <button className="btn btn-error btn-outline btn-xs" disabled={busy} onClick={() => void removeRule(r.id)}>
-                    remove
-                  </button>
-                </td>
-              </tr>
-            ))}
-            {rules.length === 0 && (
-              <tr>
-                <td colSpan={4} className="meta">
-                  no rules — directory groups grant nothing until mapped here
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
-      <div className="flex flex-wrap gap-2 items-center">
-        <input className="input input-bordered input-sm w-72" placeholder="AD group (CN), matched case-insensitively" value={groupName} onChange={(e) => setGroupName(e.target.value)} />
-        <input className="input input-bordered input-sm w-72" placeholder="claim, e.g. inventory.reports.export" value={claimKey} onChange={(e) => setClaimKey(e.target.value)} />
-        <button className="btn btn-primary btn-sm" disabled={busy || !groupName.trim() || !claimKey.trim()} onClick={() => void addRule()}>
-          Add rule
-        </button>
+      <div className="flex flex-col gap-3">
+        <h3 className="flex items-center gap-2 font-semibold">Group rules (directory group → claim)</h3>
+        <DataTable
+          columns={ruleColumns}
+          rows={rules}
+          rowKey={(r) => r.id}
+          emptyTitle="no rules — directory groups grant nothing until mapped here"
+          aria-label="group rules"
+        />
+        <div className="flex flex-wrap items-center gap-2">
+          <input className="input input-bordered input-sm w-72" placeholder="AD group (CN), matched case-insensitively" value={groupName} onChange={(e) => setGroupName(e.target.value)} />
+          <input className="input input-bordered input-sm w-72" placeholder="claim, e.g. inventory.reports.export" value={claimKey} onChange={(e) => setClaimKey(e.target.value)} />
+          <button className="btn btn-primary btn-sm" disabled={busy || !groupName.trim() || !claimKey.trim()} onClick={() => void addRule()}>
+            Add rule
+          </button>
+        </div>
       </div>
     </section>
   );

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, type TokenSettingsView } from '../api/client.js';
 import { useToast } from '../components/Toasts.js';
+import { PageHeader } from '../components/PageHeader.js';
 
 /** Server-side minimums (oidc.config.ts Joi schema) — mirrored client-side
  *  so the form rejects before the API has to. */
@@ -118,8 +119,11 @@ export function TokensPage() {
   }
 
   return (
-    <section className="flex flex-col gap-4">
-      <h2 className="text-xl font-bold">Tokens</h2>
+    <section className="flex flex-col gap-6">
+      <PageHeader
+        title="Tokens"
+        desc="Runtime token-lifetime settings — access, refresh and SSO session durations; saves apply to the next issued token."
+      />
       {error && (
         <p className="error" role="alert">
           {error} <button className="btn btn-ghost btn-xs" onClick={() => setError(null)}>×</button>
