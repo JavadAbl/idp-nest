@@ -133,7 +133,7 @@ export function ConsoleThemeProvider({ children }: { children: ReactNode }) {
   );
 }
 
-/** Kept for call sites that need the raw mode (Topbar toggle). */
+/** Kept for call sites that need the raw mode (ThemeToggle). */
 export type ConsoleMode = 'light' | 'dark';
 export const THEME_STORAGE_KEY = 'idp-admin-theme';
 
@@ -147,5 +147,5 @@ export function storedTheme(): 'light' | 'dark' | null {
   }
 }
 
-// Re-export for the Topbar's useColorScheme wiring.
+// Re-export for ThemeToggle's useColorScheme wiring.
 export { useColorScheme } from '@mui/material/styles';
