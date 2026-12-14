@@ -19,8 +19,8 @@ import { Modal } from '../components/Modal.js';
  * leaf keys — the same keys the IdP's grant gate accepts, so the old
  * free-text grammar errors cannot happen here at all.
  *
- * Create stays an inline form; edit / assign / delete are modals (the
- * docs/15 pattern) instead of stacked cards that push the table off-screen.
+ * Create, edit, assign and delete are all modals (the docs/15 pattern) —
+ * nothing stacks under the table or pushes it off-screen.
  */
 export function BundlesPage() {
   const [bundles, setBundles] = useState<BundleView[]>([]);
@@ -301,50 +301,49 @@ export function BundlesPage() {
       )}
 
       <div>
-        <button className="btn btn-secondary btn-sm" onClick={() => { setShowCreate(!showCreate); setFormError(null); }} aria-expanded={showCreate}>
+        <button className="btn btn-secondary btn-sm" onClick={() => { setForm({ name: '', description: '', claims: [] }); setShowCreate(true); setFormError(null); }}>
           + Create bundle
         </button>
       </div>
 
       {showCreate && (
-        <form className="form-card" onSubmit={(e) => { e.preventDefault(); void createBundle(); }} aria-label="create bundle">
-          <div className="card-body">
-            <div>
-              <h3 className="font-semibold">Create a bundle</h3>
-              <p className="hint">a named collection of claim keys — assign it to many users instead of granting each claim per user. The keys union with direct grants at mint time; editing the bundle re-propagates to every holder on their next token.</p>
-            </div>
-
-            <div className="form-grid">
-              <label className="field">
-                <span className="label-text">Name *</span>
-                <input className="field-input" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="hr-editor" autoComplete="off" />
-                <span className="field-help">lowercase letters/digits/_/- — shown on the Users page</span>
-              </label>
-              <label className="field">
-                <span className="label-text">Description</span>
-                <input className="field-input" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder="HR editor role" autoComplete="off" />
-              </label>
-            </div>
-
-            <ClaimTreePicker
-              label="Claim keys *"
-              help="picked from the catalog tree — service/controller rows are wildcards, action rows are exact keys"
-              selected={form.claims}
-              onChange={(claims) => setForm({ ...form, claims })}
-            />
-
-            {formError && <p className="error" role="alert">{formError}</p>}
-
-            <div className="form-actions">
-              <button type="submit" className="btn btn-primary btn-sm" disabled={busy || !form.name.trim() || form.claims.length === 0}>
+        <Modal
+          title="Create a bundle"
+          description="a named collection of claim keys — assign it to many users instead of granting each claim per user"
+          size="lg"
+          onClose={() => { setShowCreate(false); setFormError(null); }}
+          footer={
+            <>
+              <button className="btn btn-primary btn-sm" disabled={busy || !form.name.trim() || form.claims.length === 0} onClick={() => void createBundle()}>
                 Create bundle
               </button>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setShowCreate(false); setFormError(null); }}>
-                cancel
-              </button>
-            </div>
+              <button className="btn btn-ghost btn-sm" onClick={() => { setShowCreate(false); setFormError(null); }}>cancel</button>
+            </>
+          }
+        >
+          <div className="form-grid">
+            <label className="field">
+              <span className="label-text">Name *</span>
+              <input className="field-input" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="hr-editor" autoComplete="off" />
+              <span className="field-help">lowercase letters/digits/_/- — shown on the Users page</span>
+            </label>
+            <label className="field">
+              <span className="label-text">Description</span>
+              <input className="field-input" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder="HR editor role" autoComplete="off" />
+            </label>
           </div>
-        </form>
+
+          <ClaimTreePicker
+            label="Claim keys *"
+            help="picked from the catalog tree — service/controller rows are wildcards, action rows are exact keys"
+            selected={form.claims}
+            onChange={(claims) => setForm({ ...form, claims })}
+          />
+
+          {formError && <p className="error" role="alert">{formError}</p>}
+
+          <p className="hint">the keys union with direct grants at mint time; editing the bundle re-propagates to every holder on their next token</p>
+        </Modal>
       )}
 
       <DataTable
