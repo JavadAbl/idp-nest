@@ -11,13 +11,15 @@ import {
   ShieldAlert,
   Fingerprint,
 } from 'lucide-react';
+import { List, ListItem, ListItemButton, ListItemIcon, ListItemText } from '@mui/material';
 
 /**
  * Sidebar — the pro-dashboard navigation (docs/15 §3): grouped sections
  * with lucide icons instead of the old flat text list. The nav STAYS
  * claim-gated with the exact prefix-covers semantics of App.tsx's has():
  * sections whose admin claim is missing from the token are hidden (the
- * API would 403 anyway — this avoids dead ends).
+ * API would 403 anyway — this avoids dead ends). MUI List since
+ * docs/16 phase 6; NavLink stays the routing/active-state mechanism.
  */
 
 type NavItem = { to: string; label: string; icon: LucideIcon; claim?: string };
@@ -60,22 +62,28 @@ export function Sidebar({ has }: { has: (required: string) => boolean }) {
         const items = group.items.filter((item) => !item.claim || has(item.claim));
         if (items.length === 0) return null;
         return (
-          <div key={group.title} role="list">
+          <div key={group.title}>
             <p className="sidebar-group-title">{group.title}</p>
-            <ul className="menu menu-sm w-full gap-1 p-0" role="list">
+            <List dense disablePadding sx={{ '& .MuiListItemButton-root': { borderRadius: 1, px: 1.5 } }}>
               {items.map(({ to, label, icon: Icon }) => (
-                <li key={to} role="listitem">
-                  <NavLink
+                <ListItem key={to} disablePadding>
+                  <ListItemButton
+                    component={NavLink}
                     to={to}
                     end={to === '/'}
-                    className={({ isActive }: { isActive: boolean }) => (isActive ? 'menu-active' : '')}
+                    sx={{ py: 0.75, '&.active': { bgcolor: 'action.selected' } }}
                   >
-                    <Icon className="h-4 w-4" aria-hidden />
-                    {label}
-                  </NavLink>
-                </li>
+                    <ListItemIcon sx={{ minWidth: 32 }}>
+                      <Icon className="h-4 w-4" aria-hidden />
+                    </ListItemIcon>
+                    <ListItemText
+                      primary={label}
+                      slotProps={{ primary: { sx: { fontSize: 14 } } }}
+                    />
+                  </ListItemButton>
+                </ListItem>
               ))}
-            </ul>
+            </List>
           </div>
         );
       })}

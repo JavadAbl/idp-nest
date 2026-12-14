@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useLocation } from 'react-router-dom';
-import { Moon, Sun, LogOut, CircleUserRound } from 'lucide-react';
+import { Menu as MenuIcon, Moon, Sun, LogOut, CircleUserRound } from 'lucide-react';
 import { IconButton, ListItemButton, ListItemIcon, ListItemText, Menu, Tooltip } from '@mui/material';
 import { useColorScheme } from '@mui/material/styles';
 
@@ -30,7 +30,16 @@ const SECTION: Record<string, { section: string; page: string }> = {
 
 const THEME_KEY = 'idp-admin-theme';
 
-export function Topbar({ sub, onLogout }: { sub: string; onLogout: () => void }) {
+export function Topbar({
+  sub,
+  onLogout,
+  onNavToggle,
+}: {
+  sub: string;
+  onLogout: () => void;
+  /** opens the temporary nav drawer (below-lg viewports only) */
+  onNavToggle?: () => void;
+}) {
   const { pathname } = useLocation();
   const { mode, setMode } = useColorScheme();
   const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null);
@@ -45,12 +54,26 @@ export function Topbar({ sub, onLogout }: { sub: string; onLogout: () => void })
 
   return (
     <header className="topbar">
-      <nav className="breadcrumbs text-sm" aria-label="Breadcrumb">
-        <ul>
-          <li className="opacity-60">{crumbs.section}</li>
-          <li className="font-medium" aria-current="page">{crumbs.page}</li>
-        </ul>
-      </nav>
+      <div className="flex items-center gap-1">
+        {/* Hamburger for the temporary nav drawer on small viewports
+            (hidden on lg+, where the sidebar is permanent). */}
+        {onNavToggle && (
+          <IconButton
+            aria-label="open navigation"
+            onClick={onNavToggle}
+            size="small"
+            sx={{ display: { lg: 'none' } }}
+          >
+            <MenuIcon className="h-4 w-4" aria-hidden />
+          </IconButton>
+        )}
+        <nav className="breadcrumbs text-sm" aria-label="Breadcrumb">
+          <ul>
+            <li className="opacity-60">{crumbs.section}</li>
+            <li className="font-medium" aria-current="page">{crumbs.page}</li>
+          </ul>
+        </nav>
+      </div>
       <div className="flex items-center gap-1">
         <Tooltip title={dark ? 'Switch to light mode' : 'Switch to dark mode'}>
           <IconButton
