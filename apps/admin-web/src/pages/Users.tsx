@@ -372,11 +372,13 @@ export function UsersPage() {
       ),
       className: 'w-10',
     },
-    { header: 'Username', cell: (u) => <span className="font-medium">{u.username}</span> },
-    { header: 'Source', cell: (u) => u.source },
-    { header: 'Display name', cell: (u) => u.displayName ?? '—' },
+    { header: 'Username', cell: (u) => <span className="font-medium">{u.username}</span>, sortable: true, sortValue: (u) => u.username },
+    { header: 'Source', cell: (u) => u.source, sortable: true, sortValue: (u) => u.source },
+    { header: 'Display name', cell: (u) => u.displayName ?? '—', sortable: true, sortValue: (u) => u.displayName },
     {
       header: 'Status',
+      sortable: true,
+      sortValue: (u) => u.status,
       cell: (u) => (
         <>
           <Chip size="small" color={u.status === 'active' ? 'success' : 'default'} variant={u.status === 'active' ? 'outlined' : 'filled'} label={u.status} />
@@ -394,10 +396,9 @@ export function UsersPage() {
         title="Users"
         filters={
           <>
-            <Chip size="small" variant="outlined" label={`${totalCount} total`} />
             <TextField
               size="small"
-              sx={{ width: 256 }}
+              sx={{ width: 200 }}
               placeholder="search username / email / name"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
@@ -497,7 +498,9 @@ export function UsersPage() {
           error={error}
           emptyTitle={search ? `no users match "${search}"` : 'no users'}
           footer={
-            <div className="flex items-center gap-2" role="navigation" aria-label="users pagination">
+            <div className="flex flex-wrap items-center gap-2" role="navigation" aria-label="users pagination">
+              <span className="meta">{totalCount} total</span>
+              <span className="meta">·</span>
               <Button size="small" disabled={page <= 1} onClick={() => void load({ page: page - 1 })}>
                 « prev
               </Button>

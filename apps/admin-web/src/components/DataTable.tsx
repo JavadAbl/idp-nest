@@ -1,4 +1,4 @@
-import { type ReactNode } from 'react';
+import { type ReactNode, useMemo, useState } from 'react';
 import {
   CircularProgress,
   Paper,
@@ -9,6 +9,7 @@ import {
   TableHead,
   TableRow,
 } from '@mui/material';
+import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react';
 import { EmptyState } from './EmptyState.js';
 
 /**
@@ -20,8 +21,10 @@ import { EmptyState } from './EmptyState.js';
  * compact 36px row rhythm comes from the theme's MuiTableCell overrides
  * plus size="small".
  *
- * NOT included: sorting/filtering — pages own their query semantics
- * (server-side for Users, client-side elsewhere) and pass rows in.
+ * Sorting is client-side and opt-in per column (`sortable: true` +
+ * optional `sortValue` for the comparison key): clicking a sortable
+ * header cycles asc → desc → unsorted (original order). Pages that own
+ * server-side sort semantics can simply not mark columns sortable.
  */
 
 export interface Column<Row> {
@@ -32,7 +35,15 @@ export interface Column<Row> {
   cell: (row: Row, index: number) => ReactNode;
   /** th/td className for alignment or density tweaks */
   className?: string;
+  /** opt-in client-side sorting on this column */
+  sortable?: boolean;
+  /** comparison key (defaults to the cell's string content would be
+   *  wrong — pages supply the typed key); numbers compare numerically,
+   *  strings with localeCompare */
+  sortValue?: (row: Row) => string | number | null | undefined;
 }
+
+type SortDir = 'asc' | 'desc';
 
 export function DataTable<Row>({
   columns,
@@ -61,21 +72,83 @@ export function DataTable<Row>({
   footer?: ReactNode;
   'aria-label'?: string;
 }) {
+  const [sortCol, setSortCol] = useState<number | null>(null);
+  const [sortDir, setSortDir] = useState<SortDir>('asc');
+
+  const sortedRows = useMemo(() => {
+    if (sortCol === null) return rows;
+    const col = columns[sortCol];
+    if (!col?.sortValue) return rows;
+    const key = col.sortValue;
+    const copy = [...rows];
+    copy.sort((a, b) => {
+      const av = key(a);
+      const bv = key(b);
+      // null/undefined sink to the bottom regardless of direction
+      if (av == null && bv == null) return 0;
+      if (av == null) return 1;
+      if (bv == null) return -1;
+      const cmp =
+        typeof av === 'number' && typeof bv === 'number'
+          ? av - bv
+          : String(av).localeCompare(String(bv));
+      return sortDir === 'asc' ? cmp : -cmp;
+    });
+    return copy;
+  }, [rows, columns, sortCol, sortDir]);
+
+  function toggleSort(i: number) {
+    const col = columns[i];
+    if (!col?.sortable || !col.sortValue) return;
+    if (sortCol === null || sortCol !== i) {
+      setSortCol(i);
+      setSortDir('asc');
+    } else if (sortDir === 'asc') {
+      setSortDir('desc');
+    } else {
+      setSortCol(null); // third click clears the sort
+    }
+  }
+
   return (
     <Paper className="form-card" variant="outlined" sx={{ overflow: 'hidden' }}>
       <TableContainer sx={{ maxHeight: '70vh' }}>
         <Table size="small" stickyHeader aria-label={ariaLabel}>
           <TableHead>
             <TableRow>
-              {columns.map((col, i) => (
-                <TableCell key={i} scope="col" className={col.className}>
-                  {col.header}
-                </TableCell>
-              ))}
+              {columns.map((col, i) => {
+                const active = sortCol === i;
+                const dir = active ? sortDir : null;
+                return (
+                  <TableCell key={i} scope="col" className={col.className}>
+                    {col.sortable && col.sortValue ? (
+                      <button
+                        type="button"
+                        onClick={() => toggleSort(i)}
+                        className="flex items-center gap-1 text-inherit hover:opacity-80"
+                        aria-label={`sort by ${typeof col.header === 'string' ? col.header : 'column'}`}
+                      >
+                        {col.header}
+                        {active ? (
+                          dir === 'asc' ? (
+                            <ArrowUp className="h-3.5 w-3.5" aria-hidden />
+                          ) : (
+                            <ArrowDown className="h-3.5 w-3.5" aria-hidden />
+                          )
+                        ) : (
+                          <ArrowUpDown className="h-3.5 w-3.5 opacity-40" aria-hidden />
+                        )}
+                      </button>
+                    ) : (
+                      col.header
+                    )}
+                  </TableCell>
+                );
+              })}
             </TableRow>
           </TableHead>
           <TableBody>
-            {rows.map((row, index) => (
+            {sortedRows.map((row, index) => (
               <TableRow
                 key={rowKey(row, index)}
                 className={rowClassName?.(row)}
