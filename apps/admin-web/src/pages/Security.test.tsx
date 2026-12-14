@@ -45,13 +45,18 @@ describe('SecurityPage', () => {
       </ToastProvider>,
     );
 
-    const select = await screen.findByLabelText('filter by event type');
-    expect(await screen.findAllByText('login_succeeded')).toHaveLength(2); // option + table cell
-    const options = within(select).getAllByRole('option').map((o) => o.textContent);
+    // MUI Select opens a listbox popup; options live there, not inside the
+    // closed control (docs/16 §4 ledger #1).
+    await screen.findByLabelText('filter by event type');
+    await userEvent.click(screen.getByLabelText('filter by event type'));
+    const listbox = await screen.findByRole('listbox');
+    const options = within(listbox).getAllByRole('option').map((o) => o.textContent);
     // 'all' first, then every distinct type the API emitted — the filter
     // can never drift from what the IdP actually publishes.
     expect(options[0]).toBe('all types');
     expect(options).toEqual(['all types', 'backchannel_logout', 'login_locked', 'login_succeeded', 'session_revoked', 'token_family_revoked']);
+    await userEvent.keyboard('{Escape}'); // close the popup
+    expect(screen.getByRole('cell', { name: 'login_succeeded' })).toBeInTheDocument(); // table row
   });
 
   it('alert rows get the alert style and the heading counts them', async () => {
@@ -79,7 +84,8 @@ describe('SecurityPage', () => {
     );
     await screen.findAllByText('login_succeeded');
 
-    await userEvent.selectOptions(screen.getByLabelText('filter by event type'), 'login_locked');
+    await userEvent.click(screen.getByLabelText('filter by event type'));
+    await userEvent.click(await screen.findByRole('option', { name: 'login_locked' }));
     // the select options stay static (derived from all events); the TABLE narrows
     const rows = screen.getAllByRole('row').filter((r) => r.querySelector('code')?.textContent === 'login_locked');
     expect(rows).toHaveLength(1);
@@ -115,7 +121,8 @@ describe('SecurityPage', () => {
     );
     await screen.findAllByText('login_succeeded');
 
-    await userEvent.selectOptions(screen.getByLabelText('filter by event type'), 'login_locked');
+    await userEvent.click(screen.getByLabelText('filter by event type'));
+    await userEvent.click(await screen.findByRole('option', { name: 'login_locked' }));
     await userEvent.type(screen.getByLabelText('filter by user id'), 'user-99');
     expect(screen.getByText('no events match the filters')).toBeInTheDocument();
   });

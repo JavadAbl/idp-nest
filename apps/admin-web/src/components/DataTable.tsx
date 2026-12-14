@@ -1,12 +1,24 @@
 import { type ReactNode } from 'react';
+import {
+  CircularProgress,
+  Paper,
+  Table,
+  TableBody,
+  TableCell,
+  TableContainer,
+  TableHead,
+  TableRow,
+} from '@mui/material';
 import { EmptyState } from './EmptyState.js';
 
 /**
- * DataTable (docs/15 §4) — the one data-table contract for the whole
- * console: column defs, sticky header, row hover, shared empty/loading/
- * error states and a footer slot for pagination. Pages stop hand-rolling
- * <table> markup; markup stays semantic <table>/<thead>/<tbody> so
- * existing role-based tests (cells, rows, rowgroup) keep passing.
+ * DataTable (docs/15 §4, MUI since docs/16 phase 4) — the one data-table
+ * contract for the whole console: column defs, sticky header, row hover,
+ * shared empty/loading/error states and a footer slot for pagination.
+ * MUI Table renders semantic <table>/<thead>/<tbody> markup, so the
+ * role-based page tests (cells, rows, rowgroup) keep passing. The
+ * compact 36px row rhythm comes from the theme's MuiTableCell overrides
+ * plus size="small".
  *
  * NOT included: sorting/filtering — pages own their query semantics
  * (server-side for Users, client-side elsewhere) and pass rows in.
@@ -50,38 +62,44 @@ export function DataTable<Row>({
   'aria-label'?: string;
 }) {
   return (
-    <div className="form-card">
-      <div className="table-scroll">
-        <table className="table-base" aria-label={ariaLabel}>
-          <thead>
-            <tr>
+    <Paper className="form-card" variant="outlined" sx={{ overflow: 'hidden' }}>
+      <TableContainer sx={{ maxHeight: '70vh' }}>
+        <Table size="small" stickyHeader aria-label={ariaLabel}>
+          <TableHead>
+            <TableRow>
               {columns.map((col, i) => (
-                <th key={i} scope="col" className={col.className}>
+                <TableCell key={i} scope="col" className={col.className}>
                   {col.header}
-                </th>
+                </TableCell>
               ))}
-            </tr>
-          </thead>
-          <tbody>
+            </TableRow>
+          </TableHead>
+          <TableBody>
             {rows.map((row, index) => (
-              <tr
+              <TableRow
                 key={rowKey(row, index)}
                 className={rowClassName?.(row)}
+                hover
                 onClick={onRowClick ? () => onRowClick(row) : undefined}
+                sx={
+                  onRowClick
+                    ? { cursor: 'pointer', '&:hover': { bgcolor: 'action.hover' } }
+                    : undefined
+                }
               >
                 {columns.map((col, i) => (
-                  <td key={i} className={col.className}>
+                  <TableCell key={i} className={col.className}>
                     {col.cell(row, index)}
-                  </td>
+                  </TableCell>
                 ))}
-              </tr>
+              </TableRow>
             ))}
-          </tbody>
-        </table>
+          </TableBody>
+        </Table>
         {!busy && !error && rows.length === 0 && <EmptyState title={emptyTitle} hint={emptyHint} />}
         {busy && rows.length === 0 && (
           <div className="flex justify-center py-10" aria-label="loading">
-            <span className="loading loading-spinner" />
+            <CircularProgress size={20} />
           </div>
         )}
         {error && rows.length === 0 && (
@@ -89,12 +107,12 @@ export function DataTable<Row>({
             <p className="error" role="alert">{error}</p>
           </div>
         )}
-      </div>
+      </TableContainer>
       {footer && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-base-200 px-4 py-3">
           {footer}
         </div>
       )}
-    </div>
+    </Paper>
   );
 }

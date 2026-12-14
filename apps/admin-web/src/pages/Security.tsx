@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, type GroupRule, type SecurityEvent } from '../api/client.js';
 import { PageHeader } from '../components/PageHeader.js';
 import { DataTable, type Column } from '../components/DataTable.js';
+import { StatusBadge } from '../components/StatusBadge.js';
+import { Button, Chip, IconButton, MenuItem, Select, TextField } from '@mui/material';
 import { ShieldAlert } from 'lucide-react';
 
 /** detail arrives JSON-encoded from the API — best-effort flatten. */
@@ -25,6 +27,9 @@ const ALERT_TYPES = new Set(['login_locked', 'token_family_revoked', 'backchanne
  * Security: the audit event stream + directory group→claim rules. Events
  * cover logins, failed logins, session revocations, token-family
  * revocations (reuse detection) — the same stream docs/08 audits.
+ * MUI conversion docs/16 phase 4; the filter select keeps its native
+ * aria-label contract ('filter by event type') so label-based queries
+ * still resolve.
  */
 export function SecurityPage() {
   const [events, setEvents] = useState<SecurityEvent[]>([]);
@@ -110,9 +115,9 @@ export function SecurityPage() {
     {
       header: null,
       cell: (r) => (
-        <button className="btn btn-error btn-outline btn-xs" disabled={busy} onClick={() => void removeRule(r.id)}>
+        <Button variant="outlined" color="error" size="small" disabled={busy} onClick={() => void removeRule(r.id)}>
           remove
-        </button>
+        </Button>
       ),
       className: 'text-right',
     },
@@ -125,46 +130,63 @@ export function SecurityPage() {
         desc="Login attempts, lockouts, session and token revocations — the stream docs/08 audits, plus directory group→claim rules."
         actions={
           alertCount > 0 && (
-            <span className="badge badge-error badge-sm gap-1">
-              <ShieldAlert className="h-3 w-3" aria-hidden />
-              ⚠ {alertCount} alert{alertCount === 1 ? '' : 's'} in view
-            </span>
+            <Chip
+              color="error"
+              size="small"
+              icon={<ShieldAlert className="h-3 w-3" aria-hidden />}
+              label={`⚠ ${alertCount} alert${alertCount === 1 ? '' : 's'} in view`}
+              sx={{ borderRadius: '9999px' }}
+            />
           )
         }
       />
       {error && (
         <p className="error" role="alert">
-          {error} <button className="btn btn-ghost btn-xs" onClick={() => setError(null)}>×</button>
+          {error}{' '}
+          <IconButton aria-label="dismiss error" size="small" onClick={() => setError(null)}>
+            <span aria-hidden>×</span>
+          </IconButton>
         </p>
       )}
 
       <div className="flex flex-col gap-3">
         <h3 className="flex items-center gap-2 font-semibold">Recent events</h3>
         <div className="flex flex-wrap items-center gap-2">
-          <select className="select select-bordered select-sm" value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} aria-label="filter by event type">
+          <Select
+            size="small"
+            value={typeFilter}
+            onChange={(e) => setTypeFilter(e.target.value as string)}
+            aria-label="filter by event type"
+            // the popup listbox inherits the control's label for queries
+            // (tests open it and read options by role)
+            slotProps={{ listbox: { 'aria-label': 'filter by event type' } }}
+            sx={{ minWidth: 160 }}
+          >
             {types.map((t) => (
-              <option key={t} value={t}>
+              <MenuItem key={t} value={t}>
                 {t === 'all' ? 'all types' : t}
-              </option>
+              </MenuItem>
             ))}
-          </select>
-          <input
-            className="input input-bordered input-sm w-56"
+          </Select>
+          <TextField
+            size="small"
+            sx={{ width: 224 }}
             placeholder="filter by user id"
             value={userFilter}
             onChange={(e) => setUserFilter(e.target.value)}
-            aria-label="filter by user id"
+            slotProps={{ input: { 'aria-label': 'filter by user id' } }}
           />
           {(typeFilter !== 'all' || userFilter) && (
-            <button
-              className="btn btn-ghost btn-xs"
+            <Button
+              variant="text"
+              size="small"
               onClick={() => {
                 setTypeFilter('all');
                 setUserFilter('');
               }}
             >
               clear
-            </button>
+            </Button>
           )}
         </div>
         <DataTable
@@ -187,11 +209,28 @@ export function SecurityPage() {
           aria-label="group rules"
         />
         <div className="flex flex-wrap items-center gap-2">
-          <input className="input input-bordered input-sm w-72" placeholder="AD group (CN), matched case-insensitively" value={groupName} onChange={(e) => setGroupName(e.target.value)} />
-          <input className="input input-bordered input-sm w-72" placeholder="claim, e.g. inventory.reports.export" value={claimKey} onChange={(e) => setClaimKey(e.target.value)} />
-          <button className="btn btn-primary btn-sm" disabled={busy || !groupName.trim() || !claimKey.trim()} onClick={() => void addRule()}>
+          <TextField
+            size="small"
+            sx={{ width: 288 }}
+            placeholder="AD group (CN), matched case-insensitively"
+            value={groupName}
+            onChange={(e) => setGroupName(e.target.value)}
+          />
+          <TextField
+            size="small"
+            sx={{ width: 288 }}
+            placeholder="claim, e.g. inventory.reports.export"
+            value={claimKey}
+            onChange={(e) => setClaimKey(e.target.value)}
+          />
+          <Button
+            variant="contained"
+            size="small"
+            disabled={busy || !groupName.trim() || !claimKey.trim()}
+            onClick={() => void addRule()}
+          >
             Add rule
-          </button>
+          </Button>
         </div>
       </div>
     </section>
