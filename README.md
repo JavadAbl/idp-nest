@@ -26,6 +26,7 @@ All planning and design material lives in [`docs/`](./docs):
 | [11 — JWKS Rotation Runbook](./docs/11-jwks-rotation-runbook.md) | Signing-key rotation: overlap window, executable script |
 | [12 — Deploy Runbook](./docs/12-deploy-runbook.md) | docker-compose stack, first boot, verification checklist |
 | [13 — Running the Stack](./docs/13-running-the-stack.md) | Dev & prod: backend, frontend, demo — commands, env, credentials |
+| [15 — Admin Console UI Redesign Plan](./docs/15-admin-console-ui-redesign-plan.md) | Pro admin dashboard redesign: goals, component architecture, per-page conversion plan |
 
 ## Stack
 
