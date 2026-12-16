@@ -9,7 +9,8 @@ import {
   type UserNamespacesView,
 } from '../api/client.js';
 import { useToast } from '../components/Toasts.js';
-import { Alert, Button, Checkbox, Chip, IconButton, Paper, TextField, ToggleButton, ToggleButtonGroup } from '@mui/material';
+import { RefreshCw } from 'lucide-react';
+import { Alert, Button, Checkbox, Chip, IconButton, TextField, ToggleButton, ToggleButtonGroup } from '@mui/material';
 import { PageHeader } from '../components/PageHeader.js';
 import { DataTable, type Column } from '../components/DataTable.js';
 import { Modal } from '../components/Modal.js';
@@ -25,7 +26,8 @@ import { BulkActionsModal } from '../components/BulkActionsModal.js';
  * Directory import (docs/03): "Sync from AD" pulls the whole domain so users
  * can be granted claims BEFORE their first login. Imported rows carry
  * adEnabled from the directory; a row that is disabled in AD shows a badge
- * and is refused at login even if status is still active.
+ * and is refused at login even if status is still active. The sync lives in
+ * a header-action modal — it is an occasional admin job, not page content.
  */
 export function UsersPage() {
   const [users, setUsers] = useState<AdminUser[]>([]);
@@ -68,7 +70,9 @@ export function UsersPage() {
   const [source, setSource] = useState<'' | 'ad' | 'local'>('');
   const PAGE_SIZE = 20;
 
-  // directory sync card
+  // directory sync modal — status loads lazily on open, not on page mount
+  // (the API call needs the DC reachable and most sessions never sync)
+  const [syncOpen, setSyncOpen] = useState(false);
   const [syncStatus, setSyncStatus] = useState<AdSyncStatus | null>(null);
   const [syncing, setSyncing] = useState(false);
 
@@ -114,9 +118,12 @@ export function UsersPage() {
     void load();
   }, [load]);
 
+  // sync status is fetched only while the modal is open (and re-fetched
+  // after a run); failures degrade to the not-available hint
   useEffect(() => {
+    if (!syncOpen) return;
     void loadSyncStatus();
-  }, [loadSyncStatus]);
+  }, [syncOpen, loadSyncStatus]);
 
   // debounced search: reset to page 1 and reload 300ms after typing stops
   useEffect(() => {
@@ -430,14 +437,25 @@ export function UsersPage() {
           </>
         }
         actions={
-          <Button
-            variant="contained"
-            color="secondary"
-            size="small"
-            onClick={() => { setShowCreate(true); setFormError(null); }}
-          >
-            + Create user
-          </Button>
+          <>
+            <Button
+              variant="outlined"
+              color="primary"
+              size="small"
+              startIcon={<RefreshCw className="size-4" aria-hidden />}
+              onClick={() => setSyncOpen(true)}
+            >
+              Directory sync
+            </Button>
+            <Button
+              variant="contained"
+              color="secondary"
+              size="small"
+              onClick={() => { setShowCreate(true); setFormError(null); }}
+            >
+              + Create user
+            </Button>
+          </>
         }
       />
       {error && (
@@ -449,8 +467,12 @@ export function UsersPage() {
         </p>
       )}
 
-      <Paper className="form-card" variant="outlined" aria-label="directory sync" sx={{ p: 2.5, display: 'flex', flexDirection: 'column', gap: 1.5 }}>
-          <h3 className="font-semibold">Directory</h3>
+      {syncOpen && (
+        <Modal
+          title="Directory sync"
+          description="imports the whole domain so you can grant claims before a user's first login"
+          onClose={() => setSyncOpen(false)}
+        >
           {syncStatus === null ? (
             <p className="hint">directory sync not available (dev mode or no domain controller configured)</p>
           ) : (
@@ -480,12 +502,13 @@ export function UsersPage() {
                   Sync from AD
                 </Button>
                 <span className="hint">
-                  imports the whole domain so you can grant claims before a user&apos;s first login
+                  imported users carry their AD state — a row disabled in the directory is refused at login
                 </span>
               </div>
             </>
           )}
-      </Paper>
+        </Modal>
+      )}
 
       {/* relative anchor so the floating selection bar sticks to the grid */}
       <div className="relative">

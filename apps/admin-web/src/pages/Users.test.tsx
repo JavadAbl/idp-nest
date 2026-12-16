@@ -80,7 +80,7 @@ function setup() {
   apiMock.effectiveClaims.mockResolvedValue(EFFECTIVE);
   // the picker loads the same tree the Catalog page shows
   apiMock.catalog.mockResolvedValue(CATALOG);
-  // directory card: no DC configured → the card degrades to a hint
+  // directory sync: no DC configured → the modal degrades to a hint
   apiMock.adSyncStatus.mockRejectedValue(new Error('unavailable'));
 }
 
@@ -403,7 +403,7 @@ describe('UsersPage directory sync + bulk grant (docs/03)', () => {
     error: null,
   };
 
-  it('shows the sync card with the last run and refreshes the list after a sync', async () => {
+  it('syncs from the header-action modal: status loads on open, sync refreshes the list', async () => {
     setup();
     apiMock.adSyncStatus.mockResolvedValue({ running: false, adUsers: 4, runs: [RUN] });
     apiMock.syncAd.mockResolvedValue({
@@ -419,7 +419,14 @@ describe('UsersPage directory sync + bulk grant (docs/03)', () => {
       durationMs: 120,
     });
     renderPage();
+    await screen.findByText('jdoe');
 
+    // the sync section is gone from the page body — it lives in a modal now,
+    // and its status is NOT fetched until the modal opens
+    expect(screen.queryByText(/AD users imported/)).not.toBeInTheDocument();
+    expect(apiMock.adSyncStatus).not.toHaveBeenCalled();
+
+    await userEvent.click(screen.getByRole('button', { name: /Directory sync/ }));
     expect(await screen.findByText(/4 AD users imported/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Sync from AD' }));
 
@@ -429,6 +436,16 @@ describe('UsersPage directory sync + bulk grant (docs/03)', () => {
     // the skipped account is reported as an error toast, not silently dropped
     const alerts = await screen.findAllByRole('alert');
     expect(alerts.some((el) => /jsmith/.test(el.textContent ?? ''))).toBe(true);
+  });
+
+  it('degrades to the not-available hint inside the modal when no DC is configured', async () => {
+    setup(); // adSyncStatus rejects — dev mode has no domain controller
+    renderPage();
+    await screen.findByText('jdoe');
+
+    await userEvent.click(screen.getByRole('button', { name: /Directory sync/ }));
+    expect(await screen.findByText(/directory sync not available/i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Sync from AD' })).not.toBeInTheDocument();
   });
 
   it('filters by source and sends the param to the API', async () => {
