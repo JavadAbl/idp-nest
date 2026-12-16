@@ -63,6 +63,10 @@
   --radius-control: 8px;
 }
 
+/* rounded-box: daisy's card radius, still referenced by the markup after the
+   MUI migration — bridged onto the same --radius-card token. */
+.rounded-box { border-radius: var(--radius-card); }
+
 /* Numeric columns (IDs, counts, timestamps): align the digits. */
 .tnum { font-variant-numeric: tabular-nums; }
 
@@ -162,8 +166,14 @@
 
 /* collapse: the details/summary disclosure (daisy .collapse) used by the
    Catalog tree. Native open/close semantics stay; this is the chrome:
-   rounded card, arrow marker on the summary, hidden content padding. */
-details.collapse { border-radius: var(--radius-card); }
+   rounded card, arrow marker on the summary, hidden content padding.
+
+   The visibility reset is NOT cosmetic: Tailwind 4 also ships a core
+   `collapse` utility (visibility: collapse), and with daisyUI gone nothing
+   owns the name anymore — without this reset the catalog cards inherit
+   that utility and render completely invisible. details.collapse outranks
+   the single-class utility, so the reset wins. */
+details.collapse { border-radius: var(--radius-card); visibility: visible; }
 details.collapse > summary.collapse-title {
   cursor: pointer;
   list-style: none;
