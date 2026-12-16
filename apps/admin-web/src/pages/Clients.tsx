@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, type ClientSecretView, type OidcClientView, type ScopeView } from '../api/client.js';
-import { Alert, Box, Button, Checkbox, Chip, FormControlLabel, IconButton, Paper, Switch, TextField } from '@mui/material';
+import { Alert, Box, Button, Checkbox, Chip, Divider, FormControlLabel, IconButton, Paper, Switch, TextField } from '@mui/material';
 import { useToast } from '../components/Toasts.js';
 import { PageHeader } from '../components/PageHeader.js';
 import { DataTable, type Column } from '../components/DataTable.js';
+import { Modal } from '../components/Modal.js';
 
 /**
  * Clients: register relying services and manage their credentials —
@@ -33,6 +34,7 @@ export function ClientsPage() {
   // edit drawer
   const [editing, setEditing] = useState<OidcClientView | null>(null);
   const [editForm, setEditForm] = useState({ clientName: '', redirectUris: '', scopeIds: [] as string[], trusted: false });
+  const [editError, setEditError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -101,13 +103,15 @@ export function ClientsPage() {
 
   function openEdit(c: OidcClientView) {
     setEditing(c);
+    setEditError(null);
     setEditForm({ clientName: c.clientName, redirectUris: c.redirectUris.join('\n'), scopeIds: [...c.scopeIds], trusted: c.trusted });
   }
 
   async function saveEdit() {
     if (!editing) return;
+    setEditError(null);
     const uris = parseUris(editForm.redirectUris);
-    if (!uris) { toast('redirect URIs: one absolute http(s) URL per line', 'error'); return; }
+    if (!uris) { setEditError('redirect URIs: one absolute http(s) URL per line'); return; }
     setBusy(true);
     try {
       await api.updateClient(editing.id, {
@@ -120,7 +124,7 @@ export function ClientsPage() {
       setEditing(null);
       await load();
     } catch (err) {
-      toast((err as Error).message, 'error');
+      setEditError((err as Error).message);
     } finally {
       setBusy(false);
     }
@@ -339,22 +343,33 @@ export function ClientsPage() {
       />
 
       {editing && (
-        <Paper className="form-card" variant="outlined" sx={{ p: 3, display: 'flex', flexDirection: 'column', gap: 2.5 }}>
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="font-semibold flex items-center gap-2">
-              Edit <code className="kbd kbd-sm">{editing.clientId}</code>
-            </h3>
-            <Button variant="text" size="small" onClick={() => setEditing(null)}>close</Button>
-          </div>
+        <Modal
+          title={`Edit ${editing.clientId}`}
+          description={`service namespace ${editing.serviceNamespace} — fixed at registration; everything below is editable`}
+          size="lg"
+          onClose={() => setEditing(null)}
+          footer={
+            <>
+              <Button variant="contained" size="small" disabled={busy} onClick={() => void saveEdit()}>Save changes</Button>
+              <Button variant="text" size="small" onClick={() => setEditing(null)}>cancel</Button>
+            </>
+          }
+        >
+          {/* identity is read-only on purpose: clientId/namespace are the
+              anchor of every issued token and claim, so they show as
+              context, never as inputs */}
+          <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1 }}>
+            <Chip size="small" variant="outlined" className="font-mono" label={`client id: ${editing.clientId}`} />
+            <Chip size="small" variant="outlined" className="font-mono" label={`namespace: ${editing.serviceNamespace}`} />
+          </Box>
 
-          <div className="form-grid">
-            <TextField
-              label="Display name"
-              size="small"
-              value={editForm.clientName}
-              onChange={(e) => setEditForm({ ...editForm, clientName: e.target.value })}
-            />
-          </div>
+          <TextField
+            label="Display name"
+            size="small"
+            value={editForm.clientName}
+            onChange={(e) => setEditForm({ ...editForm, clientName: e.target.value })}
+            helperText="what users see on the consent screen"
+          />
 
           <TextField
             label="Redirect URIs (one per line)"
@@ -363,44 +378,46 @@ export function ClientsPage() {
             minRows={3}
             value={editForm.redirectUris}
             onChange={(e) => setEditForm({ ...editForm, redirectUris: e.target.value })}
+            helperText="one absolute http(s) URL per line — the flow rejects anything else"
           />
 
-            <div className="field">
-              <span className="label-text">Claim scopes</span>
-              <span className="field-help">requestable widening — unchecking a scope takes effect on the client's next token</span>
-              {scopeChecklist(editForm.scopeIds, toggleEditScope, 'edit-scope-checklist')}
-            </div>
+          <Divider />
 
-            <div className="field">
-              <span className="label-text">Trusted service</span>
-              <span className="field-help">
-                a trusted client may set its related users' claims directly through the /svc API (its own
-                namespace, related users only) — namespace memberships stay console-only
-              </span>
-              <FormControlLabel
-                control={
-                  <Switch
-                    size="small"
-                    color="success"
-                    checked={editForm.trusted}
-                    onChange={(e) => setEditForm({ ...editForm, trusted: e.target.checked })}
-                    // role=checkbox (not MUI's default 'switch') keeps the
-                    // accessible name query and semantics of the old
-                    // checkbox-based toggle; the state-describing label
-                    // text is the tests' hook.
-                    slotProps={{ input: { role: 'checkbox' } }}
-                  />
-                }
-                label={editForm.trusted ? 'trusted — can write user claims via API' : 'not trusted — read-only /svc access'}
-                sx={{ mt: 1 }}
-              />
-            </div>
-
-          <div className="form-actions">
-            <Button variant="contained" size="small" disabled={busy} onClick={() => void saveEdit()}>Save</Button>
-            <Button variant="text" size="small" onClick={() => setEditing(null)}>cancel</Button>
+          <div className="field">
+            <span className="label-text">Claim scopes</span>
+            <span className="field-help">requestable widening — unchecking a scope takes effect on the client's next token</span>
+            {scopeChecklist(editForm.scopeIds, toggleEditScope, 'edit-scope-checklist')}
           </div>
-        </Paper>
+
+          <Divider />
+
+          <div className="field">
+            <span className="label-text">Trusted service</span>
+            <span className="field-help">
+              a trusted client may set its related users' claims directly through the /svc API (its own
+              namespace, related users only) — namespace memberships stay console-only
+            </span>
+            <FormControlLabel
+              control={
+                <Switch
+                  size="small"
+                  color="success"
+                  checked={editForm.trusted}
+                  onChange={(e) => setEditForm({ ...editForm, trusted: e.target.checked })}
+                  // role=checkbox (not MUI's default 'switch') keeps the
+                  // accessible name query and semantics of the old
+                  // checkbox-based toggle; the state-describing label
+                  // text is the tests' hook.
+                  slotProps={{ input: { role: 'checkbox' } }}
+                />
+              }
+              label={editForm.trusted ? 'trusted — can write user claims via API' : 'not trusted — read-only /svc access'}
+              sx={{ mt: 1 }}
+            />
+          </div>
+
+          {editError && <Alert severity="error" role="alert">{editError}</Alert>}
+        </Modal>
       )}
     </section>
   );

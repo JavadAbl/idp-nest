@@ -194,7 +194,7 @@ describe('ClientsPage', () => {
     await userEvent.type(uriBox, '\nhttp://localhost:4101/callback');
     // add a second scope to the assignment (M:N)
     await userEvent.click(screen.getByRole('checkbox', { name: 'assign scope hr-sales' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }));
 
     await waitFor(() =>
       expect(apiMock.updateClient).toHaveBeenCalledWith('client-1', {
@@ -217,7 +217,7 @@ describe('ClientsPage', () => {
     // The toggle's accessible label mirrors its state; BEFORE the flip it
     // reads "not trusted". Click that one — the label switches after.
     await userEvent.click(screen.getByRole('checkbox', { name: /not trusted — read-only/ }));
-    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }));
 
     await waitFor(() =>
       expect(apiMock.updateClient).toHaveBeenCalledWith('client-1', expect.objectContaining({ trusted: true })),
@@ -231,7 +231,7 @@ describe('ClientsPage', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'edit' }));
     // the client's own assignment is pre-checked — uncheck it (own namespace only)
     await userEvent.click(screen.getByRole('checkbox', { name: 'assign scope hr' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }));
 
     await waitFor(() =>
       expect(apiMock.updateClient).toHaveBeenCalledWith('client-1', {
