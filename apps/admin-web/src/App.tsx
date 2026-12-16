@@ -60,7 +60,11 @@ function Console({ sub, claims, logout }: { sub: string; claims: string[]; logou
     });
 
   const sidebar = (
-      <div className="sidebar flex min-h-full w-64 flex-col gap-4 p-4">
+    /* w-full instead of w-64: the drawer paper owns the 256px width, so a
+       fixed inner width + p-4 overflows the paper by the padding (the
+       horizontal scrollbar). h-full + the overflow below keep the sidebar
+       itself scrollable when the nav outgrows the viewport. */
+    <div className="sidebar flex h-full w-full flex-col gap-4 overflow-y-auto p-4">
       <div className="flex items-center gap-2.5 px-2 pt-1">
         <ShieldCheck className="h-6 w-6 text-primary" aria-hidden />
         <h1 className="text-lg font-bold">IdP Admin</h1>
@@ -77,7 +81,11 @@ function Console({ sub, claims, logout }: { sub: string; claims: string[]; logou
   );
 
   return (
-    <Box sx={{ display: 'flex', minHeight: '100dvh' }}>
+    /* The shell is exactly one viewport tall (100dvh, not min-height):
+        the document never scrolls; each pane — sidebar, main — scrolls
+        inside itself. Tall pages (Security) used to push the whole page
+        past the screen and scroll the sidebar along with it. */
+    <Box sx={{ display: 'flex', height: '100dvh', overflow: 'hidden' }}>
       {/* Permanent sidebar on lg+ (hidden on smaller viewports). */}
       <MuiDrawer
         variant="permanent"
@@ -85,7 +93,13 @@ function Console({ sub, claims, logout }: { sub: string; claims: string[]; logou
           width: 256,
           flexShrink: 0,
           display: { xs: 'none', lg: 'block' },
-          '& .MuiDrawer-paper': { width: 256, boxSizing: 'border-box', position: 'relative' },
+          '& .MuiDrawer-paper': {
+            width: 256,
+            boxSizing: 'border-box',
+            position: 'relative',
+            height: '100%',
+            overflow: 'hidden',
+          },
         }}
       >
         {sidebar}
@@ -100,7 +114,16 @@ function Console({ sub, claims, logout }: { sub: string; claims: string[]; logou
       >
         {sidebar}
       </MuiDrawer>
-      <Box component="main" className="page flex-1 min-w-0" sx={{ p: { xs: 2, lg: 3 }, pt: { xs: 2, lg: 2 } }}>
+      <Box
+        component="main"
+        className="page flex-1 min-w-0"
+        sx={{
+          p: { xs: 2, lg: 3 },
+          pt: { xs: 2, lg: 2 },
+          height: '100dvh',
+          overflowY: 'auto',
+        }}
+      >
         {/* Mobile-only hamburger (sidebar is permanent on lg+). */}
         <Box sx={{ display: { xs: 'flex', lg: 'none' }, alignItems: 'center', mb: 1 }}>
           <IconButton aria-label="open navigation" onClick={() => setNavOpen(true)} size="small">

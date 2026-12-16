@@ -71,7 +71,16 @@ export function Sidebar({ has }: { has: (required: string) => boolean }) {
                     component={NavLink}
                     to={to}
                     end={to === '/'}
-                    sx={{ py: 0.75, '&.active': { bgcolor: 'action.selected' } }}
+                    sx={{
+                      py: 0.75,
+                      // active route: primary tint + primary text — reads on
+                      // the theme-matching sidebar in both schemes (the old
+                      // action.selected grey had no contrast signal)
+                      '&.active': {
+                        bgcolor: 'rgba(var(--mui-palette-primary-mainChannel) / 0.12)',
+                        '&, & .MuiListItemText-primary': { color: 'primary.main', fontWeight: 600 },
+                      },
+                    }}
                   >
                     <ListItemIcon sx={{ minWidth: 32 }}>
                       <Icon className="h-4 w-4" aria-hidden />

@@ -125,8 +125,11 @@ export function ConsoleThemeProvider({ children }: { children: ReactNode }) {
   // Apply the stored/admin/system color scheme before first paint of
   // MUI surfaces. Reuses daisyUI-era storage key 'idp-admin-theme'
   // so existing admins keep their preference across the migration.
+  // storedTheme() feeds defaultMode: without it the provider booted on
+  // 'system' and ignored the key ThemeToggle had written, so a reload
+  // could flip the whole console back to the OS scheme mid-session.
   return (
-    <MuiThemeProvider theme={consoleTheme} defaultMode="system" noSsr>
+    <MuiThemeProvider theme={consoleTheme} defaultMode={storedTheme() ?? 'system'} noSsr>
       <CssBaseline />
       {children}
     </MuiThemeProvider>

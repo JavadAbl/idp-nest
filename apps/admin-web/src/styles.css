@@ -76,9 +76,13 @@
 .page { @apply w-full; }
 
 /* ── Shell (docs/15 §3): sidebar (topbar removed with the breadcrumbs) ── */
-/* Sidebar: neutral surface so it reads as chrome, not content. */
-.sidebar { @apply bg-neutral text-neutral-content; }
-.sidebar-group-title { @apply px-2 pt-2 pb-1 text-xs font-semibold uppercase tracking-wider text-base-200/50; }
+/* Sidebar: theme-matching chrome — rides the bridged palette vars, so it
+   follows the color scheme (soft gray panel in light, deepened surface in
+   dark). The old bg-neutral mapped to grey-900, which does not switch with
+   the scheme: a fixed near-black that matched neither theme. The nav items
+   themselves are MUI ListButtons (Sidebar.tsx) and inherit the theme. */
+.sidebar { @apply bg-base-200 text-base-content; border-right: 1px solid var(--color-base-300); }
+.sidebar-group-title { @apply px-2 pt-2 pb-1 text-xs font-semibold uppercase tracking-wider text-base-content/50; }
 
 /* Topbar: sticky chrome bar between sidebar and content. */
 
