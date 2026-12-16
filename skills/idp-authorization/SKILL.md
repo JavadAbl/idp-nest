@@ -1,3 +1,8 @@
+---
+name: idp-authorization
+description: Authorization via the internal IdP claim system: claim keys <namespace>.<controller>.<action>, the claims[] array in access tokens, the normative dot-boundary hasClaim matching algorithm (never startsWith), route-guard patterns, building local rules on top of the user list, and the sid deny-cache for closing the revocation window. Sub-skill of idp-client; load it when gating routes or actions on claims.
+---
+
 # Authorization — the claim system
 
 Authoritative spec: `docs/04-claims-and-authorization-model.md` and
@@ -63,7 +68,7 @@ delegations, business rules are the client's own concern. The standard
 pattern for a client that manages its own rules:
 
 1. **Pull the user list** from `GET /svc/me/users` (namespace members with
-   status) — `references/service-api.md`.
+   status) — the `idp-svc-api` skill.
 2. **Pull each user's grants** from `GET /svc/me/users/:id/claims` (the exact
    `claimKey`/`grantedBy`/`reason` provenance, own-namespace only).
 3. **Apply local rules in the client's environment** — map claim keys to
@@ -73,7 +78,7 @@ pattern for a client that manages its own rules:
    refresh cycle) and react to `iam.user.claims.updated` broker events by
    invalidating that user's cached grants; re-read lazily on next request.
 
-Validation order per request: verify the access token (`references/auth.md`)
+Validation order per request: verify the access token (`idp-auth` skill)
 → reject if `sid` is in the deny-cache → `hasClaim(claims[], requiredClaim)` →
 then (optionally) local rules on top.
 
@@ -82,7 +87,7 @@ then (optionally) local rules on top.
 A revoked user's access token stays cryptographically valid until `exp` (10
 min). To close that window to seconds:
 
-- Consume `iam.session.revoked` events (`references/broker.md`), add `sid` to
+- Consume `iam.session.revoked` events (`idp-broker` skill), add `sid` to
   a deny-cache with TTL ≥ access-token TTL (15 min safe).
 - Reject any request whose token carries a denied `sid`.
 - Complement with back-channel logout if registered.

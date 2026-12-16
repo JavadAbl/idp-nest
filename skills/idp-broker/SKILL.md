@@ -1,3 +1,8 @@
+---
+name: idp-broker
+description: Claims broker integration over RabbitMQ with the internal IdP: the iam topic exchange topology, queue <namespace>.iam, the signed envelope with HMAC-SHA256 over canonical JSON (with the conformance fixture), publishing the claim catalog via iam.claims.catalog.sync, and consuming iam.session.revoked / iam.user.claims.updated into a deny-cache. Sub-skill of idp-client; load it when wiring catalog publishing or revocation events.
+---
+
 # Claims broker — RabbitMQ
 
 Authoritative spec: `docs/14-external-client-integration.md` §2; reference

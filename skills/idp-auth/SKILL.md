@@ -1,3 +1,8 @@
+---
+name: idp-auth
+description: Authentication via the internal IdP (sso.corp.local): the full OIDC authorization-code flow with PKCE S256, the resource parameter, id_token/nonce validation, the access-token validation checklist (typ at+jwt, iss, aud, ES256 via discovery JWKS), userinfo GET /oidc/me, strict refresh rotation and its serialization rules, RP-initiated logout and back-channel logout, plus an error-triage table. Sub-skill of idp-client; load it when wiring login, callbacks, token verification, or logout.
+---
+
 # Authentication — OIDC integration
 
 The authoritative spec is `docs/14-external-client-integration.md` §1; the
@@ -180,7 +185,7 @@ Account switching: sign out at the IdP, then start a new authorization;
 **No single-token revocation exists** (RFC 7009 disabled). "This user is
 signed out" = end-session or admin console action; sub-second revocation of
 live access tokens is the broker's `iam.session.revoked` event
-(`references/broker.md`).
+(the `idp-broker` skill).
 
 ## Error triage
 

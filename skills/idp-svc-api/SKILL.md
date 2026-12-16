@@ -1,3 +1,8 @@
+---
+name: idp-svc-api
+description: The client service API of the internal IdP: /api/svc/me endpoints guarded by client HTTP Basic — list namespace users, read your approved claim catalog, read one user grants with provenance, and (trusted clients only) replace-exact grant writes. Sub-skill of idp-client; load it when pulling the user list for local rules or automating grants.
+---
+
 # Service API — `/svc/me`
 
 REST surface for clients, guarded by **HTTP Basic `clientId:clientSecret` over
@@ -32,7 +37,7 @@ as "not allowed".
 Your own **approved** catalog entries (namespace-prefixed):
 `{ namespace, count, entries: [{ key, title, controller, action, declaredAt }] }`.
 Catalog is **published via the broker**, not REST — this endpoint is read-only
-(`references/broker.md` for publishing).
+(the `idp-broker` skill for publishing).
 
 ## GET /api/svc/me/users/:userId/claims
 
