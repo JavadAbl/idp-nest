@@ -5,6 +5,21 @@ description: Integration guide for clients of the internal IdP (idp-nest, sso.co
 
 # Skill: idp-client
 
+## Fetching skills via the API
+
+This skill (and any future ones) is served by the IdP's public skills API —
+no repo access, no auth needed. Agents should discover and pull skills at
+runtime from these routes:
+
+| Route | Returns |
+| --- | --- |
+| `GET https://sso.corp.local/api/skills` | `{"skills": [{ name, description, references[] }]}` — the registry; use it to decide which skill to load |
+| `GET https://sso.corp.local/api/skills/idp-client` | This SKILL.md, as `text/markdown` |
+| `GET https://sso.corp.local/api/skills/idp-client/references/<file>` | One reference doc — e.g. `references/auth.md` (paths are exactly the `references[]` entries from the registry) |
+
+All files are markdown, read as-is. Unknown skills, unknown reference files,
+and path-traversal attempts return `404`. Dev origin: `http://localhost:3000/api/skills`.
+
 ## What this skill is for
 
 An integration guide for client applications of the internal IdP at
