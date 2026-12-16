@@ -1,0 +1,89 @@
+# Claims broker — RabbitMQ
+
+Authoritative spec: `docs/14-external-client-integration.md` §2; reference
+publish script: `scripts/claims-sync.mjs`. Two purposes: **you publish your
+claim catalog**, and **you receive revocations**. Skipping the broker leaves
+OIDC working — but no catalog presence and no sub-second revocation.
+
+## Topology
+
+```
+Exchange:  iam        type=topic    durable=true
+IdP inbound:  queue idp.iam   bound iam.claims.*, iam.user.claims.granted
+Your inbound:  queue <namespace>.iam (durable)  bound iam.session.revoked, iam.user.claims.updated
+```
+
+- Routing key = **event name verbatim** (`iam.session.revoked` is published
+  with routing key `iam.session.revoked`).
+- Queue name = `<serviceNamespace>.iam` — the **namespace**, not clientId.
+- Messages: `persistent: true`, `contentType: application/json`. AMQP 0-9-1
+  topic semantics only.
+
+## Signed envelope
+
+```json
+{ "event": "iam.claims.catalog.sync", "client": "inventory",
+  "emittedAt": "2026-12-06T09:15:00.000Z",
+  "payload": { "claims": [{ "claim": "products/list", "title": "List products" }] },
+  "signature": "9f2c…" }
+```
+
+`signature` = HMAC-SHA256, **lowercase hex**, over the **canonical JSON** of
+`{event, client, emittedAt, payload}` (treat `signature` as absent when
+computing it). Canonical JSON: recursively sort object keys by UTF-16 code
+unit, no whitespace, arrays keep order — this is a spec, not whatever the
+language's default serializer produces. Signing key: your `brokerKey`
+(issued at registration). Verify inbound messages against the IdP's public
+key (`BROKER_IDP_KEY`).
+
+Conformance fixture (`brokerKey = "test-key"`):
+```json
+{"client":"inventory","emittedAt":"2026-12-06T09:15:00.000Z","event":"iam.claims.catalog.sync",
+ "payload":{"claims":[{"claim":"products/list","title":"List products"}]}}
+```
+must produce signature `ac37c25aef2b7afeea3aee211f975b693c22282039e81941eee83c74ce4f3895`.
+Note the payload's keys came in `title`,`claim` and are sorted to
+`claim`,`title`. If your HMAC disagrees on this fixture, fix canonicalisation
+before anything else.
+
+## Publishing your catalog (client → IdP)
+
+Event `iam.claims.catalog.sync`, payload:
+```json
+{ "claims": [ { "claim": "products/delete", "title": "Delete a product" } ] }
+```
+- `claim` is **bare** `controller/action` — exactly one slash, lowercase,
+  matching `^[a-z0-9][a-z0-9_-]*/[a-z0-9][a-z0-9_-]*$`. Never qualified — the
+  IdP composes `<namespace>.products.delete` from your verified client row;
+  a dotted string is rejected, and a namespace in a payload is never trusted.
+- Publish **at startup and hourly** (heartbeat). It is a **full declaration,
+  not a delta** — send the complete list every time. Claims you stop declaring
+  are retired (broker-sourced entries only; grants are kept for audit).
+- Entries are **immediately grantable** — no approval queue — but publishing
+  grants nothing; an admin (or a trusted client via `/svc/me`) still assigns
+  them to users.
+
+## Consuming IdP events (IdP → client)
+
+Verify **before** acting: (1) `signature` verifies against the IdP's public
+key, (2) `emittedAt` within 5 minutes of now, (3) the event is one you bound.
+On failure: drop, do NOT requeue — it will never become valid. Acknowledge
+only after applying. Be idempotent (duplicates are possible).
+
+| Event | Payload | Action |
+| --- | --- | --- |
+| `iam.session.revoked` | `{ "sid": "…", "sub": "…" }` | deny-cache the `sid` (TTL ≥ AT TTL, 15 min safe); reject tokens carrying it |
+| `iam.user.claims.updated` | `{ "sub": "…" }` | invalidate that user's cached grants/profile; re-read on next request |
+
+`iam.user.claims.granted` is **denied by policy** — services never grant;
+publishing it lands as a rejected audit row. Grants are admin-console or
+trusted-client REST only.
+
+## Failure semantics
+
+| Situation | Behaviour |
+| --- | --- |
+| You stop publishing | catalog entries persist until an admin retires them (no expiry timer) |
+| You miss a revoke event | user stays authorized until AT `exp` (10 min); back-channel logout is the fallback |
+| Broker down | IdP unaffected; your publishes are lost — republish on reconnect |
+| Signature wrong | dropped — usually canonicalisation or tail mismatch, not an attack |

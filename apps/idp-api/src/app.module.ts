@@ -23,6 +23,7 @@ import { ClaimsModule } from '#modules/claims/claims.module.js';
 import { SessionModule } from '#modules/session/session.module.js';
 import { SecurityModule } from '#modules/security/security.module.js';
 import { HealthController } from '#modules/health/health.controller.js';
+import { SkillsController } from '#modules/skills/skills.controller.js';
 
 @Module({
   imports: [
@@ -66,7 +67,7 @@ import { HealthController } from '#modules/health/health.controller.js';
     SessionModule,
     OidcModule,
   ],
-  controllers: [HealthController],
+  controllers: [HealthController, SkillsController],
   providers: [],
 })
 export class AppModule {}

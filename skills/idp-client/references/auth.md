@@ -1,0 +1,196 @@
+# Authentication — OIDC integration
+
+The authoritative spec is `docs/14-external-client-integration.md` §1; the
+reference implementation is `apps/hr-portal-next/src/oidc.ts` +
+`src/session.ts` (Next.js + `jose` + plain `fetch`).
+
+## Registration (prerequisite)
+
+An IdP admin registers the client first. The client supplies: `clientId`,
+`clientName`, `redirectUris` (exact match, no wildcards), optional
+`postLogoutRedirectUris`, `serviceNamespace` (fixed forever, one per client),
+optional `backchannelLogoutUris`. Issued in return: `clientSecret` (token
+endpoint auth), `brokerKey` (HMAC for broker events, only if broker is used),
+and the JWKS URL.
+
+`serviceNamespace` is fixed at registration and claims are always qualified
+with it server-side — the client never sends it.
+
+## Discovery
+
+Configure by **issuer only** — `https://sso.corp.local`. The document is at
+`{issuer}/.well-known/openid-configuration` (also served at
+`/oidc/.well-known/openid-configuration`). Do NOT hardcode endpoint paths;
+resolve `jwks_uri` from discovery and cache the keyset, refreshing by `kid`
+(keys rotate — docs/11).
+
+> If discovery returns 404/HTML, the TLS proxy is missing the issuer-root
+> `/.well-known/` route (docs/12, `deploy/edge.nginx.conf` has it).
+
+Endpoints: `/oidc/auth`, `/oidc/token`, `/oidc/jwks`, `/oidc/me` (userinfo),
+`/oidc/session/end` (logout). There is NO revocation endpoint.
+
+## Login flow (authorization code + PKCE S256)
+
+```
+GET /oidc/auth?
+  response_type=code
+  client_id=<clientId>
+  redirect_uri=<registered, exact match>
+  scope=openid profile email offline_access
+  state=<random>            # CSRF — verify on callback
+  nonce=<random>            # verify inside id_token
+  code_challenge=BASE64URL(SHA256(verifier))
+  code_challenge_method=S256
+  resource=https://sso.corp.local/rs/<namespace>   # REQUIRED
+  prompt=consent             # REQUIRED whenever offline_access is scoped
+```
+
+Reference: `apps/hr-portal-next/src/oidc.ts`:
+```ts
+const url = new URL('/oidc/auth', cfg.issuer);
+url.searchParams.set('scope', 'openid profile email offline_access');
+url.searchParams.set('code_challenge', pkce.challenge);
+url.searchParams.set('code_challenge_method', 'S256');
+url.searchParams.set('resource', cfg.resource);
+url.searchParams.set('prompt', 'consent');
+```
+
+Scopes: `openid` (required) / `profile` (preferred_username, name,
+auth_source) / `email` / `offline_access` (refresh token). Claim-scope
+widening: if the admin assigned named claim-scopes to the client, requesting
+any subset by name widens the token's `claims[]` beyond the client's own
+namespace (union). Requesting an unassigned scope name → `400 invalid_scope`.
+
+### Code exchange
+
+`POST /oidc/token` (form-urlencoded), auth **`client_secret_basic`** (the only
+enabled method):
+
+```
+grant_type=authorization_code
+code=<code>
+redirect_uri=<same as auth request>
+code_verifier=<PKCE verifier>
+resource=https://sso.corp.local/rs/<namespace>   # again — required
+```
+
+Response: `access_token`, `id_token`, `refresh_token` (only when
+`offline_access` granted — check the response `scope` rather than assuming),
+`expires_in`, `token_type`.
+
+**Validate the id_token before trusting it**: signature via JWKS, `iss` =
+issuer, `aud` = **your client_id** (NOT the resource — that's the access
+token's audience), `exp`/`iat` with skew allowance, and `nonce` equals the
+value sent in the authorization request (this is what proves the token was
+minted for THIS login — reject on mismatch, keep no session).
+
+Codes are single-use, 60 s lifetime.
+
+## Access token — validation checklist
+
+| Check | Rule |
+| --- | --- |
+| header `typ` | `at+jwt` (RFC 9068) |
+| `iss` | `https://sso.corp.local` (exact, no trailing slash) |
+| `aud` | `https://sso.corp.local/rs/<your-namespace>` |
+| `exp`/`nbf` | standard, 5 s skew |
+| alg | ES256, key resolved from discovery `jwks_uri` |
+| `sub` | stable user id — key local records on this |
+| `sid` | IdP session id — needed for the deny-cache |
+| `claims` | array of granted claims (already filtered to your namespace, + any widened scope namespaces) |
+
+Reference (`apps/hr-portal-next/src/session.ts`):
+```ts
+const { payload } = await jwtVerify(token, await jwksFor(cfg), {
+  issuer: cfg.issuer,      // the PUBLIC issuer, never an internal host
+  audience: cfg.resource,  // <issuer>/rs/<ns>
+  typ: 'at+jwt',
+  clockTolerance: 5,
+});
+```
+
+Access token TTL: 10 minutes (admin-editable). Treat it as short-lived
+authorization state, not identity storage. Use the id_token for display
+identity at login; read `claims[]` from the access token on every request.
+
+## UserInfo
+
+`GET /oidc/me` with `Authorization: Bearer <access_token>`. Claims by scope:
+openid → `sub`; +profile → `preferred_username`, `name`, `auth_source`;
++email → `email` (omitted when user has none).
+
+Works with normal resource-indicator tokens (the IdP serves this endpoint
+itself; the oidc-provider built-in would reject `aud`-bearing tokens).
+Errors are RFC 6750: `401 + WWW-Authenticate` for
+missing/invalid/expired/revoked token (a revoked session invalidates its
+tokens immediately — the endpoint checks `sid` liveness, user `status`, and
+`adEnabled`); `403 insufficient_scope` when the token lacks `openid`.
+
+Do not poll per request — use it for a server-side profile refresh; the
+authorization source of truth is `claims[]` in the access token.
+
+## Refresh
+
+`POST /oidc/token` with `grant_type=refresh_token`, `refresh_token`,
+`resource` (**same value — omitting it can drop the audience**), Basic auth.
+
+**Rotation is strict and unconditional.** Every refresh consumes the token and
+returns a replacement; the old one is dead immediately. Rules:
+
+- Persist the replacement atomically before using the new access token.
+- A replayed refresh token revokes the entire token family, kills the
+  session, and raises a security event. The IdP cannot distinguish retry
+  from theft.
+- Serialize refresh per token across all replicas (shared lock in the
+  session store, or pin the user to one replica).
+- Retry after a network error is dangerous: if the response was lost in
+  transit the token was already consumed. Fail the request and redirect to
+  login rather than retrying blindly.
+
+TTLs: refresh token 14 days, IdP session 7 days (a refresh after the session
+is gone fails regardless of the token's own expiry).
+
+## Logout
+
+**RP-initiated**: redirect the BROWSER (full navigation, not `fetch`) to
+`/oidc/session/end` with `client_id` and `post_logout_redirect_uri`
+(registered). The confirmation page then does `POST /oidc/session/end/confirm`
+with an `xsrf` token — that is why it must be a browser, not an API client.
+Ending the session kills every refresh family and triggers back-channel
+logout. `id_token_hint` is accepted instead of `client_id`, but must be a
+valid (unexpired) id_token.
+
+Reference (`apps/hr-portal-next/src/app/api/auth/logout/route.ts`):
+```ts
+const res = NextResponse.redirect(endSessionUrl(cfg), 303);  // 303, not 307
+res.cookies.delete(SESSION_COOKIE);
+```
+
+**Deleting only your own cookie is not a logout** — the IdP session survives
+and the next "Sign in with SSO" silently re-authenticates the same user.
+Account switching: sign out at the IdP, then start a new authorization;
+`prompt=login` forces re-authentication without ending the session.
+
+**Back-channel logout** (optional, recommended): register a
+`backchannelLogoutUris`; the IdP POSTs `logout_token=<JWT>` (ES256,
+`{iss, aud: clientId, sid, sub, events: {backchannel-logout}}`) form-urlencoded
+— kill the local session and deny-cache the `sid` when it arrives.
+
+**No single-token revocation exists** (RFC 7009 disabled). "This user is
+signed out" = end-session or admin console action; sub-second revocation of
+live access tokens is the broker's `iam.session.revoked` event
+(`references/broker.md`).
+
+## Error triage
+
+| Symptom | Cause |
+| --- | --- |
+| Token has no `claims[]` / guard authorizes nothing | `resource` missing on auth or token request |
+| No refresh token despite `offline_access` | `prompt=consent` missing |
+| `400 invalid_scope` on auth | claim-scope requested but not assigned to client |
+| `400 invalid_target` | `resource` path not `/rs/<namespace>` |
+| userinfo `401` | token expired, session revoked (sid), user disabled (status/adEnabled) |
+| userinfo `403 insufficient_scope` | token lacks `openid` |
+| Next login is same user after "logout" | app deleted its cookie, skipped `/oidc/session/end` |
+| id_token rejected | `nonce` mismatch (replay) or `aud` compared against resource instead of client_id |
