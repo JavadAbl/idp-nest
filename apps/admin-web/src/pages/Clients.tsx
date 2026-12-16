@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, type ClientSecretView, type OidcClientView, type ScopeView } from '../api/client.js';
-import { Alert, Box, Button, Chip, FormControlLabel, IconButton, Paper, Switch, TextField } from '@mui/material';
+import { Alert, Box, Button, Checkbox, Chip, FormControlLabel, IconButton, Paper, Switch, TextField } from '@mui/material';
 import { useToast } from '../components/Toasts.js';
 import { PageHeader } from '../components/PageHeader.js';
 import { DataTable, type Column } from '../components/DataTable.js';
@@ -148,12 +148,11 @@ export function ClientsPage() {
           const on = selected.includes(s.id);
           return (
             <label key={s.id} className={`check-row ${on ? 'selected' : ''}`}>
-              <input
-                type="checkbox"
-                className="checkbox checkbox-sm checkbox-primary"
+              <Checkbox
+                size="small"
                 checked={on}
                 onChange={() => onToggle(s.id)}
-                aria-label={`assign scope ${s.name}`}
+                slotProps={{ input: { 'aria-label': `assign scope ${s.name}` } }}
               />
               <span className="flex min-w-0 flex-col">
                 <span className="flex items-center gap-2">

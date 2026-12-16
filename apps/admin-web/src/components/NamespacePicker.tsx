@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState, useId } from 'react';
 import type { NamespaceView } from '../api/client.js';
-import { Button, Chip, TextField } from '@mui/material';
+import { Button, Checkbox, Chip, TextField } from '@mui/material';
 
 /**
  * Multi-select picker for service namespaces (scope create/edit).
@@ -133,11 +133,11 @@ export function NamespacePicker({
             {shown.map((n) => (
               <li key={n.service}>
                 <label className="flex cursor-pointer items-center gap-2 rounded px-1 py-0.5 hover:bg-base-200">
-                  <input
-                    type="checkbox"
-                    className="checkbox checkbox-xs"
+                  <Checkbox
+                    size="small"
                     checked={selected.includes(n.service)}
                     onChange={() => toggle(n.service)}
+                    slotProps={{ input: { 'aria-label': `assign namespace ${n.service}` } }}
                   />
                   <code className="kbd kbd-sm">{n.service}</code>
                   <span className="hint text-xs">
