@@ -140,9 +140,6 @@ export function SessionsPage() {
     <section className="flex flex-col gap-3">
       <PageHeader
         title="Online sessions"
-        filters={
-          <Chip size="small" variant="outlined" label={`${groups.length} user${groups.length === 1 ? '' : 's'} · ${totalSessions} session${totalSessions === 1 ? '' : 's'}`} />
-        }
         actions={
           <Button variant="text" size="small" onClick={() => void load()}>refresh</Button>
         }
@@ -155,6 +152,12 @@ export function SessionsPage() {
           </IconButton>
         </p>
       )}
+
+      {/* Result caption: the counts describe the grid, so they sit on it
+          (the Users footer convention) — not in the header row. */}
+      <p className="meta">
+        {groups.length} user{groups.length === 1 ? '' : 's'} · {totalSessions} session{totalSessions === 1 ? '' : 's'}
+      </p>
 
       {/* Level 1 — users that have sessions. Select a row to see theirs. */}
       <DataTable

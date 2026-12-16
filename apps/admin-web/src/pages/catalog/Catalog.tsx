@@ -14,7 +14,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { api, type CatalogService } from '../../api/client.js';
-import { Alert, Button, Chip, IconButton, TextField } from '@mui/material';
+import { Alert, Button, IconButton, TextField } from '@mui/material';
 import { useToast } from '../../components/Toasts.js';
 import { Modal } from '../../components/Modal.js';
 import { PageHeader } from '../../components/PageHeader.js';
@@ -187,7 +187,6 @@ export function CatalogPage() {
         title="Claim catalog"
         filters={
           <>
-            <Chip size="small" variant="outlined" label={`${plural(totals.services, 'service')} · ${plural(totals.controllers, 'controller')} · ${plural(totals.actions, 'action')}`} />
             <TextField
               type="search"
               size="small"
@@ -229,6 +228,12 @@ export function CatalogPage() {
           </Button>
         </Alert>
       )}
+
+      {/* Result caption: the totals describe the tree, so they sit on it
+          (the Users footer convention) — not in the header row. */}
+      <p className="meta">
+        {plural(totals.services, 'service')} · {plural(totals.controllers, 'controller')} · {plural(totals.actions, 'action')}
+      </p>
 
       {loading ? (
         <div className="flex items-center justify-center gap-2 rounded-box border border-base-300 bg-base-100 p-8">

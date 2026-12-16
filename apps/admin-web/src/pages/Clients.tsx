@@ -226,7 +226,6 @@ export function ClientsPage() {
     <section className="flex flex-col gap-3">
       <PageHeader
         title="Clients"
-        filters={<Chip size="small" variant="outlined" label={`${clients.length} registered`} />}
         actions={
           <Button variant="contained" color="secondary" size="small" onClick={() => { setShowCreate(!showCreate); setFormError(null); }} aria-expanded={showCreate}>
             + Register client
@@ -327,6 +326,10 @@ export function ClientsPage() {
           </div>
         </Paper>
       )}
+
+      {/* Result caption: the count describes the grid, so it sits on it
+          (the Users footer convention) — not in the header row. */}
+      <p className="meta">{clients.length} registered</p>
 
       <DataTable
         columns={clientColumns}
