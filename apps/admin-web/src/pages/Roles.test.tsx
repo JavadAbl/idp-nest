@@ -58,6 +58,13 @@ const CATALOG = [
   },
 ];
 
+/** pick a namespace in the create modal — claims stay hidden until then */
+async function pickNamespace(ns: string) {
+  // MUI Select renders a combobox; open it and choose the namespace
+  await userEvent.click(screen.getByRole('combobox', { name: 'role namespace' }));
+  await userEvent.click(within(screen.getByRole('listbox')).getByText(ns));
+}
+
 function renderPage() {
   render(
     <ToastProvider>
@@ -93,8 +100,11 @@ describe('RolesPage', () => {
     await screen.findByText(/no roles/i);
     await userEvent.click(screen.getByRole('button', { name: '+ Create role' }));
 
+    // claims are hidden until the namespace is picked
+    expect(screen.getByTestId('namespace-first-hint')).toBeInTheDocument();
     await userEvent.type(screen.getByLabelText(/name \*/i), 'auditor');
-    // both services auto-expand; the controller list is opened by hand
+    await pickNamespace('reports');
+    // only reports claims are offered (single-namespace flow)
     await userEvent.click(screen.getByRole('button', { name: 'expand reports.dashboard' }));
     await userEvent.click(screen.getByRole('checkbox', { name: 'grant reports.dashboard.view' }));
 
@@ -108,22 +118,47 @@ describe('RolesPage', () => {
     );
   });
 
-  it('refuses a role mixing namespaces client-side — the server never sees it', async () => {
+  it('switching namespaces clears earlier picks — stale keys never ride along', async () => {
     apiMock.createRole.mockResolvedValue({});
     apiMock.roles.mockResolvedValueOnce([]);
     renderPage();
 
     await screen.findByText(/no roles/i);
     await userEvent.click(screen.getByRole('button', { name: '+ Create role' }));
-    await userEvent.type(screen.getByLabelText(/name \*/i), 'cross-ns');
-    await userEvent.click(screen.getByRole('button', { name: 'expand hr.employees' }));
-    await userEvent.click(screen.getByRole('checkbox', { name: 'grant hr.employees.list' }));
+    await userEvent.type(screen.getByLabelText(/name \*/i), 'switcher');
+    await pickNamespace('hr');
+    await userEvent.click(screen.getByRole('checkbox', { name: 'grant the whole hr namespace (wildcard)' }));
+
+    // switch to reports: the hr pick must be dropped, the picker re-scopes
+    await pickNamespace('reports');
+    const staged = screen.getByRole('group', { name: 'Claim keys * — reports selected keys' });
+    expect(within(staged).queryByText('hr')).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'expand reports.dashboard' }));
     await userEvent.click(screen.getByRole('checkbox', { name: 'grant reports.dashboard.view' }));
 
     await userEvent.click(screen.getByRole('button', { name: 'Create role' }));
-    // the single-namespace rule fires before the round-trip
-    expect(await screen.findByRole('alert')).toHaveTextContent(/single namespace/i);
+    await waitFor(() =>
+      expect(apiMock.createRole).toHaveBeenCalledWith({
+        name: 'switcher',
+        claimKeys: ['reports.dashboard.view'],
+        description: undefined,
+      }),
+    );
+  });
+
+  it('cannot submit without a namespace — picker never offered', async () => {
+    apiMock.createRole.mockResolvedValue({});
+    apiMock.roles.mockResolvedValueOnce([]);
+    renderPage();
+
+    await screen.findByText(/no roles/i);
+    await userEvent.click(screen.getByRole('button', { name: '+ Create role' }));
+    await userEvent.type(screen.getByLabelText(/name \*/i), 'nameless');
+
+    // no tree yet, submit disabled
+    expect(screen.getByTestId('namespace-first-hint')).toBeInTheDocument();
+    const submit = screen.getByRole('button', { name: 'Create role' });
+    expect(submit).toBeDisabled();
     expect(apiMock.createRole).not.toHaveBeenCalled();
   });
 
@@ -135,6 +170,7 @@ describe('RolesPage', () => {
     await screen.findByText(/no roles/i);
     await userEvent.click(screen.getByRole('button', { name: '+ Create role' }));
     await userEvent.type(screen.getByLabelText(/name \*/i), 'hr-reader');
+    await pickNamespace('hr');
 
     await userEvent.click(screen.getByRole('checkbox', { name: 'grant all of hr.employees (controller wildcard)' }));
 
@@ -155,6 +191,8 @@ describe('RolesPage', () => {
     await userEvent.click(screen.getByRole('button', { name: '+ Create role' }));
     await userEvent.type(screen.getByLabelText(/name \*/i), 'auditor');
 
+    await pickNamespace('hr');
+
     const submit = screen.getByRole('button', { name: 'Create role' });
     expect(submit).toBeDisabled();
     // no API call, and the picker shows its empty hint
@@ -169,6 +207,7 @@ describe('RolesPage', () => {
 
     await userEvent.click(screen.getByRole('button', { name: '+ Create role' }));
     await userEvent.type(screen.getByLabelText(/name \*/i), 'auditor');
+    await pickNamespace('hr');
     await userEvent.click(screen.getByRole('button', { name: 'expand hr.employees' }));
     await userEvent.click(screen.getByRole('checkbox', { name: 'grant hr.employees.list' }));
 
@@ -184,7 +223,7 @@ describe('RolesPage', () => {
     await userEvent.click(screen.getAllByRole('button', { name: 'edit' })[0]);
     // the picker is seeded with the current set as removable badges (the
     // same keys also appear in the role row — scope to the picker's group)
-    const staged = screen.getByRole('group', { name: 'Claim keys selected keys' });
+    const staged = screen.getByRole('group', { name: 'Claim keys — hr selected keys' });
     expect(within(staged).getByText('hr.employees.list')).toBeTruthy();
     expect(within(staged).getByText('hr.employees.update')).toBeTruthy();
 

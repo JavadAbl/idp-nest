@@ -34,6 +34,7 @@ export function ClaimTreePicker({
   covered = [],
   coveredNote = 'held',
   maxOpen = 2,
+  namespaceFilter,
 }: {
   selected: string[];
   onChange: (next: string[]) => void;
@@ -45,6 +46,10 @@ export function ClaimTreePicker({
   coveredNote?: string;
   /** auto-expand this many top services on first load */
   maxOpen?: number;
+  /** restrict the tree to ONE service namespace (roles are single-namespace:
+   *  the create/edit modals pick the namespace first, then only its claims
+   *  are offered — the picker itself becomes namespace-blind-proof) */
+  namespaceFilter?: string;
 }) {
   const [tree, setTree] = useState<CatalogService[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -132,9 +137,12 @@ export function ClaimTreePicker({
    * collapsed parent.
    */
   const shown = useMemo(() => {
+    // single-namespace mode: drop every other service BEFORE the text
+    // filter runs, so a stray search term cannot surface foreign namespaces.
+    const scoped = namespaceFilter ? (tree ?? []).filter((svc) => svc.service === namespaceFilter) : (tree ?? []);
     const term = filter.trim().toLowerCase();
-    if (!term || !tree) return tree ?? [];
-    return tree
+    if (!term) return scoped;
+    return scoped
       .map((svc) => ({
         ...svc,
         controllers: svc.controllers
@@ -151,7 +159,7 @@ export function ClaimTreePicker({
           .filter((c) => c.actions.length > 0 || c.controller.includes(term) || svc.service.includes(term)),
       }))
       .filter((svc) => svc.controllers.length > 0 || svc.service.includes(term));
-  }, [tree, filter]);
+  }, [tree, filter, namespaceFilter]);
 
   return (
     <div className="form-control w-full" data-testid="claim-tree-picker">

@@ -12,7 +12,9 @@ import {
   Chip,
   CircularProgress,
   IconButton,
+  MenuItem,
   Paper,
+  Select,
   Table,
   TableBody,
   TableCell,
@@ -34,9 +36,13 @@ import {
  * Claim keys are chosen in the catalog tree (ClaimTreePicker), not typed:
  * service and controller rows are wildcard grants, action rows are full
  * leaf keys — the same keys the IdP's grant gate accepts, so the old
- * free-text grammar errors cannot happen here at all. The single-namespace
- * rule is enforced client-side too: adding a claim from a second namespace
- * is refused before the server ever sees it.
+ * free-text grammar errors cannot happen here at all.
+ *
+ * The single-namespace rule drives the flow itself: the create modal picks
+ * the NAMESPACE FIRST (a list of the catalog's services), and only that
+ * namespace's claims are offered — a cross-namespace role cannot even be
+ * assembled here. Editing stays locked to the role's namespace; the
+ * server enforces the same contract on every write.
  *
  * Create, edit, assign and delete are all modals (the docs/15 pattern) —
  * nothing stacks under the table or pushes it off-screen.
@@ -48,8 +54,11 @@ export function RolesPage() {
   const { toast } = useToast();
 
   const [showCreate, setShowCreate] = useState(false);
-  const [form, setForm] = useState({ name: '', description: '', claims: [] as string[] });
+  // namespace is picked FIRST; claims stay empty until it is chosen
+  const [form, setForm] = useState({ name: '', description: '', namespace: '', claims: [] as string[] });
   const [formError, setFormError] = useState<string | null>(null);
+  /** services that actually have catalog claims — the namespace list. */
+  const [claimNamespaces, setClaimNamespaces] = useState<string[]>([]);
 
   const [editing, setEditing] = useState<RoleView | null>(null);
   const [editForm, setEditForm] = useState({ name: '', description: '', claims: [] as string[] });
@@ -79,6 +88,19 @@ export function RolesPage() {
     } catch (err) {
       setError((err as Error).message);
     }
+  }, []);
+
+  // one catalog fetch feeds the namespace dropdown: only services with
+  // claims are offered (an empty namespace could not seed a role anyway)
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .catalog()
+      .then((tree) => !cancelled && setClaimNamespaces(tree.map((svc) => svc.service).sort()))
+      .catch(() => !cancelled && setClaimNamespaces([]));
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
@@ -114,6 +136,10 @@ export function RolesPage() {
       setFormError(NAME_HELP);
       return;
     }
+    if (!form.namespace) {
+      setFormError('pick the role’s namespace first — then its claims');
+      return;
+    }
     const claimsErr = validClaims(form.claims);
     if (claimsErr) { setFormError(claimsErr); return; }
 
@@ -121,7 +147,7 @@ export function RolesPage() {
     try {
       await api.createRole({ name, claimKeys: form.claims, description: form.description.trim() || undefined });
       toast(`role '${name}' created`, 'ok');
-      setForm({ name: '', description: '', claims: [] });
+      setForm({ name: '', description: '', namespace: '', claims: [] });
       setShowCreate(false);
       await load();
     } catch (err) {
@@ -323,7 +349,7 @@ export function RolesPage() {
       <PageHeader
         title="Roles"
         actions={
-          <Button variant="contained" color="secondary" size="small" onClick={() => { setForm({ name: '', description: '', claims: [] }); setShowCreate(true); setFormError(null); }}>
+          <Button variant="contained" color="secondary" size="small" onClick={() => { setForm({ name: '', description: '', namespace: '', claims: [] }); setShowCreate(true); setFormError(null); }}>
             + Create role
           </Button>
         }
@@ -346,7 +372,7 @@ export function RolesPage() {
           onClose={() => { setShowCreate(false); setFormError(null); }}
           footer={
             <>
-              <Button variant="contained" size="small" disabled={busy || !form.name.trim() || form.claims.length === 0} onClick={() => void createRole()}>
+              <Button variant="contained" size="small" disabled={busy || !form.namespace || !form.name.trim() || form.claims.length === 0} onClick={() => void createRole()}>
                 Create role
               </Button>
               <Button variant="text" size="small" onClick={() => { setShowCreate(false); setFormError(null); }}>cancel</Button>
@@ -373,16 +399,51 @@ export function RolesPage() {
             />
           </div>
 
-          <ClaimTreePicker
-            label="Claim keys *"
-            help="picked from the catalog tree — one namespace only; service/controller rows are wildcards, action rows are exact keys"
-            selected={form.claims}
-            onChange={(claims) => setForm({ ...form, claims })}
-          />
+          {/* namespace FIRST — the claims list below only shows its keys.
+              Switching namespaces drops any picks: stale keys from another
+              namespace must never ride along in the payload. */}
+          <Select
+            displayEmpty
+            size="small"
+            value={form.namespace}
+            onChange={(e) =>
+              setForm((prev) =>
+                prev.namespace === e.target.value
+                  ? prev
+                  : { ...prev, namespace: e.target.value as string, claims: [] },
+              )
+            }
+            aria-label="role namespace"
+            sx={{ minWidth: 200 }}
+          >
+            <MenuItem value="" disabled>
+              pick the namespace first…
+            </MenuItem>
+            {claimNamespaces.map((ns) => (
+              <MenuItem key={ns} value={ns}>
+                {ns}
+              </MenuItem>
+            ))}
+          </Select>
+
+          {form.namespace ? (
+            <ClaimTreePicker
+              label={`Claim keys * — ${form.namespace}`}
+              help={`picked from the catalog tree, ${form.namespace} only — service/controller rows are wildcards, action rows are exact keys`}
+              selected={form.claims}
+              onChange={(claims) => setForm({ ...form, claims })}
+              namespaceFilter={form.namespace}
+              maxOpen={1}
+            />
+          ) : (
+            <p className="hint" data-testid="namespace-first-hint">
+              pick the role’s namespace above — then choose its claims from that namespace alone
+            </p>
+          )}
 
           {formError && <Alert severity="error" role="alert">{formError}</Alert>}
 
-          <p className="hint">all keys must share one namespace (the first segment); the keys union with direct grants at mint time, and editing the role re-propagates to every holder on their next token</p>
+          <p className="hint">a role holds claims of a single namespace only; the keys union with direct grants at mint time, and editing the role re-propagates to every holder on their next token</p>
         </Modal>
       )}
 
@@ -423,11 +484,16 @@ export function RolesPage() {
             />
           </div>
 
+          {/* a role's namespace is fixed at creation — editing offers that
+              namespace's claims only; a cross-namespace key cannot enter */}
+          <Chip size="small" variant="outlined" className="font-mono" label={`namespace: ${editing.namespace}`} title="fixed at creation — every claim key in the role shares this first segment" />
           <ClaimTreePicker
-            label="Claim keys"
-            help="edits apply to every holder's next token — already-issued tokens die with their exp/sid"
+            label={`Claim keys — ${editing.namespace}`}
+            help={`edits apply to every holder's next token — ${editing.namespace} claims only; already-issued tokens die with their exp/sid`}
             selected={editForm.claims}
             onChange={(claims) => setEditForm({ ...editForm, claims })}
+            namespaceFilter={editing.namespace}
+            maxOpen={1}
           />
 
           {editError && <Alert severity="error" role="alert">{editError}</Alert>}
