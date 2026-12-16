@@ -96,7 +96,11 @@ export class OidcUserinfoService {
     }
 
     const user = payload.sub ? await this.usersService.userGetById(payload.sub) : null;
-    if (!user || user.status !== 'active') {
+    // Two independent gates, same rule as the login path (docs/03): `status`
+    // is the admin's intent, `adEnabled` is the directory's state as of the
+    // last sync. A user disabled in AD must not get userinfo even with a
+    // not-yet-expired token.
+    if (!user || user.status !== 'active' || user.adEnabled === false) {
       unauthorized(res, this.issuer, 'invalid_token', 'associated account not found');
       return;
     }

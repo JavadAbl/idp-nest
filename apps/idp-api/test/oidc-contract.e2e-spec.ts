@@ -228,6 +228,34 @@ describe('OIDC client contract (docs/14)', () => {
     expect(res.body.email).toBe(`${PROBE_USER}@corp.local`);
   }, 90_000);
 
+  it('a token from BEFORE the account was disabled is denied at userinfo once adEnabled flips', async () => {
+    // Token issued while the account is healthy…
+    const token = await login('openid profile email');
+    expect(token.status).toBe(200);
+
+    // …then the directory reports the account disabled (docs/03). The
+    // login path refuses such users; userinfo must refuse their already-
+    // issued tokens too, or a 10-minute access token would outlive the
+    // disablement.
+    const prisma = app.get(PrismaProvider);
+    await prisma.user.update({
+      where: { username: PROBE_USER },
+      data: { adEnabled: false },
+    });
+
+    const res = await request(app.getHttpServer())
+      .get('/oidc/me')
+      .set('authorization', `Bearer ${token.body.access_token}`);
+    expect(res.status).toBe(401);
+    expect(res.body.error).toBe('invalid_token');
+
+    // Restore for any test running after this one.
+    await prisma.user.update({
+      where: { username: PROBE_USER },
+      data: { adEnabled: true },
+    });
+  }, 90_000);
+
   it('userinfo releases claims by scope and rejects bad tokens', async () => {
     const token = await login('openid');
     expect(token.status).toBe(200);

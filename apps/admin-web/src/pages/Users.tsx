@@ -385,15 +385,22 @@ export function UsersPage() {
     {
       header: 'Status',
       sortable: true,
-      sortValue: (u) => u.status,
-      cell: (u) => (
-        <>
-          <Chip size="small" color={u.status === 'active' ? 'success' : 'default'} variant={u.status === 'active' ? 'outlined' : 'filled'} label={u.status} />
-          {u.source === 'ad' && u.adEnabled === false && (
-            <Chip size="small" color="error" className="ml-1" label="disabled in AD" />
-          )}
-        </>
-      ),
+      // Effective status: an AD user the directory reports as disabled is
+      // NOT active, whatever the admin-intent column says — the label must
+      // say disabled, not "active" + a side badge.
+      sortValue: (u) => (u.adEnabled === false ? 'disabled' : u.status),
+      cell: (u) => {
+        const disabledInAd = u.source === 'ad' && u.adEnabled === false;
+        const effective = disabledInAd ? 'disabled' : u.status;
+        return (
+          <>
+            <Chip size="small" color={effective === 'active' ? 'success' : 'default'} variant={effective === 'active' ? 'outlined' : 'filled'} label={effective} />
+            {disabledInAd && (
+              <Chip size="small" color="error" className="ml-1" label="disabled in AD" />
+            )}
+          </>
+        );
+      },
     },
   ];
 

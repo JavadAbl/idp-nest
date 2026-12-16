@@ -205,6 +205,11 @@ export function createOidcProvider(deps: ProviderDeps): Provider {
     findAccount: async (ctx, sub) => {
       const user = await usersService.userGetById(sub);
       if (!user) return undefined;
+      // Directory gate: an AD user the last sync reports as disabled must
+      // not resolve here — id_token/userinfo issuance would otherwise keep
+      // serving a disabled account (docs/03: login requires status='active'
+      // AND adEnabled). Local users have adEnabled=true by construction.
+      if (user.adEnabled === false) return undefined;
 
       return {
         accountId: user.id,
@@ -241,7 +246,11 @@ export function createOidcProvider(deps: ProviderDeps): Provider {
       // /userinfo round-trip. Same value findAccount serves for id_token /
       // userinfo (user.username) — one source, both surfaces.
       const user = await usersService.userGetById(at.accountId);
-      if (user) extra.preferred_username = user.username;
+      // Directory gate (docs/03): refuse to enrich a token for an account
+      // the directory reported disabled — the login path refuses it, and so
+      // must every later issuance (refresh, userinfo).
+      if (!user || user.adEnabled === false) return undefined;
+      extra.preferred_username = user.username;
 
       // claims[] — the user's grants inside the token's allowed namespaces:
       // the resource namespace by default, widened by the UNION of every

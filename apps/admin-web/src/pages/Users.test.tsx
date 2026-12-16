@@ -459,7 +459,7 @@ describe('UsersPage directory sync + bulk grant (docs/03)', () => {
     );
   });
 
-  it('badges an AD user that the directory reports as disabled', async () => {
+  it('an AD user the directory reports as disabled shows status disabled, not active', async () => {
     apiMock.users.mockResolvedValue({
       totalCount: 1,
       items: [{ ...USER, adEnabled: false }],
@@ -468,6 +468,9 @@ describe('UsersPage directory sync + bulk grant (docs/03)', () => {
     renderPage();
 
     expect(await screen.findByText(/disabled in AD/)).toBeInTheDocument();
+    // the main status chip must NOT claim active — effective status is disabled
+    expect(screen.queryByText('active')).not.toBeInTheDocument();
+    expect(screen.getByText('disabled')).toBeInTheDocument();
   });
 
   it('bulk-grants a controller wildcard picked in the tree to the selected users', async () => {
