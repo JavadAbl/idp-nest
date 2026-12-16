@@ -31,7 +31,7 @@ export function LoginPage() {
   }
 
   return (
-    <Box className="grid min-h-screen place-items-center bg-neutral text-neutral-content">
+    <Box className="grid min-h-screen place-items-center bg-base-100 text-base-content">
       <Paper
         component="form"
         className="w-90 max-w-[90vw]"
