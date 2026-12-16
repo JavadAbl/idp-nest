@@ -3,13 +3,13 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 const apiMock = vi.hoisted(() => ({
-  bundles: vi.fn(),
-  createBundle: vi.fn(),
-  updateBundle: vi.fn(),
-  deleteBundle: vi.fn(),
-  assignBundle: vi.fn(),
-  unassignBundle: vi.fn(),
-  userBundles: vi.fn(),
+  roles: vi.fn(),
+  createRole: vi.fn(),
+  updateRole: vi.fn(),
+  deleteRole: vi.fn(),
+  assignRole: vi.fn(),
+  unassignRole: vi.fn(),
+  userRoles: vi.fn(),
   users: vi.fn(),
   catalog: vi.fn(),
 }));
@@ -19,13 +19,14 @@ vi.mock('../api/client.js', () => ({
   isValidClaimSegment: (s: string) => /^[a-z0-9][a-z0-9_-]{1,50}$/.test(s),
 }));
 
-import { BundlesPage } from './Bundles.js';
+import { RolesPage } from './Roles.js';
 import { ToastProvider } from '../components/Toasts.js';
-import type { BundleView, AdminUser } from '../api/client.js';
+import type { RoleView, AdminUser } from '../api/client.js';
 
-const EDITOR: BundleView = {
-  id: 'bundle-1',
+const EDITOR: RoleView = {
+  id: 'role-1',
   name: 'hr-editor',
+  namespace: 'hr',
   description: 'HR editor role',
   claims: ['hr.employees.list', 'hr.employees.update'],
   userCount: 3,
@@ -60,45 +61,46 @@ const CATALOG = [
 function renderPage() {
   render(
     <ToastProvider>
-      <BundlesPage />
+      <RolesPage />
     </ToastProvider>,
   );
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
-  apiMock.bundles.mockResolvedValue([EDITOR]);
+  apiMock.roles.mockResolvedValue([EDITOR]);
   apiMock.catalog.mockResolvedValue(CATALOG);
-  apiMock.userBundles.mockResolvedValue([]); // the assign drawer's holder probe
+  apiMock.userRoles.mockResolvedValue([]); // the assign drawer's holder probe
 });
 
-describe('BundlesPage', () => {
-  it('lists bundles with claim badges and holder counts', async () => {
+describe('RolesPage', () => {
+  it('lists roles with namespace, claim badges and holder counts', async () => {
     renderPage();
 
     const row = (await screen.findByText('HR editor role')).closest('tr');
     expect(row).toHaveTextContent('hr-editor');
+    expect(row).toHaveTextContent('hr'); // the namespace chip
     expect(row).toHaveTextContent('hr.employees.list');
     expect(row).toHaveTextContent('hr.employees.update');
     expect(row).toHaveTextContent('3 user(s)');
   });
 
-  it('creates a bundle: claims picked in the catalog tree', async () => {
-    apiMock.createBundle.mockResolvedValue({});
-    apiMock.bundles.mockResolvedValueOnce([]); // initial load shows the empty state
+  it('creates a role: claims picked in the catalog tree', async () => {
+    apiMock.createRole.mockResolvedValue({});
+    apiMock.roles.mockResolvedValueOnce([]); // initial load shows the empty state
     renderPage();
 
-    await screen.findByText(/no bundles/i);
-    await userEvent.click(screen.getByRole('button', { name: '+ Create bundle' }));
+    await screen.findByText(/no roles/i);
+    await userEvent.click(screen.getByRole('button', { name: '+ Create role' }));
 
     await userEvent.type(screen.getByLabelText(/name \*/i), 'auditor');
     // both services auto-expand; the controller list is opened by hand
     await userEvent.click(screen.getByRole('button', { name: 'expand reports.dashboard' }));
     await userEvent.click(screen.getByRole('checkbox', { name: 'grant reports.dashboard.view' }));
 
-    await userEvent.click(screen.getByRole('button', { name: 'Create bundle' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Create role' }));
     await waitFor(() =>
-      expect(apiMock.createBundle).toHaveBeenCalledWith({
+      expect(apiMock.createRole).toHaveBeenCalledWith({
         name: 'auditor',
         claimKeys: ['reports.dashboard.view'],
         description: undefined,
@@ -106,20 +108,39 @@ describe('BundlesPage', () => {
     );
   });
 
-  it('creates a bundle with a controller wildcard straight from the tree', async () => {
-    apiMock.createBundle.mockResolvedValue({});
-    apiMock.bundles.mockResolvedValueOnce([]);
+  it('refuses a role mixing namespaces client-side — the server never sees it', async () => {
+    apiMock.createRole.mockResolvedValue({});
+    apiMock.roles.mockResolvedValueOnce([]);
     renderPage();
 
-    await screen.findByText(/no bundles/i);
-    await userEvent.click(screen.getByRole('button', { name: '+ Create bundle' }));
+    await screen.findByText(/no roles/i);
+    await userEvent.click(screen.getByRole('button', { name: '+ Create role' }));
+    await userEvent.type(screen.getByLabelText(/name \*/i), 'cross-ns');
+    await userEvent.click(screen.getByRole('button', { name: 'expand hr.employees' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'grant hr.employees.list' }));
+    await userEvent.click(screen.getByRole('button', { name: 'expand reports.dashboard' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'grant reports.dashboard.view' }));
+
+    await userEvent.click(screen.getByRole('button', { name: 'Create role' }));
+    // the single-namespace rule fires before the round-trip
+    expect(await screen.findByRole('alert')).toHaveTextContent(/single namespace/i);
+    expect(apiMock.createRole).not.toHaveBeenCalled();
+  });
+
+  it('creates a role with a controller wildcard straight from the tree', async () => {
+    apiMock.createRole.mockResolvedValue({});
+    apiMock.roles.mockResolvedValueOnce([]);
+    renderPage();
+
+    await screen.findByText(/no roles/i);
+    await userEvent.click(screen.getByRole('button', { name: '+ Create role' }));
     await userEvent.type(screen.getByLabelText(/name \*/i), 'hr-reader');
 
     await userEvent.click(screen.getByRole('checkbox', { name: 'grant all of hr.employees (controller wildcard)' }));
 
-    await userEvent.click(screen.getByRole('button', { name: 'Create bundle' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Create role' }));
     await waitFor(() =>
-      expect(apiMock.createBundle).toHaveBeenCalledWith({
+      expect(apiMock.createRole).toHaveBeenCalledWith({
         name: 'hr-reader',
         claimKeys: ['hr.employees'],
         description: undefined,
@@ -131,38 +152,38 @@ describe('BundlesPage', () => {
     renderPage();
     await screen.findByText('HR editor role');
 
-    await userEvent.click(screen.getByRole('button', { name: '+ Create bundle' }));
+    await userEvent.click(screen.getByRole('button', { name: '+ Create role' }));
     await userEvent.type(screen.getByLabelText(/name \*/i), 'auditor');
 
-    const submit = screen.getByRole('button', { name: 'Create bundle' });
+    const submit = screen.getByRole('button', { name: 'Create role' });
     expect(submit).toBeDisabled();
     // no API call, and the picker shows its empty hint
-    expect(apiMock.createBundle).not.toHaveBeenCalled();
+    expect(apiMock.createRole).not.toHaveBeenCalled();
     expect(screen.getByText(/none — open the catalog below and pick claims/i)).toBeTruthy();
   });
 
   it('surfaces the API validation message on a server-side rejection', async () => {
-    apiMock.createBundle.mockRejectedValue(new Error("claim 'hr.nope.missing' is not in the catalog — no service has declared it"));
+    apiMock.createRole.mockRejectedValue(new Error("claim 'hr.nope.missing' is not in the catalog — no service has declared it"));
     renderPage();
     await screen.findByText('HR editor role');
 
-    await userEvent.click(screen.getByRole('button', { name: '+ Create bundle' }));
+    await userEvent.click(screen.getByRole('button', { name: '+ Create role' }));
     await userEvent.type(screen.getByLabelText(/name \*/i), 'auditor');
     await userEvent.click(screen.getByRole('button', { name: 'expand hr.employees' }));
     await userEvent.click(screen.getByRole('checkbox', { name: 'grant hr.employees.list' }));
 
-    await userEvent.click(screen.getByRole('button', { name: 'Create bundle' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Create role' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(/not in the catalog/i);
   });
 
-  it('edits a bundle: replaces the claim set through the tree', async () => {
-    apiMock.updateBundle.mockResolvedValue({});
+  it('edits a role: replaces the claim set through the tree', async () => {
+    apiMock.updateRole.mockResolvedValue({});
     renderPage();
     await screen.findByText('HR editor role');
 
     await userEvent.click(screen.getAllByRole('button', { name: 'edit' })[0]);
     // the picker is seeded with the current set as removable badges (the
-    // same keys also appear in the bundle row — scope to the picker's group)
+    // same keys also appear in the role row — scope to the picker's group)
     const staged = screen.getByRole('group', { name: 'Claim keys selected keys' });
     expect(within(staged).getByText('hr.employees.list')).toBeTruthy();
     expect(within(staged).getByText('hr.employees.update')).toBeTruthy();
@@ -172,7 +193,7 @@ describe('BundlesPage', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     await waitFor(() =>
-      expect(apiMock.updateBundle).toHaveBeenCalledWith('bundle-1', {
+      expect(apiMock.updateRole).toHaveBeenCalledWith('role-1', {
         name: 'hr-editor',
         description: 'HR editor role',
         claimKeys: ['hr.employees.list'],
@@ -180,23 +201,23 @@ describe('BundlesPage', () => {
     );
   });
 
-  it('deletes a bundle after a confirm modal that states the holder impact', async () => {
-    apiMock.deleteBundle.mockResolvedValue(undefined);
+  it('deletes a role after a confirm modal that states the holder impact', async () => {
+    apiMock.deleteRole.mockResolvedValue(undefined);
     renderPage();
     await screen.findByText('HR editor role');
 
     await userEvent.click(screen.getAllByRole('button', { name: 'delete' })[0]);
     // the confirm modal states what deleting costs before the API fires
     expect(await screen.findByRole('dialog')).toHaveTextContent(/3 users hold/);
-    expect(apiMock.deleteBundle).not.toHaveBeenCalled();
+    expect(apiMock.deleteRole).not.toHaveBeenCalled();
 
-    await userEvent.click(screen.getByRole('button', { name: 'Delete bundle' }));
-    await waitFor(() => expect(apiMock.deleteBundle).toHaveBeenCalledWith('bundle-1'));
+    await userEvent.click(screen.getByRole('button', { name: 'Delete role' }));
+    await waitFor(() => expect(apiMock.deleteRole).toHaveBeenCalledWith('role-1'));
   });
 
-  it('assigns a bundle to a user from the assign drawer', async () => {
+  it('assigns a role to a user from the assign drawer', async () => {
     apiMock.users.mockResolvedValue({ items: USERS, totalCount: 2, page: 1, pageSize: 100 });
-    apiMock.assignBundle.mockResolvedValue({ assigned: 1, assignedIds: ["user-1"], skipped: [] });
+    apiMock.assignRole.mockResolvedValue({ assigned: 1, assignedIds: ["user-1"], skipped: [] });
     renderPage();
     await screen.findByText('HR editor role');
 
@@ -205,18 +226,18 @@ describe('BundlesPage', () => {
     const jdoeRow = (await screen.findByText('jdoe')).closest('tr')!;
     await userEvent.click(within(jdoeRow).getByRole('button', { name: 'assign' }));
     // called without the optional reason — the API defaults it to 'admin console'
-    await waitFor(() => expect(apiMock.assignBundle).toHaveBeenCalledWith('bundle-1', ['user-1']));
+    await waitFor(() => expect(apiMock.assignRole).toHaveBeenCalledWith('role-1', ['user-1']));
   });
 
   it('removes one assignment from the drawer (unassign keeps direct grants)', async () => {
     apiMock.users.mockResolvedValue({ items: USERS, totalCount: 2, page: 1, pageSize: 100 });
-    apiMock.unassignBundle.mockResolvedValue(undefined);
+    apiMock.unassignRole.mockResolvedValue(undefined);
     renderPage();
     await screen.findByText('HR editor role');
 
     await userEvent.click(screen.getAllByRole('button', { name: 'assign' })[0]);
     // after a successful assign the row flips to 'remove' (knownHolders)
-    apiMock.assignBundle.mockResolvedValue({ assigned: 1, assignedIds: ["user-1"], skipped: [] });
+    apiMock.assignRole.mockResolvedValue({ assigned: 1, assignedIds: ["user-1"], skipped: [] });
     const jdoeRow = (await screen.findByText('jdoe')).closest('tr')!;
     await userEvent.click(within(jdoeRow).getByRole('button', { name: 'assign' }));
     const removeBtn = await waitFor(() => {
@@ -225,22 +246,22 @@ describe('BundlesPage', () => {
       return btn!;
     });
     await userEvent.click(removeBtn);
-    await waitFor(() => expect(apiMock.unassignBundle).toHaveBeenCalledWith('bundle-1', 'user-1'));
+    await waitFor(() => expect(apiMock.unassignRole).toHaveBeenCalledWith('role-1', 'user-1'));
   });
 
   it('probes existing holders on open — a holder row offers remove, not assign', async () => {
     apiMock.users.mockResolvedValue({ items: USERS, totalCount: 2, page: 1, pageSize: 100 });
-    // jdoe already holds the bundle (assigned elsewhere): the probe sees it
-    apiMock.userBundles.mockImplementation((userId: string) =>
+    // jdoe already holds the role (assigned elsewhere): the probe sees it
+    apiMock.userRoles.mockImplementation((userId: string) =>
       userId === 'user-1'
-        ? Promise.resolve([{ id: 'bundle-1', name: 'hr-editor', claims: [...EDITOR.claims] }])
+        ? Promise.resolve([{ id: 'role-1', name: 'hr-editor', namespace: 'hr', claims: [...EDITOR.claims] }])
         : Promise.resolve([]));
     renderPage();
     await screen.findByText('HR editor role');
 
     await userEvent.click(screen.getAllByRole('button', { name: 'assign' })[0]);
-    await waitFor(() => expect(apiMock.userBundles).toHaveBeenCalledWith('user-1'));
-    await waitFor(() => expect(apiMock.userBundles).toHaveBeenCalledWith('user-2'));
+    await waitFor(() => expect(apiMock.userRoles).toHaveBeenCalledWith('user-1'));
+    await waitFor(() => expect(apiMock.userRoles).toHaveBeenCalledWith('user-2'));
     // holder row offers remove straight away, no assign dead-end
     const jdoeRow = (await screen.findByText('jdoe')).closest('tr')!;
     await waitFor(() => {
@@ -249,8 +270,8 @@ describe('BundlesPage', () => {
     });
     // a fresh search reload must not resurrect the removed state (probed set)
     await userEvent.click(within(jdoeRow).getByRole('button', { name: 'remove' }));
-    apiMock.unassignBundle.mockResolvedValue(undefined);
-    await waitFor(() => expect(apiMock.unassignBundle).toHaveBeenCalledWith('bundle-1', 'user-1'));
+    apiMock.unassignRole.mockResolvedValue(undefined);
+    await waitFor(() => expect(apiMock.unassignRole).toHaveBeenCalledWith('role-1', 'user-1'));
     await waitFor(() => {
       expect(within(jdoeRow).queryByRole('button', { name: 'assign' })).toBeTruthy();
     });

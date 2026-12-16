@@ -120,23 +120,23 @@ export class ServiceApiController {
       select: { claimKey: true, grantedBy: true, reason: true, createdAt: true },
       orderBy: { claimKey: 'asc' },
     });
-    // Bundle-assigned keys count exactly like grants here (union at mint,
+    // Role-assigned keys count exactly like grants here (union at mint,
     // docs/04): the client sees the set it could mint for the user. A
-    // bundle key is marked provenance 'bundle' so the caller can tell
+    // role key is marked provenance 'role' so the caller can tell
     // curated collections apart from per-user grants.
-    const bundleRows = await this.prisma.userClaimBundle.findMany({
+    const roleRows = await this.prisma.userRole.findMany({
       where: { userId },
-      include: { bundle: { include: { claims: { select: { claimKey: true } } } } },
+      include: { role: { include: { claims: { select: { claimKey: true } } } } },
     });
-    const bundleClaims = bundleRows.flatMap((r) =>
-      r.bundle.claims.map((c) => ({
+    const roleClaims = roleRows.flatMap((r) =>
+      r.role.claims.map((c) => ({
         claimKey: c.claimKey,
-        grantedBy: `bundle:${r.bundle.name}`,
+        grantedBy: `role:${r.role.name}`,
         reason: null,
         createdAt: r.assignedAt,
       })),
     );
-    const all = [...grants, ...bundleClaims].sort((a, b) => a.claimKey.localeCompare(b.claimKey));
+    const all = [...grants, ...roleClaims].sort((a, b) => a.claimKey.localeCompare(b.claimKey));
     return {
       userId,
       username: user?.username,

@@ -24,7 +24,7 @@ export class EffectiveClaimsService {
       grantedBy: string;
       reason: string | null;
       createdAt: Date;
-      provenance: 'admin' | 'group-rule' | 'broker' | 'bundle';
+      provenance: 'admin' | 'group-rule' | 'broker' | 'role';
       catalogStatus: 'approved' | 'pending' | 'retired' | 'absent';
     }>;
   }> {
@@ -39,24 +39,24 @@ export class EffectiveClaimsService {
       orderBy: { claimKey: 'asc' },
     });
 
-    // Bundle-assigned keys sit beside direct grants with provenance 'bundle'
+    // Role-assigned keys sit beside direct grants with provenance 'role'
     // (docs/04): a curated collection assigned once to many users. They are
-    // NOT grant rows — the bundle is the source, so the console must show
+    // NOT grant rows — the role is the source, so the console must show
     // them for the effective view to match what tokens actually carry.
-    const bundleRows = await this.prisma.userClaimBundle.findMany({
+    const roleRows = await this.prisma.userRole.findMany({
       where: { userId },
-      include: { bundle: { include: { claims: { select: { claimKey: true } } } } },
+      include: { role: { include: { claims: { select: { claimKey: true } } } } },
     });
-    const bundleGranted = bundleRows.flatMap((r) =>
-      r.bundle.claims.map((c) => ({
+    const roleGranted = roleRows.flatMap((r) =>
+      r.role.claims.map((c) => ({
         claimKey: c.claimKey,
-        grantedBy: `bundle:${r.bundle.name}`,
+        grantedBy: `role:${r.role.name}`,
         reason: null as string | null,
         createdAt: r.assignedAt,
       })),
     );
 
-    const all = [...grants, ...bundleGranted].sort((a, b) => a.claimKey.localeCompare(b.claimKey));
+    const all = [...grants, ...roleGranted].sort((a, b) => a.claimKey.localeCompare(b.claimKey));
 
     // One catalog lookup per distinct FULL key (service.controller.action);
     // namespace grants (service / service.controller) have no catalog row by
@@ -69,11 +69,11 @@ export class EffectiveClaimsService {
     });
     const statusByKey = new Map(entries.map((e) => [e.key, e.status]));
 
-    const provenanceOf = (g: { grantedBy: string }): 'admin' | 'group-rule' | 'broker' | 'bundle' =>
+    const provenanceOf = (g: { grantedBy: string }): 'admin' | 'group-rule' | 'broker' | 'role' =>
       g.grantedBy === 'group-rule'
         ? 'group-rule'
-        : g.grantedBy.startsWith('bundle:')
-          ? 'bundle'
+        : g.grantedBy.startsWith('role:')
+          ? 'role'
           : g.grantedBy.startsWith('svc:')
             ? 'broker'
             : 'admin';

@@ -6,7 +6,7 @@ import {
   MonitorDot,
   KeyRound,
   ShieldCheck,
-  Package,
+  IdCard,
   ListTree,
   ShieldAlert,
   Fingerprint,
@@ -42,7 +42,7 @@ const GROUPS: NavGroup[] = [
     items: [
       { to: '/clients', label: 'Clients', icon: KeyRound, claim: 'idp.admin.clients' },
       { to: '/scopes', label: 'Scopes', icon: ShieldCheck, claim: 'idp.admin.clients' },
-      { to: '/bundles', label: 'Bundles', icon: Package, claim: 'idp.admin.claims' },
+      { to: '/roles', label: 'Roles', icon: IdCard, claim: 'idp.admin.claims' },
       { to: '/catalog', label: 'Claim catalog', icon: ListTree, claim: 'idp.admin.claims' },
     ],
   },

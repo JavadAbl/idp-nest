@@ -14,11 +14,11 @@ const apiMock = vi.hoisted(() => ({
   userNamespaces: vi.fn().mockResolvedValue({ userId: 'user-1', namespaces: [], rows: [] }),
   userSetNamespaces: vi.fn(),
   allNamespaces: vi.fn().mockResolvedValue(['hr', 'sales']),
-  // claim bundles (docs/04) — none held, none defined, by default
-  userBundles: vi.fn().mockResolvedValue([]),
-  bundles: vi.fn().mockResolvedValue([]),
-  assignBundle: vi.fn(),
-  unassignBundle: vi.fn(),
+  // roles (docs/04) — none held, none defined, by default
+  userRoles: vi.fn().mockResolvedValue([]),
+  roles: vi.fn().mockResolvedValue([]),
+  assignRole: vi.fn(),
+  unassignRole: vi.fn(),
   revokeAllSessions: vi.fn(),
   syncAd: vi.fn(),
   adSyncStatus: vi.fn(),
@@ -103,7 +103,7 @@ const CATALOG = [
 ];
 
 /** Open the detail modal for a user and switch to one of its tabs. */
-async function openUserAtTab(username: string, tab: 'Overview' | 'Namespaces' | 'Bundles' | 'Grants' | 'Effective') {
+async function openUserAtTab(username: string, tab: 'Overview' | 'Namespaces' | 'Roles' | 'Grants' | 'Effective') {
   await userEvent.click(await screen.findByText(username));
   await userEvent.click(await screen.findByRole('tab', { name: tab }));
 }
@@ -150,7 +150,7 @@ describe('UsersPage', () => {
     expect(screen.queryByText('svc:inventory')).not.toBeInTheDocument();
   });
 
-  it('seeds the tree on load: direct grants checked+editable, group/bundle ones locked', async () => {
+  it('seeds the tree on load: direct grants checked+editable, group/role ones locked', async () => {
     setup();
     renderPage();
     await openUserAtTab('jdoe', 'Grants');
@@ -159,25 +159,25 @@ describe('UsersPage', () => {
     // wildcard, so it renders with the locked suffix — it IS covered by the
     // broader AD-rule grant; nothing to grant again until the wildcard goes.
     const direct = await screen.findByRole('checkbox', {
-      name: 'grant inventory.reports.export — from bundle/AD rule',
+      name: 'grant inventory.reports.export — from role/AD rule',
     });
     expect(direct).toBeChecked();
     expect(direct).toBeDisabled();
 
     // the AD-group service wildcard arrives LOCKED: checked, disabled, badged
     const wildcard = screen.getByRole('checkbox', {
-      name: /grant the whole inventory namespace \(wildcard\) — from bundle\/AD rule/,
+      name: /grant the whole inventory namespace \(wildcard\) — from role\/AD rule/,
     });
     expect(wildcard).toBeChecked();
     expect(wildcard).toBeDisabled();
     // and every row it covers shows the same locked-on state (cascade display)
     const inherited = screen.getByRole('checkbox', {
-      name: /grant all of inventory\.products \(controller wildcard\) — from bundle\/AD rule/,
+      name: /grant all of inventory\.products \(controller wildcard\) — from role\/AD rule/,
     });
     expect(inherited).toBeChecked();
     expect(inherited).toBeDisabled();
     // the held key is also a lock badge in the selected-keys row
-    expect(screen.getByTitle('from bundle/AD rule — managed outside this picker')).toBeInTheDocument();
+    expect(screen.getByTitle('from role/AD rule — managed outside this picker')).toBeInTheDocument();
     // the effective table still shows the real provenance for the same key
     await userEvent.click(screen.getByRole('tab', { name: 'Effective' }));
     expect(screen.getByText('AD group')).toBeInTheDocument();
@@ -313,29 +313,29 @@ describe('UsersPage', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('all sessions revoked');
   });
 
-  it('bundle assignment requires every bundle namespace: eligible on, ineligible disabled with reason', async () => {
+  it('role assignment requires the role\u2019s namespace: eligible on, ineligible disabled with reason', async () => {
     setup();
-    // one hr-only bundle (eligible: user holds hr) + one drawing on sales
-    // (ineligible: user holds hr+inventory but NOT sales)
-    apiMock.bundles.mockResolvedValue([
-      { id: 'b-hr', name: 'hr-editor', description: null, claims: ['hr.employees.list', 'hr.employees.update'], userCount: 0, createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z' },
-      { id: 'b-cross', name: 'cross-ns', description: null, claims: ['hr.employees.list', 'sales.deals.close'], userCount: 0, createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z' },
+    // one hr-namespace role (eligible: user holds hr) + one sales-namespace
+    // role (ineligible: user holds hr+inventory but NOT sales)
+    apiMock.roles.mockResolvedValue([
+      { id: 'b-hr', name: 'hr-editor', namespace: 'hr', description: null, claims: ['hr.employees.list', 'hr.employees.update'], userCount: 0, createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z' },
+      { id: 'b-sales', name: 'sales-closer', namespace: 'sales', description: null, claims: ['sales.deals.close'], userCount: 0, createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z' },
     ]);
-    apiMock.userBundles.mockResolvedValue([]);
+    apiMock.userRoles.mockResolvedValue([]);
     renderPage();
-    await openUserAtTab('jdoe', 'Bundles');
+    await openUserAtTab('jdoe', 'Roles');
 
     const hrBtn = (await screen.findByRole('button', { name: /hr-editor/ })) as HTMLButtonElement;
-    const crossBtn = screen.getByRole('button', { name: /cross-ns/ }) as HTMLButtonElement;
+    const salesBtn = screen.getByRole('button', { name: /sales-closer/ }) as HTMLButtonElement;
 
-    // hr-editor draws only on hr (held) → assignable
+    // hr-editor's namespace is hr (held) → assignable
     expect(hrBtn.disabled).toBe(false);
     expect(hrBtn.title).not.toMatch(/needs:/);
-    // cross-ns also needs sales (not held) → disabled, reason in the title
-    // and a visible 'needs sales' badge on the row (redesign: the reason is
-    // on the page, not only in the tooltip)
-    expect(crossBtn.disabled).toBe(true);
-    expect(crossBtn.title).toMatch(/needs: sales — assign the namespace\(s\) first/);
+    // sales-closer's namespace is sales (not held) → disabled, reason in the
+    // title and a visible 'needs sales' badge on the row (redesign: the
+    // reason is on the page, not only in the tooltip)
+    expect(salesBtn.disabled).toBe(true);
+    expect(salesBtn.title).toMatch(/needs: sales — assign the namespace first/);
     expect(screen.getByText('needs sales')).toBeInTheDocument();
   });
 });
@@ -499,21 +499,21 @@ describe('UsersPage directory sync + bulk grant (docs/03)', () => {
     expect(apiMock.bulkGrantClaim).not.toHaveBeenCalled();
   });
 
-  it('bulk modal also assigns bundles to the whole selection', async () => {
+  it('bulk modal also assigns roles to the whole selection', async () => {
     setup();
-    apiMock.bundles.mockResolvedValue([
-      { id: 'b-hr', name: 'hr-editor', description: null, claims: ['hr.employees.list'], userCount: 0, createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z' },
+    apiMock.roles.mockResolvedValue([
+      { id: 'b-hr', name: 'hr-editor', namespace: 'hr', description: null, claims: ['hr.employees.list'], userCount: 0, createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z' },
     ]);
-    apiMock.assignBundle.mockResolvedValue({ assigned: 1, skipped: [] });
+    apiMock.assignRole.mockResolvedValue({ assigned: 1, skipped: [] });
     renderPage();
     await screen.findByText('jdoe');
 
     await userEvent.click(screen.getByLabelText('select jdoe'));
     await userEvent.click(screen.getByRole('button', { name: 'Bulk actions' }));
-    await userEvent.click(await screen.findByRole('tab', { name: 'Assign bundles' }));
+    await userEvent.click(await screen.findByRole('tab', { name: 'Assign roles' }));
     await userEvent.click(await screen.findByRole('button', { name: /Assign/ }));
 
-    await waitFor(() => expect(apiMock.assignBundle).toHaveBeenCalledWith('b-hr', ['user-1']));
+    await waitFor(() => expect(apiMock.assignRole).toHaveBeenCalledWith('b-hr', ['user-1']));
     expect(await screen.findByRole('status')).toHaveTextContent(/hr-editor assigned to 1 user/);
   });
 

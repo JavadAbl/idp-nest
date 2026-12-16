@@ -87,55 +87,59 @@ model Grant {
   @@index([userId])
 }
 
-/// Claim bundles (docs/04): a NAMED, reusable collection of claim keys,
-/// assigned to many users instead of granting each claim per user. The
-/// keys UNION with direct grants at mint time (claimsGetForUser); the
-/// bundle is re-read at every mint, so editing its membership is instantly
-/// effective for every holder — no per-user grant rows exist.
-/// 'hr-editor' bundle → [hr.employees.list, hr.employees.update] → assigned
-/// to 50 users = 50 UserClaimBundle rows (not 100 Grant rows).
-model ClaimBundle {
-  id          String             @id @default(uuid())
-  name        String             @unique // 'hr-editor' — 2-50 chars, slug
+/// Roles (docs/04): a NAMED, reusable collection of claim keys bound to a
+/// SINGLE namespace (every key's first segment — an hr-admin role may only
+/// carry hr.* claims), assigned to many users instead of granting each
+/// claim per user. The keys UNION with direct grants at mint time
+/// (claimsGetForUser); the role is re-read at every mint, so editing its
+/// membership is instantly effective for every holder — no per-user grant
+/// rows exist.
+/// 'hr-editor' role → [hr.employees.list, hr.employees.update] → assigned
+/// to 50 users = 50 UserRole rows (not 100 Grant rows).
+model Role {
+  id          String       @id @default(uuid())
+  name        String       @unique // 'hr-editor' — 2-50 chars, slug
   description String?
-  claims      ClaimBundleClaim[]
-  users       UserClaimBundle[]
-  createdAt   DateTime           @default(now())
-  updatedAt   DateTime           @updatedAt
+  claims      RoleClaim[]
+  users       UserRole[]
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
 }
 
-/// Bundle ↔ claim key membership. Validated at write time with the SAME
+/// Role ↔ claim key membership. Validated at write time with the SAME
 /// catalog rules as a direct grant (full keys must be approved leaves) —
-/// a bundle can never smuggle in a key the grant path would reject.
-model ClaimBundleClaim {
+/// a role can never smuggle in a key the grant path would reject. All
+/// keys must share the role's single namespace (their first segment).
+model RoleClaim {
   id        String   @id @default(uuid())
-  bundleId  String
+  roleId    String
   claimKey  String
   addedBy   String   @default("admin")
   createdAt DateTime @default(now())
 
-  bundle ClaimBundle @relation(fields: [bundleId], references: [id], onDelete: Cascade)
+  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
 
-  @@unique([bundleId, claimKey])
+  @@unique([roleId, claimKey])
   @@index([claimKey])
 }
 
-/// User ↔ bundle assignment. A user may hold many bundles; their keys union
-/// with each other and with direct grants at mint time. Deleting a bundle
-/// cascades the assignment rows away — holders simply lose its keys.
-model UserClaimBundle {
+/// User ↔ role assignment. A user may hold ZERO or many roles (each from
+/// any namespace they hold); their keys union with each other and with
+/// direct grants at mint time. Deleting a role cascades the assignment
+/// rows away — holders simply lose its keys.
+model UserRole {
   id         String   @id @default(uuid())
   userId     String
-  bundleId   String
+  roleId     String
   assignedBy String   @default("admin") // admin sub | 'seed' (mirrors UserNamespace)
   reason     String?
   assignedAt DateTime @default(now())
 
-  user   User        @relation(fields: [userId], references: [id], onDelete: Cascade)
-  bundle ClaimBundle @relation(fields: [bundleId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
 
-  @@unique([userId, bundleId])
-  @@index([bundleId])
+  @@unique([userId, roleId])
+  @@index([roleId])
 }
 
 // ─────────────────────────────────────────────────────────────

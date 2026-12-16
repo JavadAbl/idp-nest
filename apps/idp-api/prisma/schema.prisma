@@ -39,7 +39,7 @@ model User {
   grants          Grant[]
   sessions        Session[]
   namespaces      UserNamespace[]
-  bundles         UserClaimBundle[]
+  roles           UserRole[]
 
   @@unique([source, externalId])
   @@index([source, status])
@@ -150,61 +150,66 @@ model Grant {
   @@index([userId])
 }
 
-/// Admin-defined claim bundle (docs/04): a NAMED, reusable collection of
-/// claim keys. Assigning a bundle to a user makes every key in it travel in
-/// that user's tokens — WITHOUT writing per-user Grant rows. The point:
-/// grant a curated set once ('editor', 'auditor') and assign it to many
-/// users; editing the bundle's membership re-propagates to ALL holders on
+/// Admin-defined role (docs/04): a NAMED, reusable collection of claim
+/// keys — the renamed claim bundle. A role is bound to ONE namespace: every
+/// claim key it holds must share the same first segment (an hr-admin role
+/// can only carry hr.* claims), so 'which namespace' is answerable from
+/// the role alone. Assigning a role to a user makes every key in it travel
+/// in that user's tokens — WITHOUT writing per-user Grant rows. The point:
+/// grant a curated set once ('hr-editor', 'auditor') and assign it to many
+/// users; editing the role's membership re-propagates to ALL holders on
 /// their next token (union at mint time, see claims.service.ts).
-model ClaimBundle {
-  id          String             @id @default(uuid())
+model Role {
+  id          String       @id @default(uuid())
   /// Short slug shown in the console: 'hr-editor', 'auditor' (2-50 chars,
   /// lowercase letters/digits/dashes — same grammar as scope names).
-  name        String             @unique
+  name        String       @unique
   description String?
-  claims      ClaimBundleClaim[]
-  users       UserClaimBundle[]
-  createdAt   DateTime           @default(now())
-  updatedAt   DateTime           @updatedAt
+  claims      RoleClaim[]
+  users       UserRole[]
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
 
   @@index([name])
 }
 
-/// Bundle ↔ claim key membership. Validated against the catalog at write
+/// Role ↔ claim key membership. Validated against the catalog at write
 /// time exactly like a direct grant (assertGrantable): full keys must be
 /// approved catalog leaves; shorter keys (service / service.controller)
-/// are allowed as wildcard grants by the same rules as Grant rows.
-model ClaimBundleClaim {
-  id        String      @id @default(uuid())
-  bundleId  String
+/// are allowed as wildcard grants by the same rules as Grant rows. All
+/// keys must belong to the role's single namespace (their first segment).
+model RoleClaim {
+  id        String   @id @default(uuid())
+  roleId    String
   claimKey  String
-  addedBy   String      @default("admin")
-  createdAt DateTime    @default(now())
+  addedBy   String   @default("admin")
+  createdAt DateTime @default(now())
 
-  bundle ClaimBundle @relation(fields: [bundleId], references: [id], onDelete: Cascade)
+  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
 
-  @@unique([bundleId, claimKey])
+  @@unique([roleId, claimKey])
   @@index([claimKey])
 }
 
-/// User ↔ bundle assignment. A user may hold many bundles; their claim
-/// sets UNION with each other and with direct grants at mint time.
-/// No per-user claim rows are written — the bundle is the single source,
-/// so a bundle edit is instantly effective for every holder.
-model UserClaimBundle {
+/// User ↔ role assignment. A user may hold ZERO or many roles (each from
+/// any namespace they hold); their claim sets UNION with each other and
+/// with direct grants at mint time. No per-user claim rows are written —
+/// the role is the single source, so a role edit is instantly effective
+/// for every holder.
+model UserRole {
   id         String   @id @default(uuid())
   userId     String
-  bundleId   String
+  roleId     String
   /// Who assigned it: an admin sub or 'seed' (mirrors UserNamespace.assignedBy).
   assignedBy String   @default("admin")
   reason     String?
   assignedAt DateTime @default(now())
 
-  user   User        @relation(fields: [userId], references: [id], onDelete: Cascade)
-  bundle ClaimBundle @relation(fields: [bundleId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
 
-  @@unique([userId, bundleId])
-  @@index([bundleId])
+  @@unique([userId, roleId])
+  @@index([roleId])
 }
 
 // ─────────────────────────────────────────────────────────────

@@ -3,9 +3,9 @@ import {
   api,
   type AdminUser,
   type AdSyncStatus,
-  type BundleView,
+  type RoleView,
   type EffectiveClaimsView,
-  type UserBundleRow,
+  type UserRoleRow,
   type UserNamespacesView,
 } from '../api/client.js';
 import { useToast } from '../components/Toasts.js';
@@ -35,7 +35,7 @@ export function UsersPage() {
   const [error, setError] = useState<string | null>(null);
   // keys staged for grant/revoke in the modal — picked in the catalog tree.
   // grantKeys = the user's current DIRECT grants (editable); coveredKeys =
-  // everything they hold via bundles/AD-group rules (locked rows in the tree).
+  // everything they hold via roles/AD-group rules (locked rows in the tree).
   const [grantKeys, setGrantKeys] = useState<string[]>([]);
   const [coveredKeys, setCoveredKeys] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
@@ -45,11 +45,11 @@ export function UsersPage() {
   const [nsDraft, setNsDraft] = useState<string[]>([]);
   const [nsOptions, setNsOptions] = useState<string[]>([]);
   const [nsBusy, setNsBusy] = useState(false);
-  // Claim bundles (docs/04): the ones this user holds + the full list for
+  // Roles (docs/04): the ones this user holds + the full list for
   // assign/unassign in the modal.
-  const [userBundles, setUserBundles] = useState<UserBundleRow[]>([]);
-  const [allBundles, setAllBundles] = useState<BundleView[]>([]);
-  const [bundleBusy, setBundleBusy] = useState(false);
+  const [userRoles, setUserRoles] = useState<UserRoleRow[]>([]);
+  const [allRoles, setAllRoles] = useState<RoleView[]>([]);
+  const [roleBusy, setRoleBusy] = useState(false);
   const { toast } = useToast();
   // Detail modal opens ⇒ load this user's memberships + the known namespace list.
   useEffect(() => {
@@ -57,8 +57,8 @@ export function UsersPage() {
     setNsView(null);
     api.userNamespaces(selected.id).then(setNsView).catch(() => setNsView(null));
     api.allNamespaces().then(setNsOptions).catch(() => setNsOptions([]));
-    api.userBundles(selected.id).then(setUserBundles).catch(() => setUserBundles([]));
-    api.bundles().then(setAllBundles).catch(() => setAllBundles([]));
+    api.userRoles(selected.id).then(setUserRoles).catch(() => setUserRoles([]));
+    api.roles().then(setAllRoles).catch(() => setAllRoles([]));
   }, [selected]);
   useEffect(() => {
     setNsDraft(nsView?.namespaces ?? []);
@@ -194,7 +194,7 @@ export function UsersPage() {
     setCoveredKeys([]);
     setEffective(null);
     // the modal opens showing the CURRENT grant status in the tree:
-    // direct admin grants arrive as editable checked keys, bundle/AD-group
+    // direct admin grants arrive as editable checked keys, role/AD-group
     // ones as locked-on rows (they are managed where they were defined).
     api
       .effectiveClaims(id)
@@ -262,7 +262,7 @@ export function UsersPage() {
   }
 
   /** Namespaces save — refresh BOTH views of memberships: the memberships
-   *  panel (nsView) and the modal's `selected` — bundle eligibility is
+   *  panel (nsView) and the modal's `selected` — role eligibility is
    *  evaluated from selected.namespaces, so it must follow the save. */
   function saveNamespaces() {
     if (!selected) return;
@@ -281,31 +281,31 @@ export function UsersPage() {
       .finally(() => setNsBusy(false));
   }
 
-  /** Bundle assign/unassign from the modal; refresh held rows + effective. */
-  function toggleBundle(b: BundleView, held: boolean) {
+  /** Role assign/unassign from the modal; refresh held rows + effective. */
+  function toggleRole(r: RoleView, held: boolean) {
     if (!selected) return;
-    setBundleBusy(true);
+    setRoleBusy(true);
     const done = held
-      ? api.unassignBundle(b.id, selected.id).then(() => `${b.name} removed — direct grants untouched`)
+      ? api.unassignRole(r.id, selected.id).then(() => `${r.name} removed — direct grants untouched`)
       : api
-          .assignBundle(b.id, [selected.id])
+          .assignRole(r.id, [selected.id])
           .then(
-            (r) =>
-              r.assigned > 0
-                ? `${b.name} assigned — keys travel in the next token`
-                : `skipped: ${r.skipped[0]?.reason ?? 'unknown'}`,
+            (res) =>
+              res.assigned > 0
+                ? `${r.name} assigned — keys travel in the next token`
+                : `skipped: ${res.skipped[0]?.reason ?? 'unknown'}`,
           );
     done
       .then((msg) => {
         toast(msg, 'ok');
-        return Promise.all([api.userBundles(selected.id), api.effectiveClaims(selected.id)]);
+        return Promise.all([api.userRoles(selected.id), api.effectiveClaims(selected.id)]);
       })
       .then(([ubs, eff]) => {
-        setUserBundles(ubs);
+        setUserRoles(ubs);
         seedFromEffective(eff);
       })
       .catch((e) => toast(String(e), 'error'))
-      .finally(() => setBundleBusy(false));
+      .finally(() => setRoleBusy(false));
   }
 
   function revokeAllSessions() {
@@ -566,9 +566,9 @@ export function UsersPage() {
           nsDraft={nsDraft}
           nsOptions={nsOptions}
           nsBusy={nsBusy}
-          userBundles={userBundles}
-          allBundles={allBundles}
-          bundleBusy={bundleBusy}
+          userRoles={userRoles}
+          allRoles={allRoles}
+          roleBusy={roleBusy}
           busy={busy}
           onClose={() => setSelected(null)}
           onGrantKeysChange={setGrantKeys}
@@ -576,7 +576,7 @@ export function UsersPage() {
           onRevoke={(k) => void revoke(k)}
           onNsDraftChange={setNsDraft}
           onNsSave={saveNamespaces}
-          onBundleToggle={toggleBundle}
+          onRoleToggle={toggleRole}
           onRevokeAllSessions={revokeAllSessions}
         />
       )}

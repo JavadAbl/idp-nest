@@ -94,8 +94,8 @@ export interface AdminUser {
   adSyncedAt?: string | null;
   createdAt: string;
   /** Namespace memberships the user holds (docs/06): membership gates
-   *  client login and claim grants; bundle assignment additionally requires
-   *  EVERY bundle namespace to be held (evaluated from this list). */
+   *  client login and claim grants; role assignment additionally requires
+   *  the role's namespace to be held (evaluated from this list). */
   namespaces?: string[];
 }
 
@@ -163,12 +163,16 @@ export interface ScopeView {
   createdAt: string;
 }
 
-/** Claim bundle (docs/04): a named, reusable collection of claim keys.
- * Assigned to many users so each holder's tokens carry the bundle's keys
- * (union with direct grants at mint time) — no per-user grant rows. */
-export interface BundleView {
+/** Role (docs/04): a named, reusable collection of claim keys bound to a
+ * SINGLE namespace — every key's first segment (an hr-admin role can only
+ * carry hr.* claims). Assigned to many users so each holder's tokens carry
+ * the role's keys (union with direct grants at mint time) — no per-user
+ * grant rows. A user may hold zero or many roles. */
+export interface RoleView {
   id: string;
   name: string;
+  /** Derived from the claim set's shared first segment (never stored). */
+  namespace: string;
   description: string | null;
   claims: string[];
   userCount: number;
@@ -177,17 +181,18 @@ export interface BundleView {
 }
 
 /** Assign/unassign result — mirrors BulkGrantResult's contract, plus the
- *  ids that actually got the bundle (the UI marks them as holders). */
-export interface BundleAssignResult {
+ *  ids that actually got the role (the UI marks them as holders). */
+export interface RoleAssignResult {
   assigned: number;
   assignedIds: string[];
   skipped: Array<{ userId: string; reason: string }>;
 }
 
-/** A bundle a user holds, with its claim keys (the user drawer view). */
-export interface UserBundleRow {
+/** A role a user holds, with its claim keys (the user drawer view). */
+export interface UserRoleRow {
   id: string;
   name: string;
+  namespace: string;
   claims: string[];
 }
 
@@ -295,7 +300,7 @@ export interface EffectiveGrant {
    * this console (or by AD group rules at login). Rows with this provenance
    * predate the policy and are kept for audit; review them, don't reproduce.
    */
-  provenance: 'admin' | 'group-rule' | 'broker' | 'bundle';
+  provenance: 'admin' | 'group-rule' | 'broker' | 'role';
   catalogStatus: 'approved' | 'pending' | 'retired' | 'absent';
 }
 
@@ -389,21 +394,22 @@ export const api = {
   bulkGrantClaim: (userIds: string[], claimKey: string, reason = 'admin console bulk grant') =>
     request<BulkGrantResult>('POST', '/users/bulk-claims', { userIds, claimKey, reason }),
 
-  // claim bundles (idp.admin.claims) — named reusable claim collections
-  // assigned to many users instead of per-user grants (docs/04)
-  bundles: () => request<BundleView[]>('GET', '/bundles'),
-  createBundle: (payload: { name: string; claimKeys: string[]; description?: string }) =>
-    request<BundleView>('POST', '/bundles', payload),
-  updateBundle: (id: string, payload: { name?: string; description?: string | null; claimKeys?: string[] }) =>
-    request<BundleView>('PATCH', `/bundles/${id}`, payload),
-  deleteBundle: (id: string) => request<void>('DELETE', `/bundles/${id}`),
-  /** Assign one bundle to many users; per-user failures reported, not thrown. */
-  assignBundle: (id: string, userIds: string[], reason = 'admin console') =>
-    request<BundleAssignResult>('POST', `/bundles/${id}/assign`, { userIds, reason }),
-  unassignBundle: (id: string, userId: string) =>
-    request<void>('DELETE', `/bundles/${id}/assign/${userId}`),
-  /** The bundles a user holds, with each bundle's claim keys (user drawer). */
-  userBundles: (userId: string) => request<UserBundleRow[]>('GET', `/bundles/users/${userId}`),
+  // roles (idp.admin.claims) — named reusable claim collections bound to
+  // a single namespace, assigned to many users instead of per-user grants
+  // (docs/04)
+  roles: () => request<RoleView[]>('GET', '/roles'),
+  createRole: (payload: { name: string; claimKeys: string[]; description?: string }) =>
+    request<RoleView>('POST', '/roles', payload),
+  updateRole: (id: string, payload: { name?: string; description?: string | null; claimKeys?: string[] }) =>
+    request<RoleView>('PATCH', `/roles/${id}`, payload),
+  deleteRole: (id: string) => request<void>('DELETE', `/roles/${id}`),
+  /** Assign one role to many users; per-user failures reported, not thrown. */
+  assignRole: (id: string, userIds: string[], reason = 'admin console') =>
+    request<RoleAssignResult>('POST', `/roles/${id}/assign`, { userIds, reason }),
+  unassignRole: (id: string, userId: string) =>
+    request<void>('DELETE', `/roles/${id}/assign/${userId}`),
+  /** The roles a user holds, with each role's claim keys (user drawer). */
+  userRoles: (userId: string) => request<UserRoleRow[]>('GET', `/roles/users/${userId}`),
 
   // sessions (idp.admin.sessions) — grouped by user
   onlineSessions: () => request<OnlineUserGroup[]>('GET', '/sessions/online'),

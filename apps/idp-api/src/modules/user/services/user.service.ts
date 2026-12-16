@@ -15,7 +15,7 @@ export class UsersService extends UsersServiceContract {
   }
 
   /** Canonical user by id with memberships attached — mirrors userGetMany:
-   *  the drawer's bundle-eligibility logic reads `namespaces` off this. */
+   *  the drawer's role-eligibility logic reads `namespaces` off this. */
   async userGetById(id: string): Promise<(User & { namespaces: string[] }) | null> {
     const user = await this.userRep.findUnique({ where: { id } });
     if (!user) return null;
@@ -199,7 +199,7 @@ export class UsersService extends UsersServiceContract {
     if (items.length === 0) return { items: [], totalCount };
 
     // One query for the whole page, then a per-user index — the console
-    // needs this list per user (bundle eligibility, login hints) and the
+    // needs this list per user (role eligibility, login hints) and the
     // alternative (per-user /namespaces round-trips) would be N of them.
     const memberships = await this.userRep.prismaClient.userNamespace.findMany({
       where: { userId: { in: items.map((u) => u.id) } },

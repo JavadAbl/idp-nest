@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Search, TriangleAlert } from 'lucide-react';
-import { api, type BundleView, type AdminUser } from '../api/client.js';
+import { api, type RoleView, type AdminUser } from '../api/client.js';
 import { useToast } from '../components/Toasts.js';
 import { ClaimTreePicker } from '../components/ClaimTreePicker.js';
 import { PageHeader } from '../components/PageHeader.js';
@@ -23,22 +23,26 @@ import {
 } from '@mui/material';
 
 /**
- * Claim bundles (docs/04): named, reusable collections of claim keys.
- * Define a curated set once ('hr-editor' → hr.employees.list + update),
- * then assign it to many users — instead of granting each claim per user.
- * The bundle's keys union with direct grants at mint time, so editing a
- * bundle re-propagates to every holder on their next token.
+ * Roles (docs/04): named, reusable collections of claim keys bound to a
+ * SINGLE namespace — every key's first segment (an hr-admin role can only
+ * carry hr.* claims). Define a curated set once ('hr-editor' →
+ * hr.employees.list + update), then assign it to many users — instead of
+ * granting each claim per user. A user may hold zero or many roles. The
+ * role's keys union with direct grants at mint time, so editing a role
+ * re-propagates to every holder on their next token.
  *
  * Claim keys are chosen in the catalog tree (ClaimTreePicker), not typed:
  * service and controller rows are wildcard grants, action rows are full
  * leaf keys — the same keys the IdP's grant gate accepts, so the old
- * free-text grammar errors cannot happen here at all.
+ * free-text grammar errors cannot happen here at all. The single-namespace
+ * rule is enforced client-side too: adding a claim from a second namespace
+ * is refused before the server ever sees it.
  *
  * Create, edit, assign and delete are all modals (the docs/15 pattern) —
  * nothing stacks under the table or pushes it off-screen.
  */
-export function BundlesPage() {
-  const [bundles, setBundles] = useState<BundleView[]>([]);
+export function RolesPage() {
+  const [roles, setRoles] = useState<RoleView[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const { toast } = useToast();
@@ -47,22 +51,22 @@ export function BundlesPage() {
   const [form, setForm] = useState({ name: '', description: '', claims: [] as string[] });
   const [formError, setFormError] = useState<string | null>(null);
 
-  const [editing, setEditing] = useState<BundleView | null>(null);
+  const [editing, setEditing] = useState<RoleView | null>(null);
   const [editForm, setEditForm] = useState({ name: '', description: '', claims: [] as string[] });
   const [editError, setEditError] = useState<string | null>(null);
 
-  // assign modal: the bundle being assigned + the loaded user page + search
-  const [assigning, setAssigning] = useState<BundleView | null>(null);
+  // assign modal: the role being assigned + the loaded user page + search
+  const [assigning, setAssigning] = useState<RoleView | null>(null);
   const [assignUsers, setAssignUsers] = useState<AdminUser[]>([]);
   const [assignLoading, setAssignLoading] = useState(false);
   const [assignSearch, setAssignSearch] = useState('');
 
   // delete confirm modal
-  const [deleting, setDeleting] = useState<BundleView | null>(null);
+  const [deleting, setDeleting] = useState<RoleView | null>(null);
 
   /**
-   * The API exposes no per-bundle holders list (the bundle view carries
-   * only a count), so the drawer probes each loaded user's bundles. Only
+   * The API exposes no per-role holders list (the role view carries
+   * only a count), so the drawer probes each loaded user's roles. Only
    * unprobed users are fetched — a search reload must not re-add a user
    * that was just unassigned in this same drawer.
    */
@@ -71,7 +75,7 @@ export function BundlesPage() {
 
   const load = useCallback(async () => {
     try {
-      setBundles(await api.bundles());
+      setRoles(await api.roles());
     } catch (err) {
       setError((err as Error).message);
     }
@@ -90,13 +94,20 @@ export function BundlesPage() {
    */
   function validClaims(claims: string[]): string | null {
     if (claims.length === 0) return 'pick at least one claim in the catalog tree';
+    // single-namespace rule (docs/04): every key's first segment must be
+    // the same — an hr-admin role can only have hr.* claims. Refused here
+    // before the round-trip; the server enforces the same contract.
+    const namespaces = [...new Set(claims.map((k) => k.split('.')[0]!))];
+    if (namespaces.length > 1) {
+      return `a role may only hold claims of a single namespace — got ${namespaces.sort().join(', ')}`;
+    }
     return null;
   }
 
   const NAME_RE = /^[a-z0-9][a-z0-9_-]{1,49}$/;
-  const NAME_HELP = 'bundle name: 2-50 chars, start with a letter/digit, then letters/digits/_/- (lowercase)';
+  const NAME_HELP = 'role name: 2-50 chars, start with a letter/digit, then letters/digits/_/- (lowercase)';
 
-  async function createBundle() {
+  async function createRole() {
     setFormError(null);
     const name = form.name.trim();
     if (!NAME_RE.test(name)) {
@@ -108,8 +119,8 @@ export function BundlesPage() {
 
     setBusy(true);
     try {
-      await api.createBundle({ name, claimKeys: form.claims, description: form.description.trim() || undefined });
-      toast(`bundle '${name}' created`, 'ok');
+      await api.createRole({ name, claimKeys: form.claims, description: form.description.trim() || undefined });
+      toast(`role '${name}' created`, 'ok');
       setForm({ name: '', description: '', claims: [] });
       setShowCreate(false);
       await load();
@@ -132,12 +143,12 @@ export function BundlesPage() {
     if (claimsErr) { setEditError(claimsErr); return; }
     setBusy(true);
     try {
-      await api.updateBundle(editing.id, {
+      await api.updateRole(editing.id, {
         name: editForm.name.trim(),
         description: editForm.description.trim() || null,
         claimKeys: editForm.claims,
       });
-      toast(`bundle '${editing.name}' updated — holders' next tokens follow immediately`, 'ok');
+      toast(`role '${editing.name}' updated — holders' next tokens follow immediately`, 'ok');
       setEditing(null);
       await load();
     } catch (err) {
@@ -147,14 +158,14 @@ export function BundlesPage() {
     }
   }
 
-  async function remove(b: BundleView) {
+  async function remove(r: RoleView) {
     setBusy(true);
     try {
-      await api.deleteBundle(b.id);
-      toast(`bundle '${b.name}' deleted`, 'ok');
+      await api.deleteRole(r.id);
+      toast(`role '${r.name}' deleted`, 'ok');
       setDeleting(null);
-      // the assign modal dies with its bundle
-      if (assigning?.id === b.id) setAssigning(null);
+      // the assign modal dies with its role
+      if (assigning?.id === r.id) setAssigning(null);
       await load();
     } catch (err) {
       toast((err as Error).message, 'error');
@@ -166,7 +177,7 @@ export function BundlesPage() {
   // -- assign modal ---------------------------------------------------
 
   /** seed holder state for users we haven't probed in this drawer session */
-  async function probeHolders(b: BundleView, users: AdminUser[]) {
+  async function probeHolders(r: RoleView, users: AdminUser[]) {
     const fresh = users.filter((u) => !probed.has(u.id));
     if (fresh.length === 0) return;
     setProbed((prev) => {
@@ -174,10 +185,10 @@ export function BundlesPage() {
       for (const u of fresh) next.add(u.id);
       return next;
     });
-    const results = await Promise.allSettled(fresh.map((u) => api.userBundles(u.id)));
+    const results = await Promise.allSettled(fresh.map((u) => api.userRoles(u.id)));
     const holders = new Set<string>();
-    results.forEach((r, i) => {
-      if (r.status === 'fulfilled' && Array.isArray(r.value) && r.value.some((row) => row.id === b.id)) {
+    results.forEach((res, i) => {
+      if (res.status === 'fulfilled' && Array.isArray(res.value) && res.value.some((row) => row.id === r.id)) {
         holders.add(fresh[i].id);
       }
     });
@@ -189,8 +200,8 @@ export function BundlesPage() {
   }
 
   // opening the modal resets the session; the effect below does the loading
-  function openAssign(b: BundleView) {
-    setAssigning(b);
+  function openAssign(r: RoleView) {
+    setAssigning(r);
     setAssignSearch('');
     setAssignUsers([]);
     setKnownHolders(new Set());
@@ -223,12 +234,12 @@ export function BundlesPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [assigning, assignSearch]);
 
-  async function assignSelected(b: BundleView, userIds: string[]) {
+  async function assignSelected(r: RoleView, userIds: string[]) {
     if (userIds.length === 0) { toast('select at least one user', 'error'); return; }
     setBusy(true);
     try {
-      const res = await api.assignBundle(b.id, userIds);
-      // the ids that got the bundle (plus 'already assigned' skips) tell us
+      const res = await api.assignRole(r.id, userIds);
+      // the ids that got the role (plus 'already assigned' skips) tell us
       // who holds it — the row flips to 'remove' without another fetch.
       setKnownHolders((prev) => {
         const next = new Set(prev);
@@ -245,10 +256,10 @@ export function BundlesPage() {
     }
   }
 
-  async function unassignOne(b: BundleView, userId: string) {
+  async function unassignOne(r: RoleView, userId: string) {
     setBusy(true);
     try {
-      await api.unassignBundle(b.id, userId);
+      await api.unassignRole(r.id, userId);
       setKnownHolders((prev) => { const next = new Set(prev); next.delete(userId); return next; });
       // allow a later search reload to probe this user again — the row
       // just flipped to 'assign', a stale probe must not flip it back
@@ -262,39 +273,45 @@ export function BundlesPage() {
     }
   }
 
-  const bundleColumns: Column<BundleView>[] = [
+  const roleColumns: Column<RoleView>[] = [
     {
-      header: 'Bundle',
-      cell: (b) => (
+      header: 'Role',
+      cell: (r) => (
         <div className="min-w-0">
-          <code className="kbd kbd-sm">{b.name}</code>
-          {b.description && <p className="hint mt-0.5 max-w-xs truncate">{b.description}</p>}
+          <code className="kbd kbd-sm">{r.name}</code>
+          {r.description && <p className="hint mt-0.5 max-w-xs truncate">{r.description}</p>}
         </div>
       ),
     },
     {
+      header: 'Namespace',
+      cell: (r) => (
+        <Chip size="small" variant="outlined" className="font-mono" label={r.namespace} title="every claim key in the role shares this first segment" />
+      ),
+    },
+    {
       header: 'Claims',
-      cell: (b) => (
+      cell: (r) => (
         <span className="flex max-w-md flex-wrap gap-1">
-          {b.claims.map((k) => <Chip key={k} size="small" color="primary" variant="outlined" className="font-mono" label={k} />)}
+          {r.claims.map((k) => <Chip key={k} size="small" color="primary" variant="outlined" className="font-mono" label={k} />)}
         </span>
       ),
     },
     {
       header: 'Holders',
-      cell: (b) =>
-        b.userCount > 0
-          ? <span className="hint">{b.userCount} user(s)</span>
+      cell: (r) =>
+        r.userCount > 0
+          ? <span className="hint">{r.userCount} user(s)</span>
           : <span className="hint opacity-50">none</span>,
     },
-    { header: 'Updated', cell: (b) => <span className="hint">{new Date(b.updatedAt).toLocaleDateString()}</span> },
+    { header: 'Updated', cell: (r) => <span className="hint">{new Date(r.updatedAt).toLocaleDateString()}</span> },
     {
       header: null,
-      cell: (b) => (
+      cell: (r) => (
         <div className="flex justify-end gap-1">
-          <Button variant="text" size="small" onClick={() => { setEditing(b); setEditForm({ name: b.name, description: b.description ?? '', claims: b.claims }); setEditError(null); }}>edit</Button>
-          <Button variant="text" size="small" disabled={busy} onClick={() => openAssign(b)}>assign</Button>
-          <Button variant="text" color="error" size="small" disabled={busy} onClick={() => setDeleting(b)}>delete</Button>
+          <Button variant="text" size="small" onClick={() => { setEditing(r); setEditForm({ name: r.name, description: r.description ?? '', claims: r.claims }); setEditError(null); }}>edit</Button>
+          <Button variant="text" size="small" disabled={busy} onClick={() => openAssign(r)}>assign</Button>
+          <Button variant="text" color="error" size="small" disabled={busy} onClick={() => setDeleting(r)}>delete</Button>
         </div>
       ),
       className: 'text-right',
@@ -304,10 +321,10 @@ export function BundlesPage() {
   return (
     <section className="flex flex-col gap-3">
       <PageHeader
-        title="Claim bundles"
+        title="Roles"
         actions={
           <Button variant="contained" color="secondary" size="small" onClick={() => { setForm({ name: '', description: '', claims: [] }); setShowCreate(true); setFormError(null); }}>
-            + Create bundle
+            + Create role
           </Button>
         }
       />
@@ -323,14 +340,14 @@ export function BundlesPage() {
 
       {showCreate && (
         <Modal
-          title="Create a bundle"
-          description="a named collection of claim keys — assign it to many users instead of granting each claim per user"
+          title="Create a role"
+          description="a named collection of claim keys from ONE namespace — assign it to many users instead of granting each claim per user"
           size="lg"
           onClose={() => { setShowCreate(false); setFormError(null); }}
           footer={
             <>
-              <Button variant="contained" size="small" disabled={busy || !form.name.trim() || form.claims.length === 0} onClick={() => void createBundle()}>
-                Create bundle
+              <Button variant="contained" size="small" disabled={busy || !form.name.trim() || form.claims.length === 0} onClick={() => void createRole()}>
+                Create role
               </Button>
               <Button variant="text" size="small" onClick={() => { setShowCreate(false); setFormError(null); }}>cancel</Button>
             </>
@@ -358,23 +375,23 @@ export function BundlesPage() {
 
           <ClaimTreePicker
             label="Claim keys *"
-            help="picked from the catalog tree — service/controller rows are wildcards, action rows are exact keys"
+            help="picked from the catalog tree — one namespace only; service/controller rows are wildcards, action rows are exact keys"
             selected={form.claims}
             onChange={(claims) => setForm({ ...form, claims })}
           />
 
           {formError && <Alert severity="error" role="alert">{formError}</Alert>}
 
-          <p className="hint">the keys union with direct grants at mint time; editing the bundle re-propagates to every holder on their next token</p>
+          <p className="hint">all keys must share one namespace (the first segment); the keys union with direct grants at mint time, and editing the role re-propagates to every holder on their next token</p>
         </Modal>
       )}
 
       <DataTable
-        columns={bundleColumns}
-        rows={bundles}
-        rowKey={(b) => b.id}
-        emptyTitle="no bundles — create one, then assign it to users from this page or the Users page"
-        aria-label="claim bundles"
+        columns={roleColumns}
+        rows={roles}
+        rowKey={(r) => r.id}
+        emptyTitle="no roles — create one, then assign it to users from this page or the Users page"
+        aria-label="roles"
       />
 
       {editing && (
@@ -420,7 +437,7 @@ export function BundlesPage() {
       {assigning && (
         <Modal
           title={`Assign ${assigning.name}`}
-          description={`${assigning.claims.length} claim${assigning.claims.length === 1 ? '' : 's'} — the keys union with each user's direct grants at mint time`}
+          description={`${assigning.claims.length} claim${assigning.claims.length === 1 ? '' : 's'} in namespace ${assigning.namespace} — the keys union with each user's direct grants at mint time`}
           size="lg"
           onClose={() => setAssigning(null)}
         >
@@ -455,11 +472,10 @@ export function BundlesPage() {
                   {assignUsers.map((u) => {
                   const holds = knownHolders.has(u.id);
                   // Rule (docs/06): assigning requires the user to hold
-                  // EVERY namespace the bundle draws from — same gate as
-                  // the Users drawer; the backend skips with this exact
-                  // reason, so the button is disabled here instead.
-                  const needed = [...new Set(assigning.claims.map((k) => k.split('.')[0]!))];
-                  const missing = needed.filter((ns) => !(u.namespaces ?? []).includes(ns));
+                  // the role's single namespace — same gate as the Users
+                  // drawer; the backend skips with this exact reason, so
+                  // the button is disabled here instead.
+                  const missing = (u.namespaces ?? []).includes(assigning.namespace) ? [] : [assigning.namespace];
                   const ineligible = u.status !== 'active' || missing.length > 0;
                   return (
                     <TableRow key={u.id} hover>
@@ -471,7 +487,7 @@ export function BundlesPage() {
                           {u.namespaces && u.namespaces.length > 0 ? u.namespaces.join(' · ') : 'none'}
                         </span>
                         {missing.length > 0 && (
-                          <Chip size="small" color="warning" className="ml-1" title={`needs: ${missing.join(', ')} — assign the namespace(s) first`} label={`needs ${missing.join(', ')}`} />
+                          <Chip size="small" color="warning" className="ml-1" title={`needs: ${missing.join(', ')} — assign the namespace first`} label={`needs ${missing.join(', ')}`} />
                         )}
                       </TableCell>
                       <TableCell>
@@ -485,10 +501,10 @@ export function BundlesPage() {
                             disabled={busy || ineligible}
                             title={
                               missing.length > 0
-                                ? `needs: ${missing.join(', ')} — assign the namespace(s) first`
+                                ? `needs: ${missing.join(', ')} — assign the namespace first`
                                 : u.status !== 'active'
                                   ? 'user is not active'
-                                  : 'assign this bundle'
+                                  : 'assign this role'
                             }
                             onClick={() => void assignSelected(assigning, [u.id])}
                           >
@@ -515,8 +531,9 @@ export function BundlesPage() {
           </Paper>
 
           <p className="hint">
-            the bundle's keys union with the user's direct grants at mint time — no per-user grant rows are
-            written. Assigning requires the user to hold every namespace the bundle draws from
+            the role's keys union with the user's direct grants at mint time — no per-user grant rows are
+            written. Assigning requires the user to hold the role's namespace ({assigning.namespace});
+            a user may hold zero or many roles
           </p>
         </Modal>
       )}
@@ -529,7 +546,7 @@ export function BundlesPage() {
           footer={
             <>
               <Button variant="contained" color="error" size="small" disabled={busy} onClick={() => void remove(deleting)}>
-                Delete bundle
+                Delete role
               </Button>
               <Button variant="text" size="small" onClick={() => setDeleting(null)}>cancel</Button>
             </>
@@ -537,8 +554,8 @@ export function BundlesPage() {
         >
           <Alert severity="error" icon={<TriangleAlert className="shrink-0" aria-hidden />}>
             {deleting.userCount > 0
-              ? `${deleting.userCount} user${deleting.userCount === 1 ? '' : 's'} hold${deleting.userCount === 1 ? 's' : ''} this bundle and lose its claims on their next token. Direct grants are untouched.`
-              : 'nobody holds this bundle — nothing else changes.'}
+              ? `${deleting.userCount} user${deleting.userCount === 1 ? '' : 's'} hold${deleting.userCount === 1 ? 's' : ''} this role and lose its claims on their next token. Direct grants are untouched.`
+              : 'nobody holds this role — nothing else changes.'}
           </Alert>
         </Modal>
       )}

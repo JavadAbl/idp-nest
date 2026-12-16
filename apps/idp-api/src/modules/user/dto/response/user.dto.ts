@@ -34,8 +34,8 @@ export class UserDto {
   createdAt: Date;
 
   /** Namespace memberships the user holds (docs/06): membership gates
-   *  client login and claim grants, and bundle assignment requires every
-   *  bundle namespace — the console evaluates eligibility from this list
+   *  client login and claim grants, and role assignment requires the
+   *  role's namespace — the console evaluates eligibility from this list
    *  instead of a per-user round-trip. */
   @Expose()
   namespaces: string[];

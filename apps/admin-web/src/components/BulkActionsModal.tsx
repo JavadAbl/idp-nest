@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { CheckSquare, KeyRound, Package, PackagePlus } from 'lucide-react';
-import { api, type BundleView } from '../api/client.js';
+import { CheckSquare, IdCard, KeyRound, PackagePlus } from 'lucide-react';
+import { api, type RoleView } from '../api/client.js';
 import { useToast } from './Toasts.js';
 import { Modal } from './Modal.js';
 import { Tabs } from './Tabs.js';
@@ -12,7 +12,7 @@ import { Button, Chip, CircularProgress } from '@mui/material';
  * modal (docs/15 UX pass) instead of a stacked panel below the grid:
  *
  * - Grant claims: pick catalog keys, grant to every selected user
- * - Assign bundles: curated collections to every selected user
+ * - Assign roles: curated collections to every selected user
  *
  * The modal is size xl because the claim tree needs the width.
  */
@@ -31,18 +31,18 @@ export function BulkActionsModal({
   const [tab, setTab] = useState('claims');
   const [busy, setBusy] = useState(false);
   const [bulkKeys, setBulkKeys] = useState<string[]>([]);
-  const [allBundles, setAllBundles] = useState<BundleView[] | null>(null);
+  const [allRoles, setAllRoles] = useState<RoleView[] | null>(null);
 
-  // bundle list loads once, when the bundles tab is first opened
+  // role list loads once, when the roles tab is first opened
   useEffect(() => {
-    if (tab !== 'bundles' || allBundles !== null) return;
+    if (tab !== 'roles' || allRoles !== null) return;
     let cancelled = false;
-    api.bundles()
-      .then((bs) => !cancelled && setAllBundles(bs))
+    api.roles()
+      .then((rs) => !cancelled && setAllRoles(rs))
       .catch((e) => {
         if (cancelled) return;
         toast((e as Error).message, 'error');
-        setAllBundles([]);
+        setAllRoles([]);
       });
     return () => {
       cancelled = true;
@@ -75,13 +75,13 @@ export function BulkActionsModal({
     }
   }
 
-  async function bulkAssign(b: BundleView) {
+  async function bulkAssign(r: RoleView) {
     setBusy(true);
     try {
-      const res = await api.assignBundle(b.id, userIds);
+      const res = await api.assignRole(r.id, userIds);
       toast(
         res.assigned > 0
-          ? `${b.name} assigned to ${res.assigned} user(s)${res.skipped.length ? `, ${res.skipped.length} skipped` : ''}`
+          ? `${r.name} assigned to ${res.assigned} user(s)${res.skipped.length ? `, ${res.skipped.length} skipped` : ''}`
           : `skipped: ${res.skipped[0]?.reason ?? 'nothing assigned'}`,
         res.assigned > 0 ? 'ok' : 'error',
       );
@@ -143,42 +143,43 @@ export function BulkActionsModal({
             ),
           },
           {
-            key: 'bundles',
+            key: 'roles',
             label: (
               <span className="flex items-center gap-1.5">
-                <Package className="size-4" aria-hidden />
-                Assign bundles
+                <IdCard className="size-4" aria-hidden />
+                Assign roles
               </span>
             ),
             content: (
               <div className="flex flex-col gap-3">
                 <p className="hint">
-                  a bundle's keys union with each user's direct grants at mint time; users must hold every
-                  namespace the bundle draws from — skips are reported per user
+                  a role's keys union with each user's direct grants at mint time; users must hold the
+                  role's namespace — skips are reported per user
                 </p>
-                {allBundles === null ? (
+                {allRoles === null ? (
                   <div className="flex justify-center py-8" aria-label="loading">
                     <CircularProgress size={20} />
                   </div>
-                ) : allBundles.length === 0 ? (
-                  <p className="hint">no bundles defined yet — create one on the Bundles page</p>
+                ) : allRoles.length === 0 ? (
+                  <p className="hint">no roles defined yet — create one on the Roles page</p>
                 ) : (
                   <div className="flex flex-col gap-2">
-                    {allBundles.map((b) => (
+                    {allRoles.map((r) => (
                       <div
-                        key={b.id}
+                        key={r.id}
                         className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-base-200 bg-base-100 px-3 py-2.5"
                       >
                         <div className="min-w-0">
                           <p className="flex items-center gap-2 text-sm font-medium">
-                            {b.name}
-                            <Chip size="small" label={`${b.claims.length} claims`} />
+                            {r.name}
+                            <Chip size="small" label={`${r.claims.length} claims`} />
+                            <Chip size="small" variant="outlined" className="font-mono" label={r.namespace} />
                           </p>
                           <p className="hint truncate">
-                            {b.claims.join(' · ')}{b.description ? ` — ${b.description}` : ''}
+                            {r.claims.join(' · ')}{r.description ? ` — ${r.description}` : ''}
                           </p>
                         </div>
-                        <Button variant="outlined" size="small" className="shrink-0 gap-1.5" disabled={busy} onClick={() => void bulkAssign(b)}>
+                        <Button variant="outlined" size="small" className="shrink-0 gap-1.5" disabled={busy} onClick={() => void bulkAssign(r)}>
                           <PackagePlus className="size-4" aria-hidden />
                           Assign
                         </Button>

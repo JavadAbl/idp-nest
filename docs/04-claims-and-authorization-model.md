@@ -46,14 +46,14 @@ export function hasClaim(granted: string[], required: string): boolean {
 
 **Never `startsWith()`** — a naive string prefix would let `inventory` match `inventory2`. Segment-based matching is the fix; it ships inside the guard so no service reimplements it.
 
-## Claim bundles — grant a collection, not a list
+## Roles — grant a collection, not a list
 
-A **claim bundle** is a named, reusable collection of claim keys the admin
-defines once and assigns to many users — instead of granting each claim per
-user. The same shape as a Scope (which widens a *client's* namespaces), but on
-the user side:
+A **role** is a named, reusable collection of claim keys the admin defines
+once and assigns to many users — instead of granting each claim per user
+(roles were previously called "claim bundles"). The same shape as a Scope
+(which widens a *client's* namespaces), but on the user side:
 
-| | Scope (client-side) | Bundle (user-side) |
+| | Scope (client-side) | Role (user-side) |
 | --- | --- | --- |
 | holds | service namespaces | claim keys (any grant level) |
 | assigned to | clients (M:N) | users (M:N) |
@@ -62,33 +62,37 @@ the user side:
 
 Rules:
 
+- **Single namespace** — every claim key a role holds must share the same
+  first segment: an `hr-admin` role can only carry `hr.*` claims. The
+  namespace is derived from the keys at read time (never stored, so it
+  cannot drift) and enforced at create AND at every membership edit; a key
+  from a second namespace is refused loudly. A user may hold ZERO or many
+  roles, from any namespaces they hold.
 - **Union at mint time** — `claimsGetForUser` computes `direct grants ∪ keys
-  from every bundle the user holds`. The same membership/audience gates apply
-  to bundle keys exactly as to grants: a dropped namespace kills them, and a
+  from every role the user holds`. The same membership/audience gates apply
+  to role keys exactly as to grants: a dropped namespace kills them, and a
   cross-namespace key only travels when a scope widened the token.
-- **Assignment requires every namespace** (docs/06) — the per-claim
-  membership gate has a bundle counterpart: a user may only be ASSIGNED a
-  bundle if they hold every namespace its claim set draws from. Without it,
-  a bundle with hr+sales keys could be assigned to an hr-only user and its
-  sales half would be dead weight (mint drops non-member keys anyway) —
-  so `assignBundle` skips such users with a reported reason instead.
-  Existing holders are never retroactively revoked when a bundle is later
-  edited to draw on a namespace they do not hold — those new keys simply
-  do not travel until the namespace is assigned; mint time is the guard.
-- **No per-user rows** — a bundle assignment is one `UserClaimBundle` row.
+- **Assignment requires the role's namespace** (docs/06) — the per-claim
+  membership gate has a role counterpart: a user may only be ASSIGNED a
+  role if they hold its namespace. Without it, a sales role could be
+  assigned to an hr-only user and would be dead weight (mint drops
+  non-member keys anyway) — so `assignRole` skips such users with a
+  reported reason instead. Because the single-namespace rule caps every
+  edit, a role can never outgrow a holder's memberships after assignment.
+- **No per-user rows** — a role assignment is one `UserRole` row.
   Assigning `hr-editor` (2 keys) to 50 users is 50 assignment rows, not 100
   grant rows.
-- **Edits re-propagate** — the bundle is re-read at every mint, so adding a
+- **Edits re-propagate** — the role is re-read at every mint, so adding a
   key to `hr-editor` changes the NEXT token of all 50 holders; no user row
-  is touched. Every bundle edit publishes `iam.user.claims.updated` per
+  is touched. Every role edit publishes `iam.user.claims.updated` per
   holder so services flush cached profiles immediately.
 - **Same validation as direct grants** — a full key must be an approved
-  catalog leaf at write time; a retired key is refused. A bundle can never
+  catalog leaf at write time; a retired key is refused. A role can never
   smuggle in a key the grant path would reject.
-- **Bundle keys in views** — the console's effective-permissions view and the
+- **Role keys in views** — the console's effective-permissions view and the
   svc API's `/svc/me/users/:id/claims` report them with `grantedBy
-  bundle:<name>` / provenance `bundle`, so curated collections are visually
-  distinct from per-user grants. Unassigning a bundle (or deleting it) drops
+  role:<name>` / provenance `role`, so curated collections are visually
+  distinct from per-user grants. Unassigning a role (or deleting it) drops
   its keys but never touches the user's direct grants.
 
 ## What goes in the JWT — raw grants, not expanded actions

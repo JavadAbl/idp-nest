@@ -41,8 +41,8 @@ export abstract class UsersServiceContract {
 
   /** Paginated list for the admin UI (optionally filtered by source/status).
    *  Each item carries its namespace memberships — the console evaluates
-   *  login eligibility and bundle-assignment eligibility (every bundle
-   *  namespace must be held) from this list. */
+   *  login eligibility and role-assignment eligibility (each role draws
+   *  from a single namespace the user must hold) from this list. */
   abstract userGetMany(query: {
     page?: number;
     pageSize?: number;

@@ -1,23 +1,28 @@
 /**
- * Claim bundles e2e (docs/04).
+ * Roles e2e (docs/04).
  *
- * A bundle is a NAMED, reusable collection of claim keys. The admin
- * defines it once and assigns it to many users — instead of granting
- * each claim per user. This suite proves:
+ * A role is a NAMED, reusable collection of claim keys bound to a SINGLE
+ * namespace (every key's first segment — an hr-admin role may only carry
+ * hr.* claims). The admin defines it once and assigns it to many users —
+ * instead of granting each claim per user. This suite proves:
  *
  * 1. CRUD: create / list / edit (name + claim set replace) / delete —
  *    with the same catalog validation as direct grants (a full key must
  *    be an approved leaf; a retired key is refused)
- * 2. assignment: assign to many users reports per-user skips (unknown,
- *    inactive, already-assigned) without discarding the batch
- * 3. TOKEN MINTING: a holder's access token carries the bundle's keys
+ * 2. single-namespace constraint: a role mixing keys from two namespaces
+ *    is refused at create AND at edit; the view's `namespace` field is
+ *    the derived shared first segment
+ * 3. assignment: assign to many users reports per-user skips (unknown,
+ *    inactive, namespace-not-held, already-assigned) without discarding
+ *    the batch; a user may hold ZERO or many roles
+ * 4. TOKEN MINTING: a holder's access token carries the role's keys
  *    UNIONED with direct grants — no per-user grant rows exist
- * 4. edit re-propagates: changing the bundle's claim set changes the
+ * 5. edit re-propagates: changing the role's claim set changes the
  *    NEXT token for every holder, without touching any user row
- * 5. unassign/delete: the holder's token drops the bundle's keys but
+ * 6. unassign/delete: the holder's token drops the role's keys but
  *    keeps direct grants
- * 6. the svc view (/svc/me/users/:id/claims) reports bundle keys with
- *    grantedBy 'bundle:<name>'
+ * 7. the svc view (/svc/me/users/:id/claims) reports role keys with
+ *    grantedBy 'role:<name>'
  *
  * Everything real: Prisma, the admin API, the OIDC interaction login and
  * the token endpoint all run in-process.
@@ -38,18 +43,18 @@ const REDIRECT = 'http://localhost:4100/callback';
 const RESOURCE = 'http://localhost:3000/rs/hr';
 const ADMIN_PASSWORD = process.env.IDP_ADMIN_PASSWORD ?? 'admin';
 
-const LOGIN_USER = 'bundle-e2e-user';
-const LOGIN_PASS = 'bundle-e2e-pass-123';
-const LOGIN_USER2 = 'bundle-e2e-user-2';
-const LOGIN_PASS2 = 'bundle-e2e-pass-123';
+const LOGIN_USER = 'role-e2e-user';
+const LOGIN_PASS = 'role-e2e-pass-123';
+const LOGIN_USER2 = 'role-e2e-user-2';
+const LOGIN_PASS2 = 'role-e2e-pass-123';
 
 /** Deterministic PKCE pair so the code exchange actually succeeds. */
 function pkcePair() {
-  const verifier = 'bundle-e2e-verifier-0123456789abcdefghijklmnopqrstuvwxyz0123456789';
+  const verifier = 'role-e2e-verifier-0123456789abcdefghijklmnopqrstuvwxyz0123456789';
   return { verifier, challenge: createHash('sha256').update(verifier).digest('base64url') };
 }
 
-describe('Claim bundles (e2e)', () => {
+describe('Roles (e2e)', () => {
   let app: INestApplication;
   let prisma: PrismaProvider;
   let adminToken: string;
@@ -82,7 +87,7 @@ describe('Claim bundles (e2e)', () => {
     const auth = await agent.get(
       `/oidc/auth?client_id=${cfg.clientId}&response_type=code&scope=openid` +
         `&redirect_uri=${encodeURIComponent(cfg.redirect)}&resource=${encodeURIComponent(cfg.resource)}` +
-        `&code_challenge=${challenge}&code_challenge_method=S256&state=bundles&nonce=bundles-nonce`,
+        `&code_challenge=${challenge}&code_challenge_method=S256&state=roles&nonce=roles-nonce`,
     );
     if (auth.status !== 303) return { status: auth.status };
     const interactionUrl = new URL(auth.headers.location, IDP);
@@ -134,13 +139,13 @@ describe('Claim bundles (e2e)', () => {
     expect(adminToken).toBeTruthy();
 
     // Idempotency across shared-dev.db runs.
-    for (const name of ['e2e-hr-editor', 'e2e-hr-editor-v2', 'e2e-bad']) {
-      await prisma.claimBundleClaim.deleteMany({ where: { bundle: { name } } });
-      await prisma.claimBundle.deleteMany({ where: { name } });
+    for (const name of ['e2e-hr-editor', 'e2e-hr-editor-v2', 'e2e-cross-ns']) {
+      await prisma.roleClaim.deleteMany({ where: { role: { name } } });
+      await prisma.role.deleteMany({ where: { name } });
     }
 
     // Two local users: both hold hr membership (the login gate), the first
-    // also holds a direct grant that must survive bundle operations.
+    // also holds a direct grant that must survive role operations.
     for (const [username, pass] of [
       [LOGIN_USER, LOGIN_PASS],
       [LOGIN_USER2, LOGIN_PASS2],
@@ -151,7 +156,7 @@ describe('Claim bundles (e2e)', () => {
         create: {
           source: 'local',
           username,
-          displayName: 'Bundle E2E',
+          displayName: 'Role E2E',
           status: 'active',
           localCredential: { create: { passwordHash: await hashPassword(pass), mustChangePw: false } },
         },
@@ -170,20 +175,21 @@ describe('Claim bundles (e2e)', () => {
     await app.close();
   });
 
-  it('bundle CRUD: create, list, replace claims, reject bad keys', async () => {
+  it('role CRUD: create, list, replace claims, reject bad keys', async () => {
     // create
-    const create = await admin('post', '/api/bundles', {
+    const create = await admin('post', '/api/roles', {
       name: 'e2e-hr-editor',
       description: 'HR editor role',
       claimKeys: ['hr.employees.list', 'hr.employees.update'],
     });
     expect(create.status).toBe(201);
-    const bundle = create.body as { id: string; claims: string[]; userCount: number };
-    expect(bundle.claims).toEqual(['hr.employees.list', 'hr.employees.update']);
-    expect(bundle.userCount).toBe(0);
+    const role = create.body as { id: string; namespace: string; claims: string[]; userCount: number };
+    expect(role.claims).toEqual(['hr.employees.list', 'hr.employees.update']);
+    expect(role.namespace).toBe('hr'); // derived from the shared first segment
+    expect(role.userCount).toBe(0);
 
     // a full key not in the catalog is refused — same rule as direct grants
-    const badKey = await admin('post', '/api/bundles', {
+    const badKey = await admin('post', '/api/roles', {
       name: 'e2e-bad',
       claimKeys: ['hr.employees.list', 'hr.nope.missing'],
     });
@@ -191,18 +197,19 @@ describe('Claim bundles (e2e)', () => {
     expect((badKey.body as { message: string }).message).toMatch(/not in the catalog/);
 
     // duplicate name refused
-    const dup = await admin('post', '/api/bundles', { name: 'e2e-hr-editor', claimKeys: ['hr'] });
+    const dup = await admin('post', '/api/roles', { name: 'e2e-hr-editor', claimKeys: ['hr'] });
     expect(dup.status).toBe(400);
 
     // list
-    const list = await admin('get', '/api/bundles');
+    const list = await admin('get', '/api/roles');
     expect(list.status).toBe(200);
-    const rows = list.body as Array<{ name: string; claims: string[] }>;
+    const rows = list.body as Array<{ name: string; namespace: string; claims: string[] }>;
     const mine = rows.find((r) => r.name === 'e2e-hr-editor');
     expect(mine?.claims).toEqual(['hr.employees.list', 'hr.employees.update']);
+    expect(mine?.namespace).toBe('hr');
 
     // replace the claim set (edit re-propagation is asserted in the mint test)
-    const patch = await admin('patch', `/api/bundles/${bundle.id}`, {
+    const patch = await admin('patch', `/api/roles/${role.id}`, {
       claimKeys: ['hr.employees.list'],
       description: 'HR reader role',
     });
@@ -210,15 +217,39 @@ describe('Claim bundles (e2e)', () => {
     expect((patch.body as { claims: string[] }).claims).toEqual(['hr.employees.list']);
 
     // put the editor set back for the assignment tests
-    const restore = await admin('patch', `/api/bundles/${bundle.id}`, {
+    const restore = await admin('patch', `/api/roles/${role.id}`, {
       claimKeys: ['hr.employees.list', 'hr.employees.update'],
     });
     expect((restore.body as { claims: string[] }).claims).toEqual(['hr.employees.list', 'hr.employees.update']);
   });
 
-  it('assignment: batch with per-user skips; unassign removes only the bundle', async () => {
-    const list = await admin('get', '/api/bundles');
-    const bundle = (list.body as Array<{ id: string; name: string; userCount: number }>).find(
+  it('single-namespace constraint: mixing namespaces is refused at create AND at edit', async () => {
+    // create: hr + sales keys in one role → 400 (an hr-admin role can only
+    // have hr claims)
+    const create = await admin('post', '/api/roles', {
+      name: 'e2e-cross-ns',
+      claimKeys: ['hr.employees.list', 'sales.deals.list'],
+    });
+    expect(create.status).toBe(400);
+    expect((create.body as { message: string }).message).toMatch(/single namespace/i);
+
+    // edit: widening an existing hr role with a sales key → 400 too, and
+    // the role's claim set is left untouched
+    const list = await admin('get', '/api/roles');
+    const role = (list.body as Array<{ id: string; name: string }>).find((r) => r.name === 'e2e-hr-editor')!;
+    const patch = await admin('patch', `/api/roles/${role.id}`, {
+      claimKeys: ['hr.employees.list', 'sales.deals.update'],
+    });
+    expect(patch.status).toBe(400);
+    expect((patch.body as { message: string }).message).toMatch(/single namespace/i);
+    const after = await admin('get', '/api/roles');
+    const still = (after.body as Array<{ name: string; claims: string[] }>).find((r) => r.name === 'e2e-hr-editor')!;
+    expect(still.claims).toEqual(['hr.employees.list', 'hr.employees.update']);
+  });
+
+  it('assignment: batch with per-user skips; unassign removes only the role', async () => {
+    const list = await admin('get', '/api/roles');
+    const role = (list.body as Array<{ id: string; name: string; userCount: number }>).find(
       (r) => r.name === 'e2e-hr-editor',
     )!;
     const users = await prisma.user.findMany({
@@ -229,7 +260,7 @@ describe('Claim bundles (e2e)', () => {
 
     // batch: one good id, one unknown, one inactive (status flip then back)
     await prisma.user.update({ where: { id: u2.id }, data: { status: 'disabled' } });
-    const res = await admin('post', `/api/bundles/${bundle.id}/assign`, {
+    const res = await admin('post', `/api/roles/${role.id}/assign`, {
       userIds: [u1.id, u2.id, '00000000-0000-4000-8000-000000000000'],
     });
     expect(res.status).toBe(200);
@@ -239,67 +270,67 @@ describe('Claim bundles (e2e)', () => {
     await prisma.user.update({ where: { id: u2.id }, data: { status: 'active' } });
 
     // re-assign the now-active second user; first is reported 'already assigned'
-    const res2 = await admin('post', `/api/bundles/${bundle.id}/assign`, { userIds: [u1.id, u2.id] });
+    const res2 = await admin('post', `/api/roles/${role.id}/assign`, { userIds: [u1.id, u2.id] });
     const body2 = res2.body as { assigned: number; skipped: Array<{ userId: string; reason: string }> };
     expect(body2.assigned).toBe(1);
     expect(body2.skipped[0]?.reason).toBe('already assigned');
 
-    // the user-bundles view
-    const held = await admin('get', `/api/bundles/users/${u1.id}`);
-    expect((held.body as Array<{ name: string; claims: string[] }>).map((b) => b.name)).toEqual(['e2e-hr-editor']);
+    // the user-roles view
+    const held = await admin('get', `/api/roles/users/${u1.id}`);
+    expect((held.body as Array<{ name: string; claims: string[] }>).map((r) => r.name)).toEqual(['e2e-hr-editor']);
 
-    // unassign u2 — u1 keeps the bundle
-    const un = await admin('delete', `/api/bundles/${bundle.id}/assign/${u2.id}`);
+    // unassign u2 — u1 keeps the role
+    const un = await admin('delete', `/api/roles/${role.id}/assign/${u2.id}`);
     expect(un.status).toBe(204);
-    const count = await prisma.userClaimBundle.count({ where: { bundleId: bundle.id } });
+    const count = await prisma.userRole.count({ where: { roleId: role.id } });
     expect(count).toBe(1);
 
     // unassigning a non-holder is a 404, not a silent no-op
-    const un404 = await admin('delete', `/api/bundles/${bundle.id}/assign/${u2.id}`);
+    const un404 = await admin('delete', `/api/roles/${role.id}/assign/${u2.id}`);
     expect(un404.status).toBe(404);
   });
 
-  it('token minting: bundle keys union with direct grants; edit re-propagates', async () => {
-    const list = await admin('get', '/api/bundles');
-    const bundle = (list.body as Array<{ id: string; name: string }>).find((r) => r.name === 'e2e-hr-editor')!;
+  it('token minting: role keys union with direct grants; edit re-propagates', async () => {
+    const list = await admin('get', '/api/roles');
+    const role = (list.body as Array<{ id: string; name: string }>).find((r) => r.name === 'e2e-hr-editor')!;
     const u1 = await prisma.user.findUniqueOrThrow({ where: { username: LOGIN_USER } });
 
-    // baseline: direct grant 'hr' + bundle keys (list+update)
+    // baseline: direct grant 'hr' + role keys (list+update)
     const first = await login(LOGIN_USER, LOGIN_PASS);
     expect(first.status).toBe(200);
     const claims1 = claimsOf(first.accessToken);
     expect(claims1).toEqual(expect.arrayContaining(['hr', 'hr.employees.list', 'hr.employees.update']));
 
-    // NO grant rows were written for the bundle keys
+    // NO grant rows were written for the role keys
     const grantRows = await prisma.grant.findMany({ where: { userId: u1.id } });
     expect(grantRows.map((g) => g.claimKey).sort()).toEqual(['hr']);
 
-    // edit the bundle: drop 'update' — the NEXT token follows, no user row touched
-    await admin('patch', `/api/bundles/${bundle.id}`, { claimKeys: ['hr.employees.list'] });
+    // edit the role: drop 'update' — the NEXT token follows, no user row touched
+    await admin('patch', `/api/roles/${role.id}`, { claimKeys: ['hr.employees.list'] });
     const second = await login(LOGIN_USER, LOGIN_PASS);
     const claims2 = claimsOf(second.accessToken);
     expect(claims2).toContain('hr.employees.list');
     expect(claims2).not.toContain('hr.employees.update');
     expect(claims2).toContain('hr'); // direct grant untouched
 
-    // delete the bundle: the holder's keys vanish entirely
-    const del = await admin('delete', `/api/bundles/${bundle.id}`);
+    // delete the role: the holder's keys vanish entirely
+    const del = await admin('delete', `/api/roles/${role.id}`);
     expect(del.status).toBe(204);
     const third = await login(LOGIN_USER, LOGIN_PASS);
     const claims3 = claimsOf(third.accessToken);
     expect(claims3).toEqual(['hr']);
-    expect(await prisma.userClaimBundle.count({ where: { userId: u1.id } })).toBe(0);
+    expect(await prisma.userRole.count({ where: { userId: u1.id } })).toBe(0);
   });
 
-  it("svc view: a related user's bundle keys carry grantedBy bundle:<name>", async () => {
-    // recreate a bundle + assignment for the svc surface
-    const create = await admin('post', '/api/bundles', {
+  it("svc view: a related user's role keys carry grantedBy role:<name>", async () => {
+    // recreate a role + assignment for the svc surface
+    const create = await admin('post', '/api/roles', {
       name: 'e2e-hr-editor-v2',
       claimKeys: ['hr.employees.list'],
     });
-    const bundle = create.body as { id: string };
+    const role = create.body as { id: string };
     const u1 = await prisma.user.findUniqueOrThrow({ where: { username: LOGIN_USER } });
-    await admin('post', `/api/bundles/${bundle.id}/assign`, { userIds: [u1.id] });
+    await admin('post', `/api/roles/${role.id}/assign`, { userIds: [u1.id] });
 
     // svc auth: Basic clientId:clientSecret of an hr-namespace client
     const basic = Buffer.from('hr-portal:hr-secret').toString('base64');
@@ -308,66 +339,69 @@ describe('Claim bundles (e2e)', () => {
       .set('authorization', `Basic ${basic}`);
     expect(svc.status).toBe(200);
     const view = svc.body as { claims: Array<{ claimKey: string; grantedBy: string }> };
-    const fromBundle = view.claims.filter((c) => c.grantedBy.startsWith('bundle:'));
-    expect(fromBundle.map((c) => c.claimKey)).toEqual(['hr.employees.list']);
-    expect(fromBundle[0]?.grantedBy).toBe('bundle:e2e-hr-editor-v2');
+    const fromRole = view.claims.filter((c) => c.grantedBy.startsWith('role:'));
+    expect(fromRole.map((c) => c.claimKey)).toEqual(['hr.employees.list']);
+    expect(fromRole[0]?.grantedBy).toBe('role:e2e-hr-editor-v2');
 
     // cleanup this suite's rows so re-runs stay idempotent
-    await prisma.claimBundleClaim.deleteMany({ where: { bundle: { name: 'e2e-hr-editor-v2' } } });
-    await prisma.claimBundle.deleteMany({ where: { name: 'e2e-hr-editor-v2' } });
+    await prisma.roleClaim.deleteMany({ where: { role: { name: 'e2e-hr-editor-v2' } } });
+    await prisma.role.deleteMany({ where: { name: 'e2e-hr-editor-v2' } });
   });
 
-  it('effective view: bundle keys appear with provenance bundle', async () => {
-    const create = await admin('post', '/api/bundles', {
+  it('effective view: role keys appear with provenance role', async () => {
+    const create = await admin('post', '/api/roles', {
       name: 'e2e-hr-editor-v2',
       claimKeys: ['hr.employees.list', 'hr.employees.update'],
     });
-    const bundle = create.body as { id: string };
+    const role = create.body as { id: string };
     const u1 = await prisma.user.findUniqueOrThrow({ where: { username: LOGIN_USER } });
-    await admin('post', `/api/bundles/${bundle.id}/assign`, { userIds: [u1.id] });
+    await admin('post', `/api/roles/${role.id}/assign`, { userIds: [u1.id] });
 
     const view = await admin('get', `/api/users/${u1.id}/claims/effective`);
     expect(view.status).toBe(200);
     const grants = (view.body as { grants: Array<{ claimKey: string; provenance: string; grantedBy: string }> })
       .grants;
-    const bundled = grants.filter((g) => g.provenance === 'bundle');
-    expect(bundled.map((g) => g.claimKey).sort()).toEqual(['hr.employees.list', 'hr.employees.update']);
-    expect(bundled.every((g) => g.grantedBy.startsWith('bundle:'))).toBe(true);
+    const roled = grants.filter((g) => g.provenance === 'role');
+    expect(roled.map((g) => g.claimKey).sort()).toEqual(['hr.employees.list', 'hr.employees.update']);
+    expect(roled.every((g) => g.grantedBy.startsWith('role:'))).toBe(true);
 
     // cleanup
-    await prisma.claimBundleClaim.deleteMany({ where: { bundle: { name: 'e2e-hr-editor-v2' } } });
-    await prisma.claimBundle.deleteMany({ where: { name: 'e2e-hr-editor-v2' } });
+    await prisma.roleClaim.deleteMany({ where: { role: { name: 'e2e-hr-editor-v2' } } });
+    await prisma.role.deleteMany({ where: { name: 'e2e-hr-editor-v2' } });
   });
 
-  it('namespace gate: a bundle may only be assigned to a user holding EVERY namespace it draws from', async () => {
-    // A cross-namespace bundle: hr + sales keys. LOGIN_USER holds only hr.
-    const create = await admin('post', '/api/bundles', {
+  it('namespace gate: a role may only be assigned to a user holding its namespace', async () => {
+    // A sales-namespace role. LOGIN_USER holds only hr.
+    const create = await admin('post', '/api/roles', {
       name: 'e2e-cross-ns',
-      claimKeys: ['hr.employees.list', 'sales.deals.list', 'sales.deals.update'],
+      claimKeys: ['sales.deals.list', 'sales.deals.update'],
     });
     expect(create.status).toBe(201);
-    const bundle = create.body as { id: string };
+    const role = create.body as { id: string; namespace: string };
+    expect(role.namespace).toBe('sales');
     const u1 = await prisma.user.findUniqueOrThrow({ where: { username: LOGIN_USER } });
     const u2 = await prisma.user.findUniqueOrThrow({ where: { username: LOGIN_USER2 } });
 
     // u1 (hr only) is skipped with the missing-namespace reason; the row
-    // must NOT appear — the bundle would carry dead weight sales keys.
-    const res1 = await admin('post', `/api/bundles/${bundle.id}/assign`, { userIds: [u1.id] });
+    // must NOT appear — the role would be dead weight for them.
+    const res1 = await admin('post', `/api/roles/${role.id}/assign`, { userIds: [u1.id] });
     expect(res1.status).toBe(200);
     const body1 = res1.body as { assigned: number; skipped: Array<{ userId: string; reason: string }> };
     expect(body1.assigned).toBe(0);
-    expect(body1.skipped[0]?.reason).toMatch(/does not hold the bundle's namespace\(s\): sales/);
-    expect(await prisma.userClaimBundle.count({ where: { userId: u1.id, bundleId: bundle.id } })).toBe(0);
+    expect(body1.skipped[0]?.reason).toMatch(/does not hold the role's namespace 'sales'/);
+    expect(await prisma.userRole.count({ where: { userId: u1.id, roleId: role.id } })).toBe(0);
 
-    // u2 gets sales membership first, then the assignment goes through.
+    // u2 gets sales membership first, then the assignment goes through —
+    // and the SAME user may hold roles from several namespaces at once
+    // (hr via e2e-hr-editor above if still assigned, sales here).
     await ensureFixtureNamespaces(prisma, LOGIN_USER2, ['sales']);
-    const res2 = await admin('post', `/api/bundles/${bundle.id}/assign`, { userIds: [u2.id] });
+    const res2 = await admin('post', `/api/roles/${role.id}/assign`, { userIds: [u2.id] });
     expect(res2.status).toBe(200);
     expect((res2.body as { assigned: number }).assigned).toBe(1);
-    expect(await prisma.userClaimBundle.count({ where: { userId: u2.id, bundleId: bundle.id } })).toBe(1);
+    expect(await prisma.userRole.count({ where: { userId: u2.id, roleId: role.id } })).toBe(1);
 
     // Mint proves the gate end-to-end, in a SALES-audience token: u2 holds
-    // hr + sales, and the bundle's sales half travels. (The login helper's
+    // hr + sales, and the role's sales keys travel. (The login helper's
     // default is hr-audience — where sales keys can never appear — so the
     // sales client is used here instead.)
     const salesLogin = await login(LOGIN_USER2, LOGIN_PASS2, 'sales');
@@ -375,30 +409,25 @@ describe('Claim bundles (e2e)', () => {
     const u2claims = claimsOf(salesLogin.accessToken);
     expect(u2claims).toEqual(expect.arrayContaining(['sales.deals.list', 'sales.deals.update']));
 
-    // Mint filter is the safety net for later drift: edit the bundle to add
-    // a reports key — reports is NOT held by u2, so that key stops at the
-    // gate for them (assignment rows are never retroactively revoked; the
-    // assign-time check only guards NEW assignments, mint time protects
-    // the token).
-    await admin('patch', `/api/bundles/${bundle.id}`, {
-      claimKeys: ['sales.deals.list', 'sales.deals.update', 'reports.dashboard.view'],
+    // Editing a role can never widen it beyond its namespace (the
+    // single-namespace gate at write), so an edit adding a second sales
+    // key re-propagates fine — and there is nothing a non-holder could
+    // have picked up by drift.
+    await admin('patch', `/api/roles/${role.id}`, {
+      claimKeys: ['sales.deals.list', 'sales.deals.update', 'sales.reports.view'],
     });
-    const afterEdit = await login(LOGIN_USER2, LOGIN_PASS2, 'sales');
-    expect(afterEdit.status).toBe(200);
-    const u2claims2 = claimsOf(afterEdit.accessToken);
-    expect(u2claims2).toEqual(expect.arrayContaining(['sales.deals.list', 'sales.deals.update']));
-    expect(u2claims2).not.toContain('reports.dashboard.view');
+    expect((await admin('patch', `/api/roles/${role.id}`, { claimKeys: ['sales.reports.view'] })).status).toBe(400);
 
-    // Restore the bundle set (the edit above also changes it for cleanup).
-    await admin('patch', `/api/bundles/${bundle.id}`, {
-      claimKeys: ['hr.employees.list', 'sales.deals.list', 'sales.deals.update'],
+    // restore the two-key set for cleanup symmetry
+    await admin('patch', `/api/roles/${role.id}`, {
+      claimKeys: ['sales.deals.list', 'sales.deals.update'],
     });
 
-    // cleanup: unassign u2, drop the bundle, and remove the sales membership
+    // cleanup: unassign u2, drop the role, and remove the sales membership
     // this test added (u2 is this suite's own fixture — never another's).
-    await prisma.userClaimBundle.deleteMany({ where: { bundleId: bundle.id } });
-    await prisma.claimBundleClaim.deleteMany({ where: { bundle: { name: 'e2e-cross-ns' } } });
-    await prisma.claimBundle.deleteMany({ where: { name: 'e2e-cross-ns' } });
+    await prisma.userRole.deleteMany({ where: { roleId: role.id } });
+    await prisma.roleClaim.deleteMany({ where: { role: { name: 'e2e-cross-ns' } } });
+    await prisma.role.deleteMany({ where: { name: 'e2e-cross-ns' } });
     await prisma.userNamespace.deleteMany({ where: { userId: u2.id, service: 'sales' } });
   });
 
@@ -417,8 +446,8 @@ describe('Claim bundles (e2e)', () => {
     expect(await prisma.grant.count({ where: { userId: u1.id, claimKey: 'sales.deals.close' } })).toBe(0);
   });
 
-  it('users list carries memberships: the console evaluates bundle eligibility client-side', async () => {
-    const res = await admin('get', '/api/Users?page=1&pageSize=100&search=bundle-e2e');
+  it('users list carries memberships: the console evaluates role eligibility client-side', async () => {
+    const res = await admin('get', '/api/Users?page=1&pageSize=100&search=role-e2e');
     expect(res.status).toBe(200);
     const items = (res.body as { items: Array<{ username: string; namespaces: string[] }> }).items;
     const u1 = items.find((i) => i.username === LOGIN_USER);

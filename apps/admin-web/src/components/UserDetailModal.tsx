@@ -7,7 +7,7 @@ import {
   KeyRound,
   LayoutDashboard,
   Mail,
-  Package,
+  IdCard,
   PackagePlus,
   Save,
   ScrollText,
@@ -17,10 +17,10 @@ import {
 } from 'lucide-react';
 import type {
   AdminUser,
-  BundleView,
   EffectiveClaimsView,
-  UserBundleRow,
+  RoleView,
   UserNamespacesView,
+  UserRoleRow,
 } from '../api/client.js';
 import { Modal } from './Modal.js';
 import { Tabs } from './Tabs.js';
@@ -43,7 +43,7 @@ import {
  * modal (docs/15 UX pass) instead of one long stacked drawer under the grid.
  * Each panel is proper card UI, not a loose list: fact cards + a separated
  * danger zone (Overview), a toggle grid that tracks pending changes
- * (Namespaces), bundle rows that state their own eligibility (Bundles), a
+ * (Namespaces), role rows that state their own eligibility (Roles), a
  * staged-grants panel with revocable chips (Grants), and a summary-badged
  * permissions table (Effective).
  *
@@ -58,8 +58,8 @@ const PROV_TONE: Record<string, 'info' | 'success' | 'warning' | 'primary' | 'de
   'group-rule': 'success',
   // legacy only: services could grant before the console-only policy
   broker: 'warning',
-  // curated collections assigned once to many users (Bundles page)
-  bundle: 'primary',
+  // curated collections assigned once to many users (Roles page)
+  role: 'primary',
 };
 /** chip color per catalog status (effective-permissions table). */
 const CATALOG_TONE: Record<string, 'success' | 'warning' | 'error' | 'default'> = {
@@ -91,9 +91,9 @@ export function UserDetailModal({
   nsDraft,
   nsOptions,
   nsBusy,
-  userBundles,
-  allBundles,
-  bundleBusy,
+  userRoles,
+  allRoles,
+  roleBusy,
   busy,
   onClose,
   onGrantKeysChange,
@@ -101,7 +101,7 @@ export function UserDetailModal({
   onRevoke,
   onNsDraftChange,
   onNsSave,
-  onBundleToggle,
+  onRoleToggle,
   onRevokeAllSessions,
 }: {
   user: AdminUser;
@@ -113,9 +113,9 @@ export function UserDetailModal({
   nsDraft: string[];
   nsOptions: string[];
   nsBusy: boolean;
-  userBundles: UserBundleRow[];
-  allBundles: BundleView[];
-  bundleBusy: boolean;
+  userRoles: UserRoleRow[];
+  allRoles: RoleView[];
+  roleBusy: boolean;
   busy: boolean;
   onClose: () => void;
   onGrantKeysChange: (next: string[]) => void;
@@ -123,7 +123,7 @@ export function UserDetailModal({
   onRevoke: (key: string) => void;
   onNsDraftChange: (next: string[]) => void;
   onNsSave: () => void;
-  onBundleToggle: (bundle: BundleView, held: boolean) => void;
+  onRoleToggle: (role: RoleView, held: boolean) => void;
   onRevokeAllSessions: () => void;
 }) {
   const [tab, setTab] = useState('overview');
@@ -132,9 +132,9 @@ export function UserDetailModal({
   // Namespaces: the draft vs saved delta, to badge what Save would change.
   const nsDirty = nsView !== null && !sameSet(nsDraft, nsView.namespaces);
 
-  // Bundles: how many of the user's distinct effective claims come from
-  // bundles — the headline over the assign list.
-  const bundleClaimCount = new Set(userBundles.flatMap((ub) => ub.claims)).size;
+  // Roles: how many of the user's distinct effective claims come from
+  // roles — the headline over the assign list.
+  const roleClaimCount = new Set(userRoles.flatMap((ur) => ur.claims)).size;
 
   return (
     <Modal
@@ -268,43 +268,43 @@ export function UserDetailModal({
             ),
           },
           {
-            key: 'bundles',
+            key: 'roles',
             label: (
               <span className="flex items-center gap-1.5">
-                <Package className="size-4" aria-hidden />
-                Bundles
+                <IdCard className="size-4" aria-hidden />
+                Roles
               </span>
             ),
             content: (
               <div className="flex flex-col gap-3">
                 <p className="hint">
-                  a bundle is a named claim collection (Bundles page) — its keys union with direct grants at
-                  mint time; no per-user grant rows are written, so editing the bundle re-propagates here.
-                  Assigning requires the user to hold EVERY namespace the bundle draws from
+                  a role is a named claim collection from a single namespace (Roles page) — its keys union
+                  with direct grants at mint time; no per-user grant rows are written, so editing the role
+                  re-propagates here. Assigning requires the user to hold the role's namespace
                 </p>
-                {userBundles.length > 0 && (
+                {userRoles.length > 0 && (
                   <p className="flex items-center gap-1.5 text-sm">
                     <BadgeCheck className="size-4 shrink-0 text-success" aria-hidden />
-                    holding {userBundles.map((ub) => ub.name).join(' · ')} — contributing{' '}
-                    <strong>{bundleClaimCount}</strong> distinct claims
+                    holding {userRoles.map((ur) => ur.name).join(' · ')} — contributing{' '}
+                    <strong>{roleClaimCount}</strong> distinct claims
                   </p>
                 )}
                 <div className="flex flex-col gap-2">
-                  {allBundles.map((b) => {
-                    const held = userBundles.some((ub) => ub.id === b.id);
-                    // Rule (docs/06): the user may receive the bundle only if
-                    // they hold every namespace its claim set draws from —
-                    // mirrors the per-claim gate: the IdP refuses the write, so
-                    // the button is disabled and says why instead of letting the
-                    // admin hit the server-side rejection.
-                    const needed = [...new Set(b.claims.map((k) => k.split('.')[0]!))];
+                  {allRoles.map((r) => {
+                    const held = userRoles.some((ur) => ur.id === r.id);
+                    // Rule (docs/06): the user may receive the role only if
+                    // they hold its single namespace — mirrors the per-claim
+                    // gate: the IdP refuses the write, so the button is
+                    // disabled and says why instead of letting the admin hit
+                    // the server-side rejection.
+                    const needed = [r.namespace];
                     const missing = held
                       ? []
                       : needed.filter((ns) => !(user.namespaces ?? []).includes(ns));
                     const ineligible = !held && (user.status !== 'active' || missing.length > 0);
                     return (
                       <div
-                        key={b.id}
+                        key={r.id}
                         className={`flex flex-wrap items-center justify-between gap-3 rounded-lg border px-3 py-2.5 ${
                           held
                             ? 'border-primary/40 bg-primary/5'
@@ -315,14 +315,15 @@ export function UserDetailModal({
                       >
                         <div className="min-w-0">
                           <p className="flex items-center gap-2 text-sm font-medium">
-                            {b.name}
+                            {r.name}
                             {held && <Chip size="small" color="primary" label="assigned" />}
+                            <Chip size="small" variant="outlined" className="font-mono" label={r.namespace} title="every claim key in the role shares this first segment" />
                             {missing.length > 0 && (
                               <Chip size="small" color="warning" title={`needs: ${missing.join(', ')}`} label={`needs ${missing.join(', ')}`} />
                             )}
                           </p>
                           <p className="hint">
-                            {b.claims.join(' · ')}{b.description ? ` — ${b.description}` : ''}
+                            {r.claims.join(' · ')}{r.description ? ` — ${r.description}` : ''}
                           </p>
                         </div>
                         <Button
@@ -330,19 +331,19 @@ export function UserDetailModal({
                           color={held ? 'error' : 'inherit'}
                           size="small"
                           className="shrink-0 gap-1.5"
-                          disabled={bundleBusy || ineligible}
-                          // accessible name carries the bundle name (tests
+                          disabled={roleBusy || ineligible}
+                          // accessible name carries the role name (tests
                           // click by it) and says what the click does
-                          aria-label={`${held ? 'remove' : 'assign'} ${b.name}`}
+                          aria-label={`${held ? 'remove' : 'assign'} ${r.name}`}
                           title={
-                            `${b.claims.join('\n')}\n(${b.claims.length} claims)` +
+                            `${r.claims.join('\n')}\n(${r.claims.length} claims)` +
                             (held
-                              ? '\nremove this bundle'
+                              ? '\nremove this role'
                               : missing.length > 0
-                                ? `\n⚠ needs: ${missing.join(', ')} — assign the namespace(s) first`
-                                : '\nassign this bundle')
+                                ? `\n⚠ needs: ${missing.join(', ')} — assign the namespace first`
+                                : '\nassign this role')
                           }
-                          onClick={() => onBundleToggle(b, held)}
+                          onClick={() => onRoleToggle(r, held)}
                         >
                           {held ? (
                             <>
@@ -359,7 +360,7 @@ export function UserDetailModal({
                       </div>
                     );
                   })}
-                  {allBundles.length === 0 && <p className="hint">no bundles defined yet (Bundles page)</p>}
+                  {allRoles.length === 0 && <p className="hint">no roles defined yet (Roles page)</p>}
                 </div>
               </div>
             ),
@@ -376,11 +377,11 @@ export function UserDetailModal({
               <div className="flex flex-col gap-3">
                 <ClaimTreePicker
                   label="Grant / revoke claims"
-                  help="the tree opens showing current grants — checked rows are held (locked rows come from bundles/AD rules); pick more or uncheck to refine"
+                  help="the tree opens showing current grants — checked rows are held (locked rows come from roles/AD rules); pick more or uncheck to refine"
                   selected={grantKeys}
                   onChange={onGrantKeysChange}
                   covered={coveredKeys}
-                  coveredNote="from bundle/AD rule"
+                  coveredNote="from role/AD rule"
                 />
                 <div className="flex flex-wrap gap-2">
                   <Button
@@ -469,8 +470,8 @@ export function UserDetailModal({
                                       title={
                                         g.provenance === 'broker'
                                           ? `${g.grantedBy} — recorded before the console-only grant policy; services can no longer grant claims`
-                                          : g.provenance === 'bundle'
-                                            ? `${g.grantedBy} — a curated collection assigned on the Bundles page; the bundle is the source, not a per-user grant`
+                                          : g.provenance === 'role'
+                                            ? `${g.grantedBy} — a curated collection assigned on the Roles page; the role is the source, not a per-user grant`
                                             : undefined
                                       }
                                     >
@@ -478,8 +479,8 @@ export function UserDetailModal({
                                         ? 'AD group'
                                         : g.provenance === 'broker'
                                           ? 'service (legacy)'
-                                          : g.provenance === 'bundle'
-                                            ? g.grantedBy.replace('bundle:', '')
+                                          : g.provenance === 'role'
+                                            ? g.grantedBy.replace('role:', '')
                                             : 'admin'}
                                     </span>
                                   }

@@ -35,7 +35,7 @@ vi.mock('./api/client.js', () => {
     api: new Proxy({}, {
       get: (_t: unknown, prop: string) => {
         if (typeof prop !== 'string') return undefined;
-        if (['users', 'clients', 'scopes', 'bundles', 'sessions'].includes(prop)) {
+        if (['users', 'clients', 'scopes', 'roles', 'sessions'].includes(prop)) {
           return { get: list, create: never, remove: never };
         }
         if (prop === 'dashboard') return { get: () => Promise.resolve({}) };

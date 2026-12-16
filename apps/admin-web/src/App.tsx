@@ -9,7 +9,7 @@ import { DashboardPage } from './pages/Dashboard.js';
 import { UsersPage } from './pages/Users.js';
 import { ClientsPage } from './pages/Clients.js';
 import { ScopesPage } from './pages/Scopes.js';
-import { BundlesPage } from './pages/Bundles.js';
+import { RolesPage } from './pages/Roles.js';
 import { SessionsPage } from './pages/Sessions.js';
 import { CatalogPage } from './pages/catalog/Catalog.js';
 import { SecurityPage } from './pages/Security.js';
@@ -135,7 +135,7 @@ function Console({ sub, claims, logout }: { sub: string; claims: string[]; logou
           <Route path="/users" element={<UsersPage />} />
           <Route path="/clients" element={<ClientsPage />} />
           <Route path="/scopes" element={<ScopesPage />} />
-          <Route path="/bundles" element={<BundlesPage />} />
+          <Route path="/roles" element={<RolesPage />} />
           <Route path="/sessions" element={<SessionsPage />} />
           <Route path="/catalog" element={<CatalogPage />} />
           <Route path="/security" element={<SecurityPage />} />
