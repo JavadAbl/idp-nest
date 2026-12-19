@@ -25,6 +25,13 @@
  * v2's drifting sky blobs, perspective grid floor, floating motes,
  * staggered field entrances and the liquid shine clipped to the circle.
  *
+ * v4.2 animation tempo pass (user feedback):
+ * - the vault idles ~2.5× slower (tilt 14→35s, rings 9/13/17→22/32/42s,
+ *   core pulse 3.6→9s) — calmer at rest; hovering the vault restores the
+ *   original speeds on every layer (see .vault-stage:hover)
+ * - the five motes drift ~30% faster, each with its own irrational-looking
+ *   duration + staggered negative delay so they never visibly sync
+ *
  * Selected with LOGIN_PAGE_VERSION=v4. On this branch v4 is the default.
  *
  * Contract notes (all versions share these):
@@ -210,14 +217,23 @@ export function renderLogoVaultLoginPage(opts: {
     flex: none;
     width: var(--vs); height: var(--vs);
     perspective: 900px;
-    pointer-events: none;
+    /* hoverable on purpose: hovering the vault restores its original
+       (faster) idle speeds — see the .vault-stage:hover rules below.
+       pointer-events must stay on for :hover to ever fire. */
   }
   .vault {
     position: absolute; left: 0; top: 0;
     width: var(--vs); height: var(--vs);
     transform-style: preserve-3d;
-    animation: vaultTilt 14s ease-in-out infinite alternate;
+    /* v4.2: the vault idles ~2.5× slower (calmer, less busy on screen);
+       hovering snaps every layer back to its original speed. */
+    animation: vaultTilt 35s ease-in-out infinite alternate;
   }
+  /* hover = the vault's original, livelier tempo. Changing
+     animation-duration mid-flight makes the current progress jump
+     slightly (progress = elapsed / duration) — accepted here: the
+     vault is decorative, and the jump reads as the shape "waking up". */
+  .vault-stage:hover .vault { animation-duration: 14s; }
   @keyframes vaultTilt {
     from { transform: rotateX(18deg) rotateY(-12deg); }
     to   { transform: rotateX(26deg) rotateY(14deg); }
@@ -228,15 +244,18 @@ export function renderLogoVaultLoginPage(opts: {
     border-radius: 18px;
     box-shadow: 0 0 24px rgba(0, 183, 189, .25), inset 0 0 24px rgba(0, 183, 189, .12);
   }
-  .ring.r1 { animation: spinX 9s linear infinite; }
+  .ring.r1 { animation: spinX 22s linear infinite; }
   .ring.r2 {
     border-color: rgba(156, 240, 244, .42);
-    animation: spinY 13s linear infinite;
+    animation: spinY 32s linear infinite;
   }
   .ring.r3 {
     border-color: rgba(0, 148, 155, .55);
-    animation: spinZ 17s linear infinite;
+    animation: spinZ 42s linear infinite;
   }
+  .vault-stage:hover .ring.r1 { animation-duration: 9s; }
+  .vault-stage:hover .ring.r2 { animation-duration: 13s; }
+  .vault-stage:hover .ring.r3 { animation-duration: 17s; }
   @keyframes spinX { from { transform: rotateX(0deg); } to { transform: rotateX(360deg); } }
   @keyframes spinY { from { transform: rotateY(0deg); } to { transform: rotateY(360deg); } }
   @keyframes spinZ { from { transform: rotateZ(0deg) scale3d(.72,.72,.72); } to { transform: rotateZ(360deg) scale3d(.72,.72,.72); } }
@@ -253,8 +272,9 @@ export function renderLogoVaultLoginPage(opts: {
     background: radial-gradient(circle at 32% 28%, #10444c, #062229 78%);
     box-shadow: 0 0 44px rgba(0, 183, 189, .4), inset 0 0 18px rgba(0, 183, 189, .25);
     display: grid; place-items: center;
-    animation: corePulse 3.6s ease-in-out infinite;
+    animation: corePulse 9s ease-in-out infinite;
   }
+  .vault-stage:hover .core { animation-duration: 3.6s; }
   @keyframes corePulse {
     0%, 100% { box-shadow: 0 0 36px rgba(0,183,189,.34), inset 0 0 16px rgba(0,183,189,.22); transform: translate(-50%,-50%) scale(1); }
     50%      { box-shadow: 0 0 64px rgba(0,183,189,.55), inset 0 0 22px rgba(0,183,189,.34); transform: translate(-50%,-50%) scale(1.06); }
@@ -278,11 +298,14 @@ export function renderLogoVaultLoginPage(opts: {
     animation: moteFloat ease-in-out infinite alternate;
     pointer-events: none;
   }
-  .motes span:nth-child(1) { left: 12%; top: 22%; width: 4px; height: 4px; animation-duration: 7s; }
-  .motes span:nth-child(2) { left: 84%; top: 30%; width: 3px; height: 3px; animation-duration: 9s; animation-delay: -3s; }
-  .motes span:nth-child(3) { left: 22%; top: 74%; width: 5px; height: 5px; animation-duration: 11s; animation-delay: -6s; }
-  .motes span:nth-child(4) { left: 70%; top: 82%; width: 3px; height: 3px; animation-duration: 8s; animation-delay: -2s; }
-  .motes span:nth-child(5) { left: 46%; top: 12%; width: 4px; height: 4px; animation-duration: 10s; animation-delay: -5s; }
+  /* v4.2: motes drift ~30% faster and every dot carries its own
+     irrational-looking duration + staggered negative delay, so the five
+     glints never sync — at a glance they read as random speeds. */
+  .motes span:nth-child(1) { left: 12%; top: 22%; width: 4px; height: 4px; animation-duration: 4.8s; animation-delay: -1.9s; }
+  .motes span:nth-child(2) { left: 84%; top: 30%; width: 3px; height: 3px; animation-duration: 6.3s; animation-delay: -3.7s; }
+  .motes span:nth-child(3) { left: 22%; top: 74%; width: 5px; height: 5px; animation-duration: 7.9s; animation-delay: -2.3s; }
+  .motes span:nth-child(4) { left: 70%; top: 82%; width: 3px; height: 3px; animation-duration: 5.5s; animation-delay: -4.1s; }
+  .motes span:nth-child(5) { left: 46%; top: 12%; width: 4px; height: 4px; animation-duration: 7.1s; animation-delay: -0.6s; }
   @keyframes moteFloat {
     from { transform: translate3d(0, 0, 0); opacity: .35; }
     to   { transform: translate3d(0, -26px, 0); opacity: 1; }

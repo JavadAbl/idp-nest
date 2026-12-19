@@ -136,3 +136,47 @@ describe('v4: brand logo inside the vault, vault on the right', () => {
     expect(mq?.[1]).toMatch(/\.logo-chip \{[^}]*display: block;/s);
   });
 });
+
+describe('v4.2: animation tempo — calm vault, livelier motes', () => {
+  it('idles the vault ~2.5x slower than the original speeds', () => {
+    const html = renderLogoVaultLoginPage({ ...OPTS });
+    expect(html).toMatch(/\.vault \{[^}]*animation: vaultTilt 35s/s);
+    expect(html).toMatch(/\.ring\.r1 \{ animation: spinX 22s/s);
+    expect(html).toMatch(/spinY 32s/);
+    expect(html).toMatch(/spinZ 42s/);
+    expect(html).toMatch(/corePulse 9s/);
+  });
+
+  it('restores the original speeds on hover, layer by layer', () => {
+    const html = renderLogoVaultLoginPage({ ...OPTS });
+    expect(html).toMatch(/\.vault-stage:hover \.vault \{ animation-duration: 14s; \}/);
+    expect(html).toMatch(/\.vault-stage:hover \.ring\.r1 \{ animation-duration: 9s; \}/);
+    expect(html).toMatch(/\.vault-stage:hover \.ring\.r2 \{ animation-duration: 13s; \}/);
+    expect(html).toMatch(/\.vault-stage:hover \.ring\.r3 \{ animation-duration: 17s; \}/);
+    expect(html).toMatch(/\.vault-stage:hover \.core \{ animation-duration: 3\.6s; \}/);
+  });
+
+  it('keeps the vault stage hoverable (no pointer-events: none)', () => {
+    const html = renderLogoVaultLoginPage({ ...OPTS });
+    // :hover can only fire if the stage keeps receiving pointer events;
+    // the vault's interactive layers rely on it.
+    expect(html).not.toMatch(/\.vault-stage \{[^}]*pointer-events: none/s);
+  });
+
+  it('gives every mote its own faster, never-syncing duration', () => {
+    const html = renderLogoVaultLoginPage({ ...OPTS });
+    const durations = [...html.matchAll(/\.motes span:nth-child\(\d\) \{[^}]*animation-duration: ([\d.]+)s/g)]
+      .map((m) => m[1]);
+    expect(durations).toHaveLength(5);
+    // five distinct values → dots visibly move at different speeds…
+    expect(new Set(durations).size).toBe(5);
+    // …each a little faster than v4.1's tempo (old range 7–11s): the slowest
+    // new mote (7.9s) still beats the old median (9s) — quicker, not frantic.
+    for (const d of durations) expect(parseFloat(d)).toBeLessThan(8);
+    // staggered negative delays keep the phase spread from syncing
+    const delays = [...html.matchAll(/\.motes span:nth-child\(\d\) \{[^}]*animation-delay: (-?[\d.]+)s/g)]
+      .map((m) => m[1]);
+    expect(delays).toHaveLength(5);
+    expect(delays.every((d) => parseFloat(d) < 0)).toBe(true);
+  });
+});
