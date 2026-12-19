@@ -1,24 +1,29 @@
 /**
  * The branded SSO login page (docs/02 steps 3–5) — آتیه‌سازان امید نسل امروز.
  *
- * Design: "Ricochet-style" band layout (user-requested reference) adapted to
- * the Persian RTL brand — dark teal-navy full-viewport background with a
- * soft radial glow, a single horizontally-centered band (logo chip · hairline
- * divider · big muted «ورود» label · form column), oversized light inputs,
- * and a large circular submit button overlapping the inputs' outer edge.
- * No card, no split panels — generous negative space is the design.
+ * Design: "modern 3D" — a pure-CSS isometric scene behind a glassmorphism
+ * auth card. The visual story: this is the CENTRAL identity vault that every
+ * org system unlocks with one login, so the background is a slowly rotating
+ * 3D "vault cube" with orbiting key rings and drifting glow orbs (CSS
+ * keyframes + perspective/transform-3d — NO JavaScript: helmet's default CSP
+ * blocks inline scripts, and login must work with JS fully disabled).
  *
- * Contract notes (unchanged from the previous design):
+ * Layers (back → front):
+ *   1. animated gradient-mesh sky + faint grid floor (2D parallax drift)
+ *   2. the 3D vault: 3 stacked cube rings rotating on independent CSS 3D
+ *      axes, a floating keyhole chip in the middle, glow pulse
+ *   3. orbiting satellite dots on elliptical rings (2D)
+ *   4. the glass card: backdrop-blur, staggered field entrances, animated
+ *      gradient border sheen, focus-lift inputs, submit with liquid shine
+ *
+ * Contract notes (unchanged — the e2e suites assert these):
  * - POST /interaction/:uid with username/password (and /password for the
- *   must-change-password step) — the e2e suites assert name="password"
- *   and the SSO auto-approve flow relies on this form's presence.
- * - Zero JavaScript: helmet's default CSP blocks inline scripts. The
- *   password visibility toggle is a CSS checkbox pattern; autofocus is the
- *   HTML attribute. Login works with JS fully disabled.
- * - The band is mirrored for RTL: logo sits right, the form column left.
- *   The submit circle overlaps the inputs' physical RIGHT edge (the free
- *   end — credentials are latin, so typed text starts from the physical
- *   left), so inputs carry extra right padding to stay readable under it.
+ *   must-change-password step) with name="password"/name="username".
+ * - Zero JavaScript: password visibility stays the CSS checkbox pattern,
+ *   autofocus is the HTML attribute, @keyframes carry every animation.
+ * - dir="rtl" Persian; the brand name and /branding/logo.png appear on
+ *   the same render (sso-session.e2e-spec).
+ * - prefers-reduced-motion: every animation collapses to a static frame.
  */
 
 import { brandingUrl } from '../branding-assets.js';
@@ -48,8 +53,6 @@ export function renderLoginPage(opts: {
     ? `/interaction/${encodeURIComponent(uid)}/password`
     : `/interaction/${encodeURIComponent(uid)}`;
 
-  // Inputs are plain (no icons) like the reference; the password toggle eye
-  // sits at the text-start edge, the submit circle at the other edge.
   const fields = step
     ? `
         <input type="hidden" name="userId" value="${esc(step.userId)}" />
@@ -69,13 +72,11 @@ export function renderLoginPage(opts: {
           <label for="show-pw" class="eye" title="نمایش / پنهان‌سازی رمز">👁</label>
         </div>`;
 
-  const label = step ? 'رمز جدید' : 'ورود';
   const heading = step ? 'تعیین رمز عبور جدید' : 'ورود به سامانه‌های سازمان';
   const submitLabel = step ? 'ثبت و ادامه' : 'ورود';
-  // The reference page's playful one-liner, Persianized.
   const aside = step
     ? 'ورود نخست با رمز موقت — برای ادامه، یک رمز عبور اختصاصی برای حساب خود تعیین کنید.'
-    : 'رمزتان را فراموش کرده‌اید؟ اتفاقاً برای همه پیش می‌آید — با پشتیبانی فناوری اطلاعات تماس بگیرید تا بازیابی‌اش کنیم.';
+    : 'یک بار وارد شوید، به همه سامانه‌های سازمان دسترسی دارید — حساب و رمز شما نزد تیم فناوری اطلاعات امن است.';
 
   return `<!doctype html>
 <html lang="fa" dir="rtl">
@@ -91,16 +92,18 @@ export function renderLoginPage(opts: {
     --teal-dark: ${BRAND.tealDark};
     --teal-deep: ${BRAND.tealDeep};
     --crimson: ${BRAND.crimson};
-    --bg-0: #0f2830;
-    --bg-1: #173b46;
-    --bg-glow: #1f5262;
+    --bg-0: #081a20;
+    --bg-1: #0e2b34;
+    --bg-glow: #1c4f5e;
     --ink-on-light: #26313a;
     --muted: #9cc3cb;
     --muted-2: #8fb4bc;
-    --muted-3: #73989f;
-    --line: #45656f;
-    --field: #eef2f3;
+    --muted-3: #6e929a;
+    --line: #3d626c;
+    --field: rgba(238, 242, 243, .96);
     --coral: #ff8f8c;
+    --card: rgba(14, 38, 47, .62);
+    --sheen: conic-gradient(from 220deg, transparent 0 24%, rgba(0,183,189,.55) 32%, rgba(160,255,250,.8) 38%, rgba(0,183,189,.55) 44%, transparent 52% 100%);
   }
   /* Self-hosted Vazirmatn (OFL, v33.003) — served by /branding/*.woff2 so the
      page renders Persian correctly even on an isolated network (no CDN).
@@ -127,83 +130,246 @@ export function renderLoginPage(opts: {
     margin: 0;
     font-family: Vazirmatn, "Vazirmatn RD", "IRANSans", "Segoe UI", Tahoma, sans-serif;
     color: #f2f7f8;
-    background:
-      radial-gradient(1100px 560px at 50% 42%, var(--bg-glow) 0%, var(--bg-1) 48%, var(--bg-0) 100%);
     min-height: 100vh;
     display: flex;
     align-items: center;
     justify-content: center;
     padding: 32px 24px 88px; /* bottom room for the footer note */
     line-height: 1.7;
+    overflow-x: hidden;
+    position: relative;
+    background: var(--bg-0);
   }
 
-  /* ── the centered band: logo · divider · label · form ── */
-  .band {
-    display: flex;
-    align-items: center;
-    gap: clamp(20px, 4vw, 48px);
-    width: min(1080px, 100%);
-    animation: bandIn .6s cubic-bezier(.2,.7,.2,1) both;
+  /* ── layer 1: animated gradient-mesh sky ───────────────────────
+     Three oversized radial blobs, hue-shifted teal→cyan→deep, drifting on
+     slow independent loops — a "liquid glass" sky that never repeats its
+     composite frame within a viewer's attention span. */
+  .sky {
+    position: fixed; inset: 0; z-index: -3; overflow: hidden;
+    background: var(--bg-0);
   }
-  @keyframes bandIn {
-    from { opacity: 0; transform: translateY(14px); }
-    to { opacity: 1; transform: none; }
+  .sky .blob { position: absolute; border-radius: 50%; filter: blur(90px); opacity: .5; }
+  .sky .b1 {
+    width: 60vmax; height: 60vmax; left: -18vmax; top: -22vmax;
+    background: radial-gradient(circle at 35% 35%, #0f5a66 0%, transparent 68%);
+    animation: blobDrift1 26s ease-in-out infinite alternate;
+  }
+  .sky .b2 {
+    width: 52vmax; height: 52vmax; right: -16vmax; top: 8vmax;
+    background: radial-gradient(circle at 60% 40%, #10535c 0%, transparent 66%);
+    animation: blobDrift2 32s ease-in-out infinite alternate;
+  }
+  .sky .b3 {
+    width: 44vmax; height: 44vmax; left: 28vmax; bottom: -24vmax;
+    background: radial-gradient(circle at 50% 50%, #07333d 0%, transparent 70%);
+    animation: blobDrift3 38s ease-in-out infinite alternate;
+  }
+  @keyframes blobDrift1 { from { transform: translate3d(0,0,0) scale(1); } to { transform: translate3d(6vmax, 4vmax, 0) scale(1.12); } }
+  @keyframes blobDrift2 { from { transform: translate3d(0,0,0) scale(1.06); } to { transform: translate3d(-5vmax, 6vmax, 0) scale(.96); } }
+  @keyframes blobDrift3 { from { transform: translate3d(0,0,0) scale(1); } to { transform: translate3d(-7vmax, -4vmax, 0) scale(1.1); } }
+
+  /* faint grid floor — 2D parallax: perspective-tilled lines sliding toward
+     the horizon, the classic "tech vault" ground plane. right:auto + inset
+     from left keep it inside the viewport (position:fixed elements ignore
+     ancestor overflow, so a -50% right offset would widen the scroll area). */
+  .grid {
+    position: fixed; z-index: -2; left: -20%; right: auto; bottom: -8%;
+    width: 140%; height: 58%;
+    transform: perspective(600px) rotateX(62deg);
+    background:
+      linear-gradient(rgba(0,183,189,.14) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(0,183,189,.14) 1px, transparent 1px);
+    background-size: 54px 54px;
+    mask-image: linear-gradient(to top, rgba(0,0,0,.7), transparent 78%);
+    -webkit-mask-image: linear-gradient(to top, rgba(0,0,0,.7), transparent 78%);
+    animation: gridSlide 3.2s linear infinite;
+  }
+  @keyframes gridSlide { from { background-position: 0 0, 0 0; } to { background-position: 0 54px, 0 0; } }
+
+  /* ── layer 2: the 3D vault ─────────────────────────────────────
+     Three square rings built from border strips, each rotated in 3D and
+     spinning on its own axis/speed — together they read as a gyroscopic
+     cube cage around a glowing keyhole core. transform-style: preserve-3d
+     on the stage makes the rotations composite in real 3D. */
+  .vault-stage {
+    position: fixed; z-index: -1;
+    left: 50%; top: 46%;
+    width: 0; height: 0;
+    perspective: 900px;
+    pointer-events: none;
+    overflow: visible;
+  }
+  /* overflow:hidden here would flatten the rings' 3D escape (clipping the
+     preserve-3d children mid-rotation) — instead the .vault box itself stays
+     viewport-centered and modest (280px), so its rings never add scroll
+     width; the tilt animates within that box. */
+  .vault {
+    position: absolute; left: -140px; top: -140px;
+    width: 280px; height: 280px;
+    transform-style: preserve-3d;
+    animation: vaultTilt 14s ease-in-out infinite alternate;
+  }
+  @keyframes vaultTilt {
+    from { transform: rotateX(18deg) rotateY(-12deg); }
+    to   { transform: rotateX(26deg) rotateY(14deg); }
+  }
+  .ring {
+    position: absolute; inset: 0;
+    border: 2px solid rgba(0, 183, 189, .5);
+    border-radius: 18px;
+    box-shadow: 0 0 24px rgba(0, 183, 189, .25), inset 0 0 24px rgba(0, 183, 189, .12);
+  }
+  .ring.r1 { animation: spinX 9s linear infinite; }
+  .ring.r2 {
+    border-color: rgba(156, 240, 244, .42);
+    animation: spinY 13s linear infinite;
+  }
+  .ring.r3 {
+    border-color: rgba(0, 148, 155, .55);
+    animation: spinZ 17s linear infinite;
+  }
+  @keyframes spinX { from { transform: rotateX(0deg); } to { transform: rotateX(360deg); } }
+  @keyframes spinY { from { transform: rotateY(0deg); } to { transform: rotateY(360deg); } }
+  @keyframes spinZ { from { transform: rotateZ(0deg) scale3d(.72,.72,.72); } to { transform: rotateZ(360deg) scale3d(.72,.72,.72); } }
+
+  /* the keyhole core — a softly pulsing chip with the brand logo mark */
+  .core {
+    position: absolute; left: 50%; top: 50%;
+    width: 96px; height: 96px;
+    transform: translate(-50%, -50%);
+    border-radius: 26px;
+    background: radial-gradient(circle at 32% 28%, #10444c, #062229 78%);
+    box-shadow: 0 0 44px rgba(0, 183, 189, .4), inset 0 0 18px rgba(0, 183, 189, .25);
+    display: grid; place-items: center;
+    animation: corePulse 3.6s ease-in-out infinite;
+  }
+  @keyframes corePulse {
+    0%, 100% { box-shadow: 0 0 36px rgba(0,183,189,.34), inset 0 0 16px rgba(0,183,189,.22); transform: translate(-50%,-50%) scale(1); }
+    50%      { box-shadow: 0 0 64px rgba(0,183,189,.55), inset 0 0 22px rgba(0,183,189,.34); transform: translate(-50%,-50%) scale(1.06); }
+  }
+  .core::after { /* keyhole glyph */
+    content: "";
+    width: 30px; height: 30px;
+    border-radius: 50%;
+    border: 5px solid rgba(0, 227, 232, .9);
+    box-shadow: 0 14px 0 -2px rgba(0, 227, 232, .9);
+    filter: drop-shadow(0 0 6px rgba(0,227,232,.8));
   }
 
-  /* logo chip: the brand logo is dark-on-transparent, unreadable on the
-     dark background — mount it on a light rounded chip. */
+  /* orbiting satellite dots — 2D elliptical rings behind the card */
+  .orbits { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
+  .orbit {
+    position: absolute; left: 50%; top: 46%;
+    width: 420px; height: 420px;
+    margin: -210px 0 0 -210px;
+    border: 1px dashed rgba(0, 183, 189, .22);
+    border-radius: 50%;
+    animation: orbitSpin 30s linear infinite;
+  }
+  .orbit::before {
+    content: "";
+    position: absolute; top: -5px; left: 50%;
+    width: 10px; height: 10px; margin-left: -5px;
+    border-radius: 50%;
+    background: var(--teal);
+    box-shadow: 0 0 14px 2px rgba(0, 227, 232, .75);
+  }
+  .orbit.o2 {
+    width: 560px; height: 300px; margin: -150px 0 0 -280px;
+    border-color: rgba(156, 240, 244, .14);
+    animation: orbitSpin 44s linear infinite reverse;
+  }
+  .orbit.o2::before { background: #9cf0f4; box-shadow: 0 0 12px 2px rgba(156,240,244,.7); }
+  @keyframes orbitSpin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+
+  /* floating dust motes — a handful of tiny 2D glints for depth */
+  .motes span {
+    position: fixed; z-index: -1; border-radius: 50%;
+    background: rgba(156, 240, 244, .75);
+    box-shadow: 0 0 8px 1px rgba(0,227,232,.5);
+    animation: moteFloat ease-in-out infinite alternate;
+    pointer-events: none;
+  }
+  .motes span:nth-child(1) { left: 12%; top: 22%; width: 4px; height: 4px; animation-duration: 7s; }
+  .motes span:nth-child(2) { left: 84%; top: 30%; width: 3px; height: 3px; animation-duration: 9s; animation-delay: -3s; }
+  .motes span:nth-child(3) { left: 22%; top: 74%; width: 5px; height: 5px; animation-duration: 11s; animation-delay: -6s; }
+  .motes span:nth-child(4) { left: 70%; top: 82%; width: 3px; height: 3px; animation-duration: 8s; animation-delay: -2s; }
+  .motes span:nth-child(5) { left: 46%; top: 12%; width: 4px; height: 4px; animation-duration: 10s; animation-delay: -5s; }
+  @keyframes moteFloat {
+    from { transform: translate3d(0, 0, 0); opacity: .35; }
+    to   { transform: translate3d(0, -26px, 0); opacity: 1; }
+  }
+
+  /* ── the glass auth card ─────────────────────────────────────── */
+  .card {
+    position: relative;
+    width: min(460px, 100%);
+    padding: clamp(26px, 4vw, 40px) clamp(22px, 4vw, 36px) clamp(24px, 3vw, 34px);
+    border-radius: 24px;
+    background: var(--card);
+    -webkit-backdrop-filter: blur(18px);
+    backdrop-filter: blur(18px);
+    box-shadow: 0 24px 70px rgba(0, 0, 0, .5), inset 0 1px 0 rgba(255, 255, 255, .08);
+    animation: cardIn .7s cubic-bezier(.18, .8, .26, 1) both;
+  }
+  @keyframes cardIn {
+    from { opacity: 0; transform: translateY(26px) scale(.97); }
+    to   { opacity: 1; transform: none; }
+  }
+  /* animated sheen border: a conic gradient rotating behind the card edge —
+     the "live" glow that traces the glass. */
+  .card::before {
+    content: "";
+    position: absolute; inset: -2px;
+    border-radius: 26px;
+    padding: 2px;
+    background: var(--sheen);
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    animation: sheenSpin 7s linear infinite;
+    pointer-events: none;
+  }
+  @keyframes sheenSpin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+
+  .card-head { display: flex; align-items: center; gap: 14px; margin-bottom: 6px; }
   .logo-chip {
     flex: none;
     background: #f4f8f9;
     border-radius: 14px;
-    padding: 16px 22px;
-    box-shadow: 0 10px 30px rgba(0, 0, 0, .35);
+    padding: 8px 12px;
+    box-shadow: 0 8px 22px rgba(0, 0, 0, .4);
+    animation: chipIn .6s .1s cubic-bezier(.2,.7,.2,1) both;
   }
-  .logo-chip img { display: block; width: 168px; height: auto; }
+  @keyframes chipIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+  .logo-chip img { display: block; width: 132px; height: auto; }
 
-  .rule {
-    flex: none;
-    width: 1px;
-    height: clamp(72px, 12vw, 128px);
-    background: var(--line);
+  .card h1 {
+    margin: 14px 0 2px;
+    font-size: clamp(1.25rem, 3vw, 1.55rem);
+    font-weight: 800;
+    background: linear-gradient(92deg, #eafcff 30%, var(--teal) 75%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    animation: fadeUp .55s .18s ease-out both;
   }
-
-  .big-label {
-    flex: none;
-    margin: 0;
-    font-size: clamp(1.9rem, 4.5vw, 2.7rem);
-    font-weight: 400;
+  .tagline {
+    margin: 0 0 22px;
+    font-size: .9rem;
     color: var(--muted);
-    letter-spacing: .02em;
+    animation: fadeUp .55s .26s ease-out both;
   }
-  .big-label .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-
-  /* ── form column (leftmost zone in RTL) ── */
-  .form-col {
-    flex: 1 1 auto;
-    min-width: 0;
-    max-width: 560px;
-    /* the submit circle protrudes toward the label over the inputs' right
-       edge — reserve room for it on the band-facing side (physical right) */
-    padding-right: 52px;
-    display: flex;
-    flex-direction: column;
-    gap: 18px;
-  }
-
-  .headline {
-    margin: 0;
-    font-size: .98rem;
-    color: var(--muted-2);
-    font-weight: 400;
-  }
+  @keyframes fadeUp { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 
   .error {
-    margin: 0;
+    margin: 0 0 14px;
     color: var(--coral);
-    font-size: 1.02rem;
+    font-size: 1rem;
     font-weight: 700;
-    animation: shake .4s;
+    animation: shake .4s, fadeUp .3s ease-out;
   }
   @keyframes shake {
     0%, 100% { transform: none; }
@@ -211,32 +377,40 @@ export function renderLoginPage(opts: {
     50% { transform: translateX(-5px); }
     75% { transform: translateX(3px); }
   }
-  .notice { margin: 0; color: #b8e0e3; font-size: .92rem; }
+  .notice { margin: 0 0 14px; color: #b8e0e3; font-size: .92rem; animation: fadeUp .45s .2s ease-out both; }
 
-  form {
-    position: relative; /* anchor for the circle button */
-    display: flex;
-    flex-direction: column;
-    gap: 22px;
+  form { display: flex; flex-direction: column; gap: 16px; }
+
+  .field {
+    position: relative;
+    animation: fieldIn .55s cubic-bezier(.2,.7,.2,1) both;
   }
+  .field:nth-of-type(1) { animation-delay: .32s; }
+  .field:nth-of-type(2) { animation-delay: .42s; }
+  .field:nth-of-type(3) { animation-delay: .52s; }
+  @keyframes fieldIn { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
 
   input[type="text"], input[type="password"] {
     width: 100%;
-    height: 62px;
-    padding: 0 64px 0 20px; /* right padding: typed text must not slide under the circle */
-    border: 0;
-    border-radius: 10px;
-    background: var(--field);
-    color: var(--ink-on-light);
+    height: 58px;
+    padding: 0 18px;
+    border: 1px solid rgba(255, 255, 255, .14);
+    border-radius: 14px;
+    background: rgba(255, 255, 255, .07);
+    color: #eef6f7;
     font-family: inherit;
-    font-size: 1.05rem;
-    box-shadow: 0 3px 10px rgba(0, 0, 0, .35), inset 0 0 0 1px rgba(255, 255, 255, .35);
-    transition: box-shadow .18s, transform .18s;
+    font-size: 1.02rem;
+    caret-color: var(--teal);
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, .25);
+    transition: border-color .2s, box-shadow .2s, background .2s, transform .2s;
   }
-  input[type="text"]::placeholder, input[type="password"]::placeholder { color: #6d7c84; }
+  input[type="text"]::placeholder, input[type="password"]::placeholder { color: #7fa2ab; }
   input[type="text"]:focus, input[type="password"]:focus {
     outline: none;
-    box-shadow: 0 3px 10px rgba(0, 0, 0, .35), 0 0 0 4px rgba(0, 183, 189, .35);
+    background: rgba(255, 255, 255, .1);
+    border-color: var(--teal);
+    box-shadow: 0 0 0 4px rgba(0, 183, 189, .22), inset 0 1px 2px rgba(0, 0, 0, .25);
+    transform: translateY(-2px);
   }
 
   /* CSP-safe password visibility (helmet's default script-src 'self' blocks
@@ -245,59 +419,74 @@ export function renderLoginPage(opts: {
      a dotted fallback font elsewhere. Firefox ignores text-security — users
      there simply see the password; type=text is required for the CSS swap. */
   .pw-slot { position: relative; }
-  .pw-slot .pw { padding-right: 64px; }
+  .pw-slot .pw { padding-left: 46px; }
   .pw {
     -webkit-text-security: disc;
     font-family: "Vazirmatn", monospace;
   }
   @supports not (-webkit-text-security: disc) {
-    .pw { letter-spacing: 2px; color: transparent; text-shadow: 0 0 0 #4b5563; }
+    .pw { letter-spacing: 2px; color: transparent; text-shadow: 0 0 0 #cfe6ea; }
   }
-  .pw-toggle { position: absolute; opacity: 0; pointer-events: none; left: 8px; top: 50%; transform: translateY(-50%); width: 1.4em; height: 1.4em; margin: 0; }
-  .pw-toggle:checked ~ .pw { -webkit-text-security: none; letter-spacing: normal; color: var(--ink-on-light); text-shadow: none; }
+  .pw-toggle { position: absolute; opacity: 0; pointer-events: none; right: 8px; top: 50%; transform: translateY(-50%); width: 1.4em; height: 1.4em; margin: 0; }
+  .pw-toggle:checked ~ .pw { -webkit-text-security: none; letter-spacing: normal; color: #eef6f7; text-shadow: none; }
   .eye {
-    position: absolute; left: 8px; top: 50%; transform: translateY(-50%);
+    position: absolute; right: 8px; top: 50%; transform: translateY(-50%);
     border: 0; background: transparent; cursor: pointer;
-    font-size: 1rem; opacity: .55; padding: 4px;
+    font-size: 1rem; opacity: .6; padding: 4px;
     border-radius: 8px;
     transition: opacity .15s, background .15s;
   }
-  .eye:hover { opacity: 1; background: rgba(38, 49, 58, .12); }
+  .eye:hover { opacity: 1; background: rgba(255, 255, 255, .12); }
 
-  /* the circular submit — overlaps the right (outer) edge of the LAST row,
-     the password field: like the reference it rides the inputs' end, but
-     anchored to the final row so it can never cover a typed password in
-     the row above. Desktop: icon-only (the accessible name carries the
-     label). The mobile media query below swaps it to a wide labeled
-     button and re-shows the text. */
+  /* liquid-shine submit: gradient that slides across on hover, ripple-scale
+     press, arrow that nudges toward the label. */
   .go {
-    position: absolute;
-    left: 100%;
-    bottom: -17px; /* circle center on the last input's vertical middle */
-    width: 96px;
-    height: 96px;
-    margin-left: -48px; /* half over the inputs, half beyond */
+    position: relative;
+    height: 58px;
     border: 0;
-    border-radius: 50%;
-    background: linear-gradient(145deg, var(--teal) 0%, var(--teal-dark) 70%);
-    box-shadow: 0 12px 30px rgba(0, 132, 138, .45), 0 3px 8px rgba(0, 0, 0, .4);
-    display: grid;
-    place-items: center;
+    border-radius: 14px;
+    background: linear-gradient(140deg, var(--teal) 0%, var(--teal-dark) 62%, var(--teal-deep) 100%);
+    color: #fff;
+    font-family: inherit;
+    font-size: 1.08rem;
+    font-weight: 800;
+    letter-spacing: .02em;
     cursor: pointer;
-    transition: transform .15s, filter .18s, box-shadow .18s;
+    overflow: hidden;
+    box-shadow: 0 10px 26px rgba(0, 132, 138, .45), inset 0 1px 0 rgba(255, 255, 255, .25);
+    transition: transform .18s, box-shadow .2s, filter .2s;
+    animation: fieldIn .55s .58s cubic-bezier(.2,.7,.2,1) both;
   }
-  .go svg { width: 38px; height: 38px; fill: #fff; }
-  .go .btn-text { display: none; }
-  .go:hover { filter: brightness(1.08); box-shadow: 0 14px 34px rgba(0, 132, 138, .55), 0 3px 8px rgba(0, 0, 0, .4); }
-  .go:active { bottom: -20px; }
+  .go::after { /* the sliding shine */
+    content: "";
+    position: absolute; top: 0; bottom: 0;
+    width: 44%;
+    right: -60%;
+    background: linear-gradient(105deg, transparent 20%, rgba(255,255,255,.38) 50%, transparent 80%);
+    transform: skewX(-18deg);
+    animation: shinePass 3.4s 1.2s ease-in-out infinite;
+  }
+  @keyframes shinePass {
+    0% { right: -60%; }
+    55%, 100% { right: 130%; }
+  }
+  .go .arrow {
+    display: inline-block;
+    margin-right: 8px;
+    vertical-align: -3px;
+    transition: transform .2s;
+  }
+  .go:hover { transform: translateY(-2px); filter: brightness(1.08); box-shadow: 0 14px 32px rgba(0,132,138,.55), inset 0 1px 0 rgba(255,255,255,.25); }
+  .go:hover .arrow { transform: translateX(-4px); }
+  .go:active { transform: translateY(0) scale(.985); }
   .go:focus-visible { outline: 3px solid rgba(0, 183, 189, .6); outline-offset: 3px; }
 
   .aside {
-    margin: 4px 0 0;
-    max-width: 470px;
-    color: #dcebec;
-    font-size: .92rem;
+    margin: 18px 0 0;
+    color: #cfe4e7;
+    font-size: .88rem;
     line-height: 1.9;
+    animation: fadeUp .55s .66s ease-out both;
   }
 
   .foot {
@@ -308,71 +497,77 @@ export function renderLoginPage(opts: {
     text-align: center;
     font-size: .8rem;
     color: var(--muted-3);
+    animation: fadeUp .6s .8s ease-out both;
   }
 
-  /* responsive: the band stacks; the circle becomes a wide button (its
-     protrusion needs horizontal room a phone viewport doesn't have) */
+  /* responsive: the scene scales back (vault hides under the card on the
+     narrowest phones), the card keeps the full width. */
   @media (max-width: 760px) {
-    body { padding: 28px 20px 72px; align-items: flex-start; }
-    .band { flex-direction: column; align-items: stretch; gap: 22px; width: min(480px, 100%); margin: auto 0; }
-    .logo-chip { align-self: center; padding: 10px 14px; }
-    .logo-chip img { width: 138px; }
-    .rule { display: none; }
-    .big-label { display: none; }
-    .headline { display: none; }
-    .form-col { padding-right: 0; max-width: none; }
-    input[type="text"], input[type="password"] { padding: 0 18px 0 18px; height: 58px; }
-    .pw-slot .pw { padding-right: 18px; padding-left: 44px; }
-    .pw-toggle, .eye { left: 8px; }
-    .go {
-      position: static;
-      transform: none;
-      width: 100%;
-      height: 58px;
-      margin: 2px 0 0;
-      border-radius: 12px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      gap: 10px;
-      font-family: inherit;
-      font-size: 1.05rem;
-      font-weight: 700;
-      color: #fff;
-    }
-    .go .btn-text { display: inline; }
-    .go svg { margin: 0; width: 22px; height: 22px; }
-    .go:hover { transform: none; }
+    body { padding: 26px 18px 72px; align-items: flex-start; }
+    .vault { left: -96px; top: -96px; width: 192px; height: 192px; }
+    .core { width: 66px; height: 66px; }
+    .orbit { width: 300px; height: 300px; margin: -150px 0 0 -150px; }
+    .orbit.o2 { width: 380px; height: 220px; margin: -110px 0 0 -190px; }
+    .card { border-radius: 20px; }
+    input[type="text"], input[type="password"] { height: 54px; }
+    .go { height: 54px; }
   }
 
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation: none !important; transition: none !important; }
+    /* keep the static composition visible: entrances freeze at their end
+       state via animation:none + the both-fill already applied; the moving
+       layers simply rest at their from-frames, which are valid compositions. */
   }
 </style>
 </head>
 <body>
-  <main class="band">
-    <div class="logo-chip">
-      <img src="${brandingUrl('logo')}" alt="آتیه‌سازان امید نسل امروز" width="540" height="175" />
+  <div class="sky" aria-hidden="true">
+    <div class="blob b1"></div>
+    <div class="blob b2"></div>
+    <div class="blob b3"></div>
+  </div>
+  <div class="grid" aria-hidden="true"></div>
+
+  <div class="vault-stage" aria-hidden="true">
+    <div class="vault">
+      <div class="ring r1"></div>
+      <div class="ring r2"></div>
+      <div class="ring r3"></div>
+      <div class="core"></div>
     </div>
-    <span class="rule" aria-hidden="true"></span>
-    <h1 class="big-label">${esc(label)}<span class="visually-hidden"> — ${esc(heading)}</span></h1>
+  </div>
 
-    <section class="form-col">
-      ${step ? '' : `<h2 class="headline">${esc(heading)}</h2>`}
-      ${step ? `<p class="notice">${esc(heading)}</p>` : ''}
-      ${error ? `<p class="error" role="alert">${esc(error)}</p>` : ''}
+  <div class="orbits" aria-hidden="true">
+    <div class="orbit o1"></div>
+    <div class="orbit o2"></div>
+  </div>
 
-      <form method="post" action="${esc(action)}">
-        ${fields}
-        <button class="go" type="submit" aria-label="${esc(submitLabel)}" title="${esc(submitLabel)}">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 4.5 7 12l7.5 7.5 1.8-1.8L10.6 12l5.7-5.7z"/></svg>
-          <span class="btn-text">${esc(submitLabel)}</span>
-        </button>
-      </form>
+  <div class="motes" aria-hidden="true">
+    <span></span><span></span><span></span><span></span><span></span>
+  </div>
 
-      <p class="aside">${esc(aside)}</p>
-    </section>
+  <main class="card">
+    <div class="card-head">
+      <div class="logo-chip">
+        <img src="${brandingUrl('logo')}" alt="آتیه‌سازان امید نسل امروز" width="540" height="175" />
+      </div>
+    </div>
+
+    <h1>${esc(heading)}</h1>
+    <p class="tagline">ورود یکپارچه — یک حساب، همه سامانه‌ها</p>
+
+    ${step ? `<p class="notice">${esc(heading)}</p>` : ''}
+    ${error ? `<p class="error" role="alert">${esc(error)}</p>` : ''}
+
+    <form method="post" action="${esc(action)}">
+      ${fields}
+      <button class="go" type="submit">
+        <span class="arrow">←</span>${esc(submitLabel)}
+      </button>
+    </form>
+
+    <p class="aside">${esc(aside)}</p>
   </main>
 
   <p class="foot">سامانه احراز هویت متمرکز سازمان — آتیه‌سازان امید نسل امروز</p>

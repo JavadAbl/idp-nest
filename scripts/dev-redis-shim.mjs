@@ -99,6 +99,9 @@ async function dispatch(cmd, args) {
       return enc.bulk(result === null ? null : String(result ?? 'OK'));
     }
     case 'EXPIRE': return enc.int(await store.expire(k, Number(args[1])));
+    // PEXPIRE — the throttle store's EVAL path and oidc-provider sessions
+    // both set millisecond TTLs (ioredis-mock implements pexpire natively).
+    case 'PEXPIRE': return enc.int(await store.pexpire(k, Number(args[1])));
     case 'TTL': return enc.int(await store.ttl(k));
     case 'PTTL': return enc.int(await store.pttl(k));
     case 'INCR': return enc.int(await store.incr(k));
@@ -120,6 +123,36 @@ async function dispatch(cmd, args) {
       return enc.array(['0', all]); // [next-cursor, keys]
     }
     case 'FLUSHDB': await store.flushdb(); return enc.simple('OK');
+    // ZADD/ZREMRANGEBYSCORE/ZCARD — the throttle store calls zcard()/zadd()
+    // OUTSIDE EVAL too (RedisThrottleStore.get reads zcard of the window
+    // zset). The EVAL path stores windows as JSON strings, so these commands
+    // treat a key holding a JSON array as the zset and count/prune by the
+    // numeric score = the member's timestamp.
+    case 'ZADD': {
+      // ZADD key score member [score member ...]
+      const raw = await store.get(k);
+      const entries = raw ? JSON.parse(raw) : [];
+      const pairs = args.slice(1);
+      for (let i = 0; i + 1 < pairs.length; i += 2) {
+        const ts = Number(pairs[i]);
+        if (!entries.includes(ts)) entries.push(ts);
+      }
+      await store.set(k, JSON.stringify(entries));
+      return enc.int(entries.length);
+    }
+    case 'ZREMRANGEBYSCORE': {
+      // ZREMRANGEBYSCORE key min max — only '-inf' + timestamp form used
+      const raw = await store.get(k);
+      if (!raw) return enc.int(0);
+      const cutoff = Number(args[2]);
+      const entries = JSON.parse(raw).filter((e) => e >= cutoff);
+      await store.set(k, JSON.stringify(entries));
+      return enc.int(0);
+    }
+    case 'ZCARD': {
+      const raw = await store.get(k);
+      return enc.int(raw ? JSON.parse(raw).length : 0);
+    }
     case 'EVAL': {
       // The IdP's two fixed scripts (RedisLockService, throttle-stores):
       // recognized by their argument shape, evaluated with JS equivalents.
