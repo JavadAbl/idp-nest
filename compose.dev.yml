@@ -128,6 +128,10 @@ services:
   #     OIDC_CLIENT_ID: ${HR_OIDC_CLIENT_ID:-hr-portal}
   #     OIDC_CLIENT_SECRET: ${HR_CLIENT_SECRET:-hr-secret}
   #     OIDC_REDIRECT_URI: ${HR_REDIRECT_URI:-http://localhost:4100/api/auth/callback}
+  #     # claim-catalog publishing (page button) — pairs with the seed's
+  #     # hr-portal brokerKey (HR_BROKER_KEY default 'hr-broker-key-123')
+  #     BROKER_URL: ${BROKER_URL:-amqp://localhost:5672}
+  #     HR_BROKER_KEY: ${HR_BROKER_KEY:-hr-broker-key-123}
   #   extra_hosts:
   #     - 'host.docker.internal:host-gateway'
   #   healthcheck:

@@ -21,6 +21,7 @@ import type { Provider } from 'oidc-provider';
 import { AppModule } from '../src/app.module.js';
 import { withTestRedis } from './support/idp-test-app.js';
 import { ensureFixtureNamespaces } from './support/fixture-namespaces.js';
+import { ensureFixtureCatalog } from './support/fixture-catalog.js';
 import { OIDC_PROVIDER } from '#common/libs/oidc/oidc.module.js';
 import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.js';
 import { AdIdentitySource } from '#modules/identity/providers/ad-identity-source.provider.js';
@@ -192,6 +193,11 @@ describe('Directory import + bulk grant (e2e)', () => {
     await app.init();
 
     prisma = app.get(PrismaProvider);
+
+    // The seed no longer writes catalog rows (clients publish their own
+    // catalogs over the broker) — the suites must ensure the demo keys
+    // exist before any grant/mint touches them.
+    await ensureFixtureCatalog(prisma);
 
     const tokenRes = await request(app.getHttpServer())
       .post('/api/auth/admin-token')

@@ -1,9 +1,12 @@
-// seed.ts — Phase 1 dev seed (docs/09 Phase 0 exit criteria).
-// Creates: the OIDC test clients (hr-portal, sales-portal) and the claim
-// catalog the demo services publish (Phase 2 replaces this with broker
-// catalog sync). The IdP admin is NOT seeded — it is an env-defined
-// identity (IDP_ADMIN_USERNAME/_PASSWORD) validated by /api/auth/admin-token,
-// with no User row in the DB.
+// seed.ts — dev seed (docs/09). Creates the OIDC test clients (hr-portal,
+// sales-portal), their same-named scopes, demo users and namespace
+// memberships. The claim catalog is deliberately NOT seeded anymore:
+// catalogs are declared by the services themselves (the hr-portal dummy
+// has a "publish claim catalog" button that emits iam.claims.catalog.sync
+// over the broker; e2e suites ensure their own keys via
+// test/support/fixture-catalog.ts). The IdP admin is NOT seeded — it is
+// an env-defined identity (IDP_ADMIN_USERNAME/_PASSWORD) validated by
+// /api/auth/admin-token, with no User row in the DB.
 //
 // Scopes: a client's own namespace is its default claim set (no admin action
 // needed). A scope is the WIDENING mechanism: assign one to a client and it
@@ -17,15 +20,6 @@ import { PrismaClient } from '../src/common/infrastructure/database/generated/pr
 
 const adapter = new PrismaBetterSqlite3({ url: process.env.DATABASE_URL ?? 'file:./dev.db' });
 const prisma = new PrismaClient({ adapter });
-
-const DEMO_CATALOG = [
-  { key: 'sales.deals.list', title: 'View deals' },
-  { key: 'sales.deals.update', title: 'Update deals' },
-  { key: 'sales.deals.close', title: 'Close deals' },
-  { key: 'reports.dashboard.view', title: 'View reports dashboard' },
-  { key: 'hr.employees.list', title: 'View employee directory' },
-  { key: 'hr.employees.update', title: 'Update employee records' },
-];
 
 /** Upsert a claim scope and bind it to its service namespaces (docs/06). */
 async function seedScope(name: string, description: string, services: string[]) {
@@ -126,6 +120,13 @@ async function seedHrClient() {
   // and a stale row rejects logins with invalid_redirect_uri even though this
   // seed already lists the new callback. The secret is left untouched on
   // update so a rotated one isn't clobbered by re-seeding.
+  // brokerKey: lets the portal sign iam.claims.catalog.sync envelopes
+  // (its "publish claim catalog" button). Fixed default for dev; the
+  // portal reads HR_BROKER_KEY with the same default so they pair. On
+  // update it is left untouched — a rotated key isn't clobbered by a
+  // re-seed, matching the secret policy above.
+  const brokerKey = process.env.HR_BROKER_KEY ?? 'hr-broker-key-123';
+
   await prisma.oidcClient.upsert({
     where: { clientId },
     update: { redirectUris, postLogoutRedirectUris },
@@ -136,37 +137,11 @@ async function seedHrClient() {
       redirectUris,
       postLogoutRedirectUris,
       serviceNamespace: 'hr',
+      brokerKey,
     },
   });
   await assignScope(clientId, scope.id);
-  console.log(`✅ hr OIDC client: '${clientId}' (namespace: hr, scope: hr, callbacks: ${redirectUris})`);
-}
-
-async function seedCatalog() {
-  for (const entry of DEMO_CATALOG) {
-    const [service, controller, action] = entry.key.split('.');
-    await prisma.claimCatalogEntry.upsert({
-      where: { key: entry.key },
-      // The seed OWNS these keys: mark them 'seed' on refresh too, otherwise a
-      // row first created by a client's sync (source 'broker') would stay
-      // client-owned and reconciliation could retire a seeded claim.
-      update: { title: entry.title, syncedAt: new Date(), status: 'approved', source: 'seed' },
-      create: {
-        key: entry.key,
-        service,
-        controller,
-        action,
-        title: entry.title,
-        status: 'approved',
-        // Seeded rows are not client-declared: a client's reconciliation may
-        // never retire them (it only owns source='broker' rows).
-        source: 'seed',
-        registeredBy: 'seed',
-        registeredAt: new Date(),
-      },
-    });
-  }
-  console.log(`✅ claim catalog seeded: ${DEMO_CATALOG.length} entries`);
+  console.log(`✅ hr OIDC client: '${clientId}' (namespace: hr, scope: hr, broker-enabled, callbacks: ${redirectUris})`);
 }
 
 /**
@@ -241,7 +216,6 @@ async function main() {
     await seedDemoUsers();
     await seedSalesClient();
     await seedHrClient();
-    await seedCatalog();
     await seedNamespaceMemberships();
   } catch (error) {
     console.error('❌ Seed failed:', error);

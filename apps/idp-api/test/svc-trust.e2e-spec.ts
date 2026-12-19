@@ -4,6 +4,7 @@ import type { INestApplication } from '@nestjs/common';
 import { createIdpTestApp } from './support/idp-test-app.js';
 import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.js';
 import { ensureFixtureNamespaces } from './support/fixture-namespaces.js';
+import { ensureFixtureCatalog } from './support/fixture-catalog.js';
 
 /**
  * Trusted-client claim writes through the /svc API (docs/06) + the two
@@ -31,6 +32,11 @@ describe('Trusted clients + svc write API (e2e)', () => {
     app = await createIdpTestApp();
     await app.init();
     prisma = app.get(PrismaProvider);
+
+    // The seed no longer writes catalog rows (clients publish their own
+    // catalogs over the broker) — the suites must ensure the demo keys
+    // exist before any grant/mint touches them.
+    await ensureFixtureCatalog(prisma);
 
     const res = await request(app.getHttpServer())
       .post('/api/auth/admin-token')

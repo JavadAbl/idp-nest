@@ -29,6 +29,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import 'reflect-metadata';
 import { createIdpTestApp } from './support/idp-test-app.js';
 import { ensureFixtureNamespaces } from './support/fixture-namespaces.js';
+import { ensureFixtureCatalog } from './support/fixture-catalog.js';
 import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.js';
 import { hashPassword } from '#common/utils/password.js';
 
@@ -121,6 +122,11 @@ describe('Claim scopes (e2e)', () => {
     app = await createIdpTestApp();
     await app.init();
     prisma = app.get(PrismaProvider);
+
+    // The seed no longer writes catalog rows (clients publish their own
+    // catalogs over the broker) — the suites must ensure the demo keys
+    // exist before any grant/mint touches them.
+    await ensureFixtureCatalog(prisma);
 
     // Env-admin bootstrap (no DB row — docs/10 auth model)
     const res = await request(app.getHttpServer())

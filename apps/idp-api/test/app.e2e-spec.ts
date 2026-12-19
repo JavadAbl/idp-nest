@@ -5,6 +5,7 @@ import { App } from 'supertest/types';
 import { AppModule } from '../src/app.module.js';
 import { withTestRedis } from './support/idp-test-app.js';
 import { ensureFixtureNamespaces } from './support/fixture-namespaces.js';
+import { ensureFixtureCatalog } from './support/fixture-catalog.js';
 import { hasClaim, isValidBareClaim, isValidClaimKey, parseClaimKey, qualifyClaim } from '#common/utils/claims.js';
 import { BrokerService } from '#common/infrastructure/broker/broker.service.js';
 import {
@@ -52,6 +53,11 @@ describe('IdP (e2e)', () => {
     await app.init();
 
     prisma = app.get(PrismaProvider);
+
+    // The seed no longer writes catalog rows (clients publish their own
+    // catalogs over the broker) — the suites must ensure the demo keys
+    // exist before any grant/mint touches them.
+    await ensureFixtureCatalog(prisma);
     broker = app.get(BrokerService);
     memoryDriver = app.get(BrokerDriverToken) as MemoryBrokerDriver;
     published = [];

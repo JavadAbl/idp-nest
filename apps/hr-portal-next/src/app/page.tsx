@@ -38,6 +38,7 @@ export default function Home() {
   const [loading, setLoading] = useState(true);
   const [result, setResult] = useState<string | null>(null);
   const [userinfoView, setUserinfoView] = useState<UserinfoView | null>(null);
+  const [catalogResult, setCatalogResult] = useState<string | null>(null);
   const [tokenView, setTokenView] = useState<TokenView | null>(null);
 
   const loadMe = useCallback(async () => {
@@ -75,6 +76,24 @@ export default function Home() {
     }
     setUserinfoView(view);
     setResult(`GET ${new URL(view.endpoint).pathname} → ${view.status}`);
+  }
+
+  /**
+   * Publish this service's claim catalog to the IdP over the broker
+   * (iam.claims.catalog.sync). What used to be seed data is now a live
+   * declaration: the IdP creates/refreshes the hr.* catalog entries, and
+   * its reconciliation retires anything we stop declaring. Needs RabbitMQ
+   * (compose.dev.yml, amqp://localhost:5672).
+   */
+  async function publishCatalog() {
+    setCatalogResult(null);
+    const res = await fetch('/api/catalog/publish', { method: 'POST' });
+    const body = await res.json().catch(() => ({}));
+    if (res.ok) {
+      setCatalogResult(`catalog published ✓ — ${body.published} claim(s) declared to the IdP: ${(body.claims ?? []).join(', ')}`);
+    } else {
+      setCatalogResult(`publish failed: ${res.status} — ${body.error ?? 'unknown error'}`);
+    }
   }
 
   /**
@@ -206,7 +225,14 @@ export default function Home() {
             <button onClick={() => void refresh()}>↻ refresh token (claims sync)</button>
           </p>
 
+          <h3>Service catalog</h3>
+          <p>
+            <button onClick={() => void publishCatalog()}>publish claim catalog to the IdP</button>{' '}
+            <small>declares hr.employees.list / hr.employees.update over the broker (was seed data) — grants for undeclared keys are refused</small>
+          </p>
+
           {result && <pre style={{ background: '#f4f5f7', padding: '0.75rem', borderRadius: 8, whiteSpace: 'pre-wrap' }}>{result}</pre>}
+          {catalogResult && <pre style={{ background: '#f4f5f7', padding: '0.75rem', borderRadius: 8, whiteSpace: 'pre-wrap' }}>{catalogResult}</pre>}
         </>
       )}
     </main>
