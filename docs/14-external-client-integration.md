@@ -355,7 +355,7 @@ Exchange:  iam        type=topic    durable=true
 
 IdP inbound:
   queue  idp.iam      durable=true
-  bound: iam.claims.*            (you publish here — routing key = event name)
+  bound: iam.claims.#            (you publish here — routing key = event name)
   bound: iam.user.claims.granted (denied by policy; see §2.5)
 
 Your inbound:

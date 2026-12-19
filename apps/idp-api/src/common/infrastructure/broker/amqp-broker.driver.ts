@@ -1,78 +1,87 @@
 import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
-import amqplib, { type Channel, type ChannelModel } from 'amqplib';
+import amqp, {
+  type AmqpConnectionManager,
+  type Channel,
+  type ChannelWrapper,
+} from 'amqp-connection-manager';
+import type { ConsumeMessage } from 'amqplib';
 import { BrokerEnvelope } from './broker.contracts.js';
 import { BrokerDriver } from './broker.driver.js';
+
+const EXCHANGE = 'iam';
+const QUEUE = 'idp.iam';
+/** Max wait for a publish to be confirmed by the broker; bounds a request
+ *  when RabbitMQ is down (the wrapper would otherwise buffer indefinitely). */
+const PUBLISH_TIMEOUT_MS = 5_000;
 
 /**
  * Production driver: RabbitMQ topic exchange `iam` (docs/07).
  *   outbound routing key: iam.<event-suffix>   e.g. iam.session.revoked
- *   inbound  queue: idp.iam, bound to iam.claims.* and iam.user.claims.granted
+ *   inbound  queue: idp.iam, bound to iam.claims.# and iam.user.claims.granted
+ *
+ * `iam.claims.#` (not `iam.claims.*`): topic `*` matches exactly ONE word,
+ * and the catalog event is `iam.claims.catalog.sync` — two words after
+ * `claims`. The binding must cover the full event name.
  *
  * The grants routing key stays BOUND although the event is denied
  * (broker.contracts.ts DENIED_SERVICE_EVENTS): keeping it routed means a
  * stale client's grant attempt reaches BrokerService and lands as a rejected
  * BrokerEvent audit row, instead of silently vanishing unroutable.
  *
- * Connection recovery is amqplib's reconnect-with-backoff via URL; on
- * publish failure we log and drop — consumers are idempotent and the next
- * event re-syncs state (catalog sync re-runs at every service boot).
- *
- * amqplib ≥2: connect() resolves a ChannelModel (the old `Connection`
- * type is now the low-level socket wrapper) — createChannel/close live on
- * the ChannelModel.
+ * Transport is amqp-connection-manager over amqplib: it owns reconnect with
+ * backoff, re-runs the channel `setup` on every reconnect (exchange/queue/
+ * bindings restored automatically), buffers publishes while disconnected
+ * (bounded here by publishTimeout), and re-establishes the consumer. This
+ * driver makes NO security decisions — BrokerService verifies every envelope.
  */
 @Injectable()
 export class AmqpBrokerDriver implements BrokerDriver, OnModuleDestroy {
   private readonly logger = new Logger(AmqpBrokerDriver.name);
-  private channel?: Channel;
-  private connection?: ChannelModel;
-  private connecting?: Promise<void>;
+  private readonly connection: AmqpConnectionManager;
+  private readonly channel: ChannelWrapper;
   private deliver?: (envelope: BrokerEnvelope) => Promise<void>;
+  private lastConnectFailureLog = 0;
 
-  constructor(private readonly url: string) {}
+  constructor(private readonly url: string) {
+    this.connection = amqp.connect(url, { reconnectTimeInSeconds: 5 });
 
-  private async ensure(): Promise<Channel> {
-    if (this.channel) return this.channel;
-    this.connecting ??= this.connect();
-    await this.connecting;
-    if (!this.channel) throw new Error('broker channel unavailable');
-    return this.channel;
-  }
-
-  private async connect(): Promise<void> {
-    const connection = await amqplib.connect(this.url);
-    const channel = await connection.createChannel();
-    await channel.assertExchange('iam', 'topic', { durable: true });
-    const { queue } = await channel.assertQueue('idp.iam', { durable: true });
-    await channel.bindQueue(queue, 'iam', 'iam.claims.*');
-    await channel.bindQueue(queue, 'iam', 'iam.user.claims.granted');
-    channel.consume(queue, async (msg) => {
-      if (!msg || !this.deliver) return;
-      try {
-        const envelope = JSON.parse(msg.content.toString()) as BrokerEnvelope;
-        await this.deliver(envelope);
-        channel.ack(msg);
-      } catch (err) {
-        this.logger.warn(`bad broker message: ${(err as Error).message}`);
-        channel.nack(msg, false, false); // dead-letter, never redeliver garbage
-      }
+    this.connection.on('connect', () => {
+      this.logger.log(`connected to RabbitMQ (${this.redact(this.url)})`);
     });
-    connection.on('error', (err: Error) => {
-      this.logger.error(`broker connection error: ${err.message}`);
-      this.channel = undefined;
-      this.connecting = undefined;
+    this.connection.on('disconnect', ({ err }) => {
+      this.logger.warn(`broker connection lost — reconnecting (${err?.message ?? 'unknown'})`);
     });
-    this.connection = connection;
-    this.channel = channel;
-    this.logger.log(`connected to RabbitMQ (${this.url.replace(/:[^:@/]*@/, ':***@')})`);
+    this.connection.on('connectFailed', ({ err }) => {
+      // The manager retries every reconnectTimeInSeconds; keep the log
+      // readable by reporting a down broker at most once per 30s.
+      const now = Date.now();
+      if (now - this.lastConnectFailureLog < 30_000) return;
+      this.lastConnectFailureLog = now;
+      this.logger.error(`broker connect failed (${this.redact(this.url)}): ${err.message}`);
+    });
+
+    this.channel = this.connection.createChannel({
+      name: 'idp-broker',
+      publishTimeout: PUBLISH_TIMEOUT_MS,
+      // Runs on first connect AND after every reconnect, so the topology
+      // and the consumer survive a broker restart without custom code.
+      setup: async (ch: Channel) => {
+        await ch.assertExchange(EXCHANGE, 'topic', { durable: true });
+        const { queue } = await ch.assertQueue(QUEUE, { durable: true });
+        await ch.bindQueue(queue, EXCHANGE, 'iam.claims.#');
+        await ch.bindQueue(queue, EXCHANGE, 'iam.user.claims.granted');
+      },
+    });
+    this.channel.on('error', (err) => {
+      this.logger.error(`broker channel error: ${err instanceof Error ? err.message : String(err)}`);
+    });
   }
 
   async publish(envelope: BrokerEnvelope): Promise<void> {
     try {
-      const channel = await this.ensure();
-      channel.publish(
-        'iam',
-        envelope.event, // routing key = full event name (topic match: iam.claims.*)
+      await this.channel.publish(
+        EXCHANGE,
+        envelope.event, // routing key = full event name (topic match: iam.claims.#)
         Buffer.from(JSON.stringify(envelope)),
         { persistent: true, contentType: 'application/json' },
       );
@@ -83,10 +92,35 @@ export class AmqpBrokerDriver implements BrokerDriver, OnModuleDestroy {
 
   subscribe(deliver: (envelope: BrokerEnvelope) => Promise<void>): void {
     this.deliver = deliver;
+    // Register the consumer on the wrapper (not the raw channel): it is
+    // re-established automatically on reconnect and channel errors.
+    void this.channel
+      .consume(QUEUE, (msg) => void this.onMessage(msg))
+      .catch((err) => this.logger.error(`broker consume failed: ${(err as Error).message}`));
+  }
+
+  private async onMessage(msg: ConsumeMessage): Promise<void> {
+    if (!this.deliver) {
+      // Consumer was registered before bindDriver; requeue for the bound one.
+      this.channel.nack(msg, false, true);
+      return;
+    }
+    try {
+      const envelope = JSON.parse(msg.content.toString()) as BrokerEnvelope;
+      await this.deliver(envelope);
+      this.channel.ack(msg);
+    } catch (err) {
+      this.logger.warn(`bad broker message: ${(err as Error).message}`);
+      this.channel.nack(msg, false, false); // dead-letter, never redeliver garbage
+    }
   }
 
   async onModuleDestroy(): Promise<void> {
-    await this.channel?.close().catch(() => undefined);
-    await this.connection?.close().catch(() => undefined);
+    await this.channel.close().catch(() => undefined);
+    await this.connection.close().catch(() => undefined);
+  }
+
+  private redact(url: string): string {
+    return url.replace(/:[^:@/]*@/, ':***@');
   }
 }

@@ -9,7 +9,7 @@ import { loadConfig } from '@/config';
  * production path a real service uses:
  *
  *   POST iam.claims.catalog.sync → topic exchange 'iam' (routing key = event
- *   name, matches the IdP's iam.claims.* binding on queue idp.iam)
+ *   name, matches the IdP's iam.claims.# binding on queue idp.iam)
  *
  * The envelope is HMAC-SHA256-signed with the OidcClient row's brokerKey
  * (seeded for hr-portal; the seed and this module share the HR_BROKER_KEY
@@ -84,7 +84,7 @@ export async function publishCatalog(): Promise<PublishResult> {
     await channel.assertExchange('iam', 'topic', { durable: true });
     channel.publish(
       'iam',
-      envelope.event, // routing key = full event name (binding: iam.claims.*)
+      envelope.event, // routing key = full event name (binding: iam.claims.#)
       Buffer.from(JSON.stringify({ ...envelope, signature })),
       { persistent: true, contentType: 'application/json' },
     );

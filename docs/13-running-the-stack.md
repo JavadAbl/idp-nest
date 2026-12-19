@@ -83,8 +83,10 @@ What the seed gives you — the credentials every doc and test assumes:
 | Claim scopes | `sales` (services: sales), `hr` (services: hr) | bound to the matching client — its tokens only carry that service's claims |
 
 `apps/idp-api/.env` dev defaults that matter: `IDENTITY_DEV_MODE=true`
-(fixture AD user, no real LDAP), `DATABASE_URL=file:./dev.db`, memory
-broker driver (no `BROKER_URL` needed — transport only), and
+(fixture AD user, no real LDAP), `DATABASE_URL=file:./dev.db`, `BROKER_URL`
+(memory driver when absent — transport only; set to `amqp://guest:guest@localhost:5672`
++ `docker compose -f compose.dev.yml up -d rabbitmq` for the hr-portal
+"publish claim catalog" button, which publishes over RabbitMQ), and
 `REDIS_URL=redis://localhost:6379`. **Redis is required even in dev**: all
 ephemeral state (OIDC codes/grants/tokens/sessions, throttle counters,
 deny-list, sync lock) lives there, and the app fails to boot without it.

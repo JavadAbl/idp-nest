@@ -14,7 +14,7 @@ OIDC working — but no catalog presence and no sub-second revocation.
 
 ```
 Exchange:  iam        type=topic    durable=true
-IdP inbound:  queue idp.iam   bound iam.claims.*, iam.user.claims.granted
+IdP inbound:  queue idp.iam   bound iam.claims.#, iam.user.claims.granted
 Your inbound:  queue <namespace>.iam (durable)  bound iam.session.revoked, iam.user.claims.updated
 ```
 
