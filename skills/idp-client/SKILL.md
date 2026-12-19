@@ -40,7 +40,7 @@ attempts return `404`.
 | Gating routes/actions on claims, hasClaim, local rules on the user list | `idp-authorization` |
 | The deny-cache / fast revocation via broker events | `idp-broker` |
 | Publishing the claim catalog, broker signing/canonical JSON | `idp-broker` |
-| Listing users, reading one user's grants, trusted-client grant writes | `idp-svc-api` |
+| Listing users, reading one user's grants, trusted-client grant writes, namespace-scoped role management | `idp-svc-api` |
 | Debugging a 401/403/400 from the IdP | `idp-auth` (error table), then the surface involved |
 
 Load a sub-skill with the routes above (or read
@@ -61,8 +61,9 @@ access token carries `claims[]` — the user's grants in your namespace,
 matched by dot-boundary prefix. The IdP is deliberately not a policy
 engine: pull the user list via `/api/svc/me/users`, keep grants fresh, and
 apply local rules in your own environment. Trusted clients can also write
-grants for their namespace over REST; the catalog is published over the
-RabbitMQ broker; revocations arrive as broker events for the deny-cache.
+grants and manage roles for their own namespace over REST; the catalog is
+published over the RabbitMQ broker; revocations arrive as broker events for
+the deny-cache.
 
 ## Cross-cutting rules (apply to every sub-skill)
 
@@ -83,3 +84,6 @@ RabbitMQ broker; revocations arrive as broker events for the deny-cache.
    the repo is the contract; the demo portals (`apps/hr-portal-next`,
    `apps/sales-portal`) are working reference implementations. Where a skill
    and docs/14 disagree, docs/14 wins.
+8. **Namespace membership gates login** — a user must hold your client's
+   serviceNamespace (assigned by an IdP admin) or the login page refuses
+   them; the client cannot grant memberships through `/svc/me`.

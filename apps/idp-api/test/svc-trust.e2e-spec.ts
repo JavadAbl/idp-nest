@@ -76,6 +76,12 @@ describe('Trusted clients + svc write API (e2e)', () => {
       .expect(200);
     expect(res.body.totalCount).toBeGreaterThan(0);
     expect(res.body.items.some((u: { username: string }) => u.username === 'svc-trust-user')).toBe(true);
+    const row = res.body.items.find((u: { username: string }) => u.username === 'svc-trust-user') as {
+      status: string;
+      adEnabled: boolean;
+    };
+    expect(row.status).toBe('active');
+    expect(row.adEnabled).toBe(true); // AD-disabled accounts are visible to clients
   });
 
   it('rejects the svc API with a wrong secret', async () => {

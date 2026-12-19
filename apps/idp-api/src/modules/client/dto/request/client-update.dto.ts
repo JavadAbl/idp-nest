@@ -22,6 +22,12 @@ export class ClientUpdateDto {
   @IsHttpUrlAllowingLocalhost({ each: true })
   postLogoutRedirectUris?: string[];
 
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(20)
+  @IsHttpUrlAllowingLocalhost({ each: true })
+  backchannelLogoutUris?: string[];
+
   /** Client is disabled when present (no active client disable column exists;
    *  rotating the secret is the practical kill-switch until then). */
   @IsOptional()

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api, type ClientSecretView, type OidcClientView, type ScopeView } from '../api/client.js';
+import { api, type ClientBrokerKeyView, type ClientSecretView, type OidcClientView, type ScopeView } from '../api/client.js';
 import { Alert, Box, Button, Checkbox, Chip, Divider, FormControlLabel, IconButton, Paper, Switch, TextField } from '@mui/material';
 import { useToast } from '../components/Toasts.js';
 import { PageHeader } from '../components/PageHeader.js';
@@ -25,15 +25,32 @@ export function ClientsPage() {
 
   // one-time secret reveal (create or rotate) — dismissed by the admin
   const [secret, setSecret] = useState<ClientSecretView | null>(null);
+  // one-time brokerKey reveal (rotate) — separate from the OIDC secret
+  const [brokerKey, setBrokerKey] = useState<ClientBrokerKeyView | null>(null);
 
   // create form
   const [showCreate, setShowCreate] = useState(false);
-  const [form, setForm] = useState({ clientId: '', clientName: '', serviceNamespace: '', redirectUris: '', scopeIds: [] as string[] });
+  const [form, setForm] = useState({
+    clientId: '',
+    clientName: '',
+    serviceNamespace: '',
+    redirectUris: '',
+    postLogoutRedirectUris: '',
+    backchannelLogoutUris: '',
+    scopeIds: [] as string[],
+  });
   const [formError, setFormError] = useState<string | null>(null);
 
   // edit drawer
   const [editing, setEditing] = useState<OidcClientView | null>(null);
-  const [editForm, setEditForm] = useState({ clientName: '', redirectUris: '', scopeIds: [] as string[], trusted: false });
+  const [editForm, setEditForm] = useState({
+    clientName: '',
+    redirectUris: '',
+    postLogoutRedirectUris: '',
+    backchannelLogoutUris: '',
+    scopeIds: [] as string[],
+    trusted: false,
+  });
   const [editError, setEditError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -57,6 +74,13 @@ export function ClientsPage() {
     return bad ? null : uris;
   }
 
+  /** Optional URI list: empty text means "no URIs" (valid); a bad line is null. */
+  function parseOptionalUris(raw: string): string[] | null {
+    const uris = raw.split('\n').map((u) => u.trim()).filter(Boolean);
+    const bad = uris.find((u) => !/^https?:\/\//.test(u));
+    return bad ? null : uris;
+  }
+
   async function createClient() {
     setFormError(null);
     const clientId = form.clientId.trim();
@@ -65,6 +89,10 @@ export function ClientsPage() {
     if (!form.serviceNamespace.trim()) { setFormError('service namespace is required (e.g. inventory)'); return; }
     const uris = parseUris(form.redirectUris);
     if (!uris) { setFormError('redirect URIs: one absolute http(s) URL per line'); return; }
+    const postLogout = parseOptionalUris(form.postLogoutRedirectUris);
+    if (!postLogout) { setFormError('post-logout redirect URIs: one absolute http(s) URL per line'); return; }
+    const backchannel = parseOptionalUris(form.backchannelLogoutUris);
+    if (!backchannel) { setFormError('backchannel logout URIs: one absolute http(s) URL per line'); return; }
 
     setBusy(true);
     try {
@@ -73,11 +101,13 @@ export function ClientsPage() {
         clientName: form.clientName.trim(),
         serviceNamespace: form.serviceNamespace.trim(),
         redirectUris: uris,
+        ...(postLogout.length > 0 ? { postLogoutRedirectUris: postLogout } : {}),
+        ...(backchannel.length > 0 ? { backchannelLogoutUris: backchannel } : {}),
         ...(form.scopeIds.length > 0 ? { scopeIds: form.scopeIds } : {}),
       });
-      setSecret(created); // one-time reveal
+      setSecret(created); // one-time reveal (secret + brokerKey)
       toast(`client '${created.clientId}' registered — copy the secret now, it won't be shown again`, 'ok');
-      setForm({ clientId: '', clientName: '', serviceNamespace: '', redirectUris: '', scopeIds: [] });
+      setForm({ clientId: '', clientName: '', serviceNamespace: '', redirectUris: '', postLogoutRedirectUris: '', backchannelLogoutUris: '', scopeIds: [] });
       setShowCreate(false);
       await load();
     } catch (err) {
@@ -101,10 +131,31 @@ export function ClientsPage() {
     }
   }
 
+  async function rotateBrokerKey(id: string, clientId: string) {
+    if (!window.confirm(`Rotate the broker key for '${clientId}'? The old key stops verifying immediately.`)) return;
+    setBusy(true);
+    try {
+      const rotated = await api.rotateBrokerKey(id);
+      setBrokerKey(rotated);
+      toast(`broker key rotated for '${clientId}' — copy the new key now`, 'ok');
+    } catch (err) {
+      toast((err as Error).message, 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function openEdit(c: OidcClientView) {
     setEditing(c);
     setEditError(null);
-    setEditForm({ clientName: c.clientName, redirectUris: c.redirectUris.join('\n'), scopeIds: [...c.scopeIds], trusted: c.trusted });
+    setEditForm({
+      clientName: c.clientName,
+      redirectUris: c.redirectUris.join('\n'),
+      postLogoutRedirectUris: c.postLogoutRedirectUris.join('\n'),
+      backchannelLogoutUris: c.backchannelLogoutUris.join('\n'),
+      scopeIds: [...c.scopeIds],
+      trusted: c.trusted,
+    });
   }
 
   async function saveEdit() {
@@ -112,11 +163,17 @@ export function ClientsPage() {
     setEditError(null);
     const uris = parseUris(editForm.redirectUris);
     if (!uris) { setEditError('redirect URIs: one absolute http(s) URL per line'); return; }
+    const postLogout = parseOptionalUris(editForm.postLogoutRedirectUris);
+    if (!postLogout) { setEditError('post-logout redirect URIs: one absolute http(s) URL per line'); return; }
+    const backchannel = parseOptionalUris(editForm.backchannelLogoutUris);
+    if (!backchannel) { setEditError('backchannel logout URIs: one absolute http(s) URL per line'); return; }
     setBusy(true);
     try {
       await api.updateClient(editing.id, {
         clientName: editForm.clientName.trim(),
         redirectUris: uris,
+        postLogoutRedirectUris: postLogout,
+        backchannelLogoutUris: backchannel,
         scopeIds: editForm.scopeIds, // [] clears all — own namespace only
         trusted: editForm.trusted, // flips the /svc claims-write gate
       });
@@ -218,7 +275,8 @@ export function ClientsPage() {
       cell: (c) => (
         <div className="flex justify-end gap-1">
           <Button variant="text" size="small" onClick={() => openEdit(c)}>edit</Button>
-          <Button variant="text" color="error" size="small" disabled={busy} onClick={() => void rotate(c.id, c.clientId)}>rotate secret</Button>
+          <Button variant="text" size="small" disabled={busy} onClick={() => void rotate(c.id, c.clientId)}>rotate secret</Button>
+          <Button variant="text" size="small" disabled={busy} onClick={() => void rotateBrokerKey(c.id, c.clientId)}>rotate broker key</Button>
         </div>
       ),
       className: 'text-right',
@@ -249,6 +307,33 @@ export function ClientsPage() {
             <div className="flex flex-wrap items-center gap-2">
               <code className="secret">{secret.clientSecret}</code>
               <Button variant="contained" size="small" onClick={() => void copySecret(secret.clientSecret)}>Copy</Button>
+            </div>
+            {secret.brokerKey && (
+              <>
+                <p className="hint">brokerKey — HMAC key for signing broker events (also shown once)</p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <code className="secret">{secret.brokerKey}</code>
+                  <Button variant="contained" size="small" onClick={() => void copySecret(secret.brokerKey!)}>Copy</Button>
+                </div>
+              </>
+            )}
+          </Box>
+        </Alert>
+      )}
+
+      {brokerKey && (
+        <Alert severity="warning" role="alertdialog" aria-label="broker key" icon={false} sx={{ alignItems: 'flex-start' }}>
+          <Box className="flex w-full flex-col gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="font-semibold">
+                Broker key for <code className="kbd kbd-sm">{brokerKey.clientId}</code>
+              </h3>
+              <Button variant="text" size="small" onClick={() => setBrokerKey(null)}>dismiss</Button>
+            </div>
+            <p className="hint">shown once — copy it now; the IdP will never return it again</p>
+            <div className="flex flex-wrap items-center gap-2">
+              <code className="secret">{brokerKey.brokerKey}</code>
+              <Button variant="contained" size="small" onClick={() => void copySecret(brokerKey.brokerKey)}>Copy</Button>
             </div>
           </Box>
         </Alert>
@@ -309,6 +394,30 @@ export function ClientsPage() {
             placeholder="http://localhost:5000/callback"
             slotProps={{ input: { autoComplete: 'off' } }}
             helperText="exact-match only — the callback(s) the service registered"
+          />
+
+          <TextField
+            label="Post-logout redirect URIs (one per line)"
+            size="small"
+            multiline
+            minRows={2}
+            value={form.postLogoutRedirectUris}
+            onChange={(e) => setForm({ ...form, postLogoutRedirectUris: e.target.value })}
+            placeholder="http://localhost:5000/"
+            slotProps={{ input: { autoComplete: 'off' } }}
+            helperText="optional — where the browser lands after RP-initiated logout (must match exactly)"
+          />
+
+          <TextField
+            label="Backchannel logout URIs (one per line)"
+            size="small"
+            multiline
+            minRows={2}
+            value={form.backchannelLogoutUris}
+            onChange={(e) => setForm({ ...form, backchannelLogoutUris: e.target.value })}
+            placeholder="http://localhost:5000/oidc/backchannel-logout"
+            slotProps={{ input: { autoComplete: 'off' } }}
+            helperText="optional — the IdP POSTs a signed logout_token here when a session dies"
           />
 
             <div className="field">
@@ -379,6 +488,26 @@ export function ClientsPage() {
             value={editForm.redirectUris}
             onChange={(e) => setEditForm({ ...editForm, redirectUris: e.target.value })}
             helperText="one absolute http(s) URL per line — the flow rejects anything else"
+          />
+
+          <TextField
+            label="Post-logout redirect URIs (one per line)"
+            size="small"
+            multiline
+            minRows={2}
+            value={editForm.postLogoutRedirectUris}
+            onChange={(e) => setEditForm({ ...editForm, postLogoutRedirectUris: e.target.value })}
+            helperText="optional — registered targets for RP-initiated logout"
+          />
+
+          <TextField
+            label="Backchannel logout URIs (one per line)"
+            size="small"
+            multiline
+            minRows={2}
+            value={editForm.backchannelLogoutUris}
+            onChange={(e) => setEditForm({ ...editForm, backchannelLogoutUris: e.target.value })}
+            helperText="optional — the IdP POSTs logout_token here when a session dies"
           />
 
           <Divider />

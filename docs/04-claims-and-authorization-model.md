@@ -94,6 +94,15 @@ Rules:
   role:<name>` / provenance `role`, so curated collections are visually
   distinct from per-user grants. Unassigning a role (or deleting it) drops
   its keys but never touches the user's direct grants.
+- **Namespace-scoped client management** — a **trusted** client may manage
+  roles over `/svc/me/roles` for its OWN namespace only: list/create/edit/
+  delete and assign/unassign to its related users. The namespace is derived
+  from the authenticated client row; foreign claim keys are 400, foreign
+  role ids are 404 (no existence oracle), and role writes are gated on
+  `OidcClient.trusted` (untrusted → 403). Assignment still requires the
+  target user to hold the role's namespace, and non-related/unknown user
+  ids share one skip reason. Admin console `/api/roles` remains the
+  cross-namespace surface.
 
 ## What goes in the JWT — raw grants, not expanded actions
 

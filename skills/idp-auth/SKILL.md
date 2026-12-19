@@ -15,11 +15,31 @@ An IdP admin registers the client first. The client supplies: `clientId`,
 `clientName`, `redirectUris` (exact match, no wildcards), optional
 `postLogoutRedirectUris`, `serviceNamespace` (fixed forever, one per client),
 optional `backchannelLogoutUris`. Issued in return: `clientSecret` (token
-endpoint auth), `brokerKey` (HMAC for broker events, only if broker is used),
-and the JWKS URL.
+endpoint auth), `brokerKey` (HMAC for broker events, only if broker is used;
+generated at registration and returned once, rotatable via the admin console
+or `POST /api/Clients/:id/rotate-broker-key`), and the JWKS URL.
 
 `serviceNamespace` is fixed at registration and claims are always qualified
 with it server-side — the client never sends it.
+
+## Login prerequisites (what can reject a valid user)
+
+- **Namespace membership** — a user must hold your `serviceNamespace` to
+  complete a login for your client. The IdP login page refuses a user who
+  lacks it (credentials valid, still no session); the check runs on both
+  the password submit and the silent-SSO path. Removing the membership
+  therefore locks out future logins immediately. Membership is assigned by
+  an admin in the console (or an AD group-rule sync) — the client cannot
+  set it via `/svc/me`. For a returning user, a membership removed between
+  interactions also blocks the silent SSO path.
+- **Forced first-login password change** — a local (non-AD) account created
+  with `mustChangePw` renders an intermediate password-change step on the
+  same `/interaction/:uid` page before the provider completes the login.
+  This is not an error; let the browser follow the interaction redirect.
+  AD accounts skip this step.
+- **Throttling/lockout** — repeated failed passwords lock the
+  username@IP combination for a while; the login page shows a countdown
+  message. Do not implement blind login retries in a redirect loop.
 
 ## Discovery
 
@@ -178,9 +198,14 @@ Account switching: sign out at the IdP, then start a new authorization;
 `prompt=login` forces re-authentication without ending the session.
 
 **Back-channel logout** (optional, recommended): register a
-`backchannelLogoutUris`; the IdP POSTs `logout_token=<JWT>` (ES256,
-`{iss, aud: clientId, sid, sub, events: {backchannel-logout}}`) form-urlencoded
-— kill the local session and deny-cache the `sid` when it arrives.
+`backchannelLogoutUri` (admin console → Clients → Edit → Backchannel logout
+URIs) and the IdP POSTs `logout_token=<JWT>` (ES256, verified against
+`/oidc/jwks`; `{iss, aud: clientId, sub, sid, iat, jti, exp,
+events: {'http://schemas.openid.net/event/backchannel-logout': {}}}`)
+form-urlencoded at session death. Verify signature + `iss` + `aud` + `events`,
+dedupe by `jti`, then kill that `sid`'s local session and deny-cache it.
+Respond `2xx`; the IdP treats delivery as best-effort and audits failures.
+See docs/14 §1.8 for the full checklist.
 
 **No single-token revocation exists** (RFC 7009 disabled). "This user is
 signed out" = end-session or admin console action; sub-second revocation of
@@ -191,6 +216,8 @@ live access tokens is the broker's `iam.session.revoked` event
 
 | Symptom | Cause |
 | --- | --- |
+| Login page says the account has no access to this system | user does not hold the client's `serviceNamespace` (admin console → Users → namespaces) |
+| Login interrupted by a password-change form | local user with forced first-login password change — let the browser complete the interaction |
 | Token has no `claims[]` / guard authorizes nothing | `resource` missing on auth or token request |
 | No refresh token despite `offline_access` | `prompt=consent` missing |
 | `400 invalid_scope` on auth | claim-scope requested but not assigned to client |

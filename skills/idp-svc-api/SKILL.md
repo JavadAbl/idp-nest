@@ -1,6 +1,6 @@
 ---
 name: idp-svc-api
-description: The client service API of the internal IdP: /api/svc/me endpoints guarded by client HTTP Basic — list namespace users, read your approved claim catalog, read one user grants with provenance, and (trusted clients only) replace-exact grant writes. Sub-skill of idp-client; load it when pulling the user list for local rules or automating grants.
+description: The client service API of the internal IdP: /api/svc/me endpoints guarded by client HTTP Basic — list namespace users, read your approved claim catalog, read one user grants with provenance, and (trusted clients only) replace-exact grant writes plus namespace-scoped role CRUD and assignment. Sub-skill of idp-client; load it when pulling the user list for local rules or automating grants and roles.
 ---
 
 # Service API — `/svc/me`
@@ -17,7 +17,14 @@ Controller: `apps/idp-api/src/modules/svc/controllers/service-api.controller.ts`
 | GET | `/api/svc/me/users` | List namespace members (paginated) |
 | GET | `/api/svc/me/catalog` | Your approved claim catalog |
 | GET | `/api/svc/me/users/:userId/claims` | One user's grants (your namespace) |
+| GET | `/api/svc/me/users/:userId/roles` | One related user's roles (your namespace) |
+| GET | `/api/svc/me/roles` | Your namespace's roles |
 | POST | `/api/svc/me/users/:userId/claims` | **Trusted clients only**: replace-exact grant set |
+| POST | `/api/svc/me/roles` | **Trusted clients only**: create a role in your namespace |
+| PATCH | `/api/svc/me/roles/:roleId` | **Trusted clients only**: edit a role in your namespace |
+| DELETE | `/api/svc/me/roles/:roleId` | **Trusted clients only**: delete a role in your namespace |
+| POST | `/api/svc/me/roles/:roleId/assign` | **Trusted clients only**: assign a role to related users |
+| DELETE | `/api/svc/me/roles/:roleId/assign/:userId` | **Trusted clients only**: unassign one related user |
 
 ## GET /api/svc/me/users
 
@@ -25,12 +32,15 @@ Query: `page`, `pageSize` (≤ 100). Response:
 ```json
 { "totalCount": 42, "page": 1, "pageSize": 20,
   "items": [ { "id": "…", "username": "jdoe", "email": "jdoe@corp.local",
-              "displayName": "Jane Doe", "source": "ad", "status": "active", "memberSince": "…" } ] }
+              "displayName": "Jane Doe", "source": "ad", "status": "active",
+              "adEnabled": true, "memberSince": "…" } ] }
 ```
 This is the user list a client pulls to build its **local rules** (map to
 local roles, add constraints, store in its own DB). `status` reflects admin
-intent; an AD-disabled user additionally has `adEnabled=false` — treat both
-as "not allowed".
+intent; `adEnabled` reflects the last directory sync (`false` for an
+AD-disabled or vanished account). Treat a user as allowed only when
+`status === "active"` AND `adEnabled !== false` — the IdP login path
+refuses either failure.
 
 ## GET /api/svc/me/catalog
 
@@ -45,7 +55,8 @@ Response: `{ userId, username, displayName, status, claims: [{ claimKey,
 grantedBy, reason, createdAt }] }` — own-namespace claims only; role-sourced
 keys carry `grantedBy: "role:<name>"`. A non-member user returns **401** (no
 existence oracle). Use this for the exact grant state (provenance included)
-when building local rules, rather than parsing tokens.
+when building local rules, rather than parsing tokens. Note the response
+does not include `adEnabled`; take that from the user list.
 
 ## POST /api/svc/me/users/:userId/claims
 
@@ -65,3 +76,47 @@ Use this to automate onboarding (e.g. "every new `products/list` user also
 gets `products/view`") without console clicks. For ad-hoc grants the admin
 console remains the primary path; `iam.user.claims.granted` over the broker
 is **denied by policy**.
+
+## Roles (namespace-scoped)
+
+A role is a named, reusable collection of claims bound to a single namespace
+(docs/04). Trusted clients manage roles only inside their own namespace —
+the namespace is derived from the authenticated client row, never from
+request input.
+
+- `GET /api/svc/me/roles` — array of roles in your namespace:
+  `{ id, name, namespace, description, claims: string[], userCount,
+  createdAt, updatedAt }` (open to every registered client; other
+  namespaces are invisible).
+- `GET /api/svc/me/users/:userId/roles` — a related user's roles in your
+  namespace, each `{ id, name, namespace, claims: string[] }` (401 if the
+  user is not a member).
+- `POST /api/svc/me/roles` — body `{ "name", "claimKeys": [...], "description?" }`.
+  Every key must be in your namespace and the approved catalog; a foreign
+  key is 400. Namespace is derived from the keys, so it is always yours.
+  Returns `201` with the role view.
+- `PATCH /api/svc/me/roles/:roleId` — replace `claimKeys` / `name` /
+  `description`; the edit may not leave your namespace. Returns the role view.
+- `DELETE /api/svc/me/roles/:roleId` — holders lose its keys (cascade). `204`.
+- `POST /api/svc/me/roles/:roleId/assign` — body `{ "userIds": [...], "reason?" }`.
+  Response `{ assigned: number, assignedIds: string[], skipped: [{ userId,
+  reason }] }`. Per-user skips are reported, not thrown. Only related
+  (namespace-member) active users are eligible; non-related and unknown ids
+  get the same skip reason (`"user is not related to this service"`) — no
+  user-existence oracle.
+- `DELETE /api/svc/me/roles/:roleId/assign/:userId` — remove one related
+  user's assignment (404 for non-related users and non-holders). `204`.
+
+A role id outside your namespace is `404` on every role route (it does not
+exist for this client). Authorization failures: `401` missing/wrong Basic
+credentials or non-member user read; `403` untrusted write; `404` unknown or
+foreign role/user; `400` invalid key or body.
+
+Role writes carry provenance `svc:<clientId>` on the role's claim rows
+(`addedBy`) and assignment rows (`assignedBy`). A role id from another
+namespace is reported as 404 — it does not exist for this client. Removing
+a namespace membership still stops the role's keys from travelling at mint
+time; the assignment row is not deleted by the client surface.
+
+Admin-console role management (`/api/roles`, guarded by `idp.admin.claims`)
+is unchanged and spans all namespaces.

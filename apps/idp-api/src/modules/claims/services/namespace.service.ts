@@ -113,7 +113,7 @@ export class NamespaceService {
     namespace: string,
     page = 1,
     pageSize = 20,
-  ): Promise<{ items: Array<{ id: string; username: string; email: string | null; displayName: string | null; source: string; status: string; assignedAt: Date; assignedBy: string }>; totalCount: number }> {
+  ): Promise<{ items: Array<{ id: string; username: string; email: string | null; displayName: string | null; source: string; status: string; adEnabled: boolean; assignedAt: Date; assignedBy: string }>; totalCount: number }> {
     const where = { service: namespace };
     const [rows, totalCount] = await Promise.all([
       this.prisma.userNamespace.findMany({
@@ -124,7 +124,7 @@ export class NamespaceService {
         select: {
           createdAt: true,
           assignedBy: true,
-          user: { select: { id: true, username: true, email: true, displayName: true, source: true, status: true } },
+          user: { select: { id: true, username: true, email: true, displayName: true, source: true, status: true, adEnabled: true } },
         },
       }),
       this.prisma.userNamespace.count({ where }),

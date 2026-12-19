@@ -39,7 +39,10 @@ computing it). Canonical JSON: recursively sort object keys by UTF-16 code
 unit, no whitespace, arrays keep order — this is a spec, not whatever the
 language's default serializer produces. Signing key: your `brokerKey`
 (issued at registration). Verify inbound messages against the IdP's public
-key (`BROKER_IDP_KEY`).
+key (`BROKER_IDP_KEY`). Your `brokerKey` is generated at registration and
+returned once with the create response; rotate it via the admin console or
+`POST /api/Clients/:id/rotate-broker-key`. The IdP's `BROKER_IDP_KEY` is
+shared out of band by the IdP operator — there is no endpoint to fetch it.
 
 Conformance fixture (`brokerKey = "test-key"`):
 ```json

@@ -1,7 +1,7 @@
 import { Controller, Get, Post, Patch, Body, Param, HttpCode, HttpStatus, UseGuards } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiCreatedResponse, ApiOkResponse } from '@nestjs/swagger';
 import { plainToInstance } from 'class-transformer';
-import { ClientDto, ClientSecretDto } from '../dto/response/client.dto.js';
+import { ClientDto, ClientSecretDto, ClientBrokerKeyDto } from '../dto/response/client.dto.js';
 import { ClientCreateDto } from '../dto/request/client-create.dto.js';
 import { ClientUpdateDto } from '../dto/request/client-update.dto.js';
 import { ClientsService } from '../services/client.service.js';
@@ -35,6 +35,7 @@ export class ClientController {
           scopeNames: c.scopes.map((s) => s.scope.name),
           redirectUris: JSON.parse(c.redirectUris),
           postLogoutRedirectUris: JSON.parse(c.postLogoutRedirectUris),
+          backchannelLogoutUris: JSON.parse(c.backchannelLogoutUris),
         },
         { excludeExtraneousValues: true },
       ),
@@ -43,12 +44,17 @@ export class ClientController {
 
   @Post()
   @HttpCode(HttpStatus.CREATED)
-  @ApiOperation({ summary: 'Register an OIDC client (admin) — secret returned once' })
-  @ApiCreatedResponse({ description: 'Client created; clientSecret shown exactly once', type: ClientSecretDto })
+  @ApiOperation({ summary: 'Register an OIDC client (admin) — secret and brokerKey returned once' })
+  @ApiCreatedResponse({ description: 'Client created; clientSecret and brokerKey shown exactly once', type: ClientSecretDto })
   async clientCreate(@Body() payload: ClientCreateDto) {
     const client = await this.clientsService.clientCreate(payload);
-    // the ONLY response that carries the secret
-    return plainToInstance(ClientSecretDto, { id: client.id, clientId: client.clientId, clientSecret: client.clientSecret });
+    // the ONLY response that carries the secret (and the initial brokerKey)
+    return plainToInstance(ClientSecretDto, {
+      id: client.id,
+      clientId: client.clientId,
+      clientSecret: client.clientSecret,
+      brokerKey: client.brokerKey ?? undefined,
+    });
   }
 
   @Post(':id/rotate-secret')
@@ -57,6 +63,18 @@ export class ClientController {
   async clientRotateSecret(@Param('id') id: string) {
     const client = await this.clientsService.clientRotateSecret(id);
     return plainToInstance(ClientSecretDto, { id: client.id, clientId: client.clientId, clientSecret: client.clientSecret });
+  }
+
+  @Post(':id/rotate-broker-key')
+  @ApiOperation({ summary: 'Rotate a client broker HMAC key (admin) — new key returned once' })
+  @ApiOkResponse({ description: 'New brokerKey shown exactly once', type: ClientBrokerKeyDto })
+  async clientRotateBrokerKey(@Param('id') id: string) {
+    const client = await this.clientsService.clientRotateBrokerKey(id);
+    return plainToInstance(ClientBrokerKeyDto, {
+      id: client.id,
+      clientId: client.clientId,
+      brokerKey: client.brokerKey,
+    });
   }
 
   @Patch(':id')

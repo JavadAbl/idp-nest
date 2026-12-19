@@ -11,14 +11,23 @@ export abstract class ClientsServiceContract {
     serviceNamespace: string;
     redirectUris: string[];
     postLogoutRedirectUris?: string[];
+    backchannelLogoutUris?: string[];
   }): Promise<OidcClient>;
 
   /** Rotate the client secret; new secret returned ONCE. */
   abstract clientRotateSecret(id: string): Promise<OidcClient>;
 
-  /** Update editable fields (name, redirect URIs, post-logout URIs). */
+  /** Rotate the per-client broker HMAC key; new key returned ONCE. */
+  abstract clientRotateBrokerKey(id: string): Promise<OidcClient>;
+
+  /** Update editable fields (name, redirect URIs, post-logout URIs, backchannel URIs). */
   abstract clientUpdate(
     id: string,
-    payload: { clientName?: string; redirectUris?: string[]; postLogoutRedirectUris?: string[] },
+    payload: {
+      clientName?: string;
+      redirectUris?: string[];
+      postLogoutRedirectUris?: string[];
+      backchannelLogoutUris?: string[];
+    },
   ): Promise<OidcClient>;
 }

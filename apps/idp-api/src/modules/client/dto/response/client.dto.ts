@@ -29,6 +29,9 @@ export class ClientDto {
   postLogoutRedirectUris: string[];
 
   @Expose()
+  backchannelLogoutUris: string[];
+
+  @Expose()
   serviceNamespace: string;
 
   /** Console-granted trust (docs/06): a trusted client may set its related
@@ -58,4 +61,22 @@ export class ClientSecretDto {
 
   @Expose()
   clientSecret: string;
+
+  /** Present on CREATE only: the generated per-client HMAC key for signing
+   *  broker events. Rotating it is a separate endpoint because it has a
+   *  different lifecycle than the OIDC client secret. */
+  @Expose()
+  brokerKey?: string;
+}
+
+/** Rotate-broker-key response: new brokerKey shown exactly once. */
+export class ClientBrokerKeyDto {
+  @Expose()
+  id: string;
+
+  @Expose()
+  clientId: string;
+
+  @Expose()
+  brokerKey: string;
 }

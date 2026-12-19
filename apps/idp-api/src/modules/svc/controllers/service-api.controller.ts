@@ -1,11 +1,13 @@
 import {
   Body,
   Controller,
+  Delete,
   ForbiddenException,
   Get,
   HttpCode,
   HttpStatus,
   Param,
+  Patch,
   Post,
   Query,
   Req,
@@ -17,6 +19,7 @@ import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.js';
 import { ClaimsServiceContract } from '#modules/claims/contracts/claims-service.contract.js';
 import { NamespaceService } from '#modules/claims/services/namespace.service.js';
+import { RoleService } from '#modules/claims/services/role.service.js';
 import { ServiceAuthGuard } from '#common/guards/service-auth.guard.js';
 import { mapSvcErrors } from './svc-errors.js';
 
@@ -31,15 +34,21 @@ import { mapSvcErrors } from './svc-errors.js';
  *   GET  /svc/me/users                -> related users (members of my namespace)
  *   GET  /svc/me/catalog              -> my catalog claims (my namespace only)
  *   GET  /svc/me/users/:userId/claims -> a related user's claims (mine only)
+ *   GET  /svc/me/users/:userId/roles  -> a related user's roles in my namespace
+ *   GET  /svc/me/roles                -> my namespace's roles
  *
  * WRITE — TRUSTED clients only (docs/06):
- *   POST /svc/me/users/:userId/claims -> replace-exact set of the user's
- *                                       claims in MY namespace. Trust is a
- *                                       console decision; a client can never
- *                                       grant it to itself. Namespace
- *                                       memberships remain console-only —
- *                                       there is deliberately no write route
- *                                       for them here.
+ *   POST   /svc/me/users/:userId/claims    -> replace-exact set of the user's
+ *                                             claims in MY namespace.
+ *   POST   /svc/me/roles                   -> create a role in MY namespace
+ *   PATCH  /svc/me/roles/:roleId           -> edit a role in MY namespace
+ *   DELETE /svc/me/roles/:roleId           -> delete a role in MY namespace
+ *   POST   /svc/me/roles/:roleId/assign    -> assign it to related users
+ *   DELETE /svc/me/roles/:roleId/assign/:userId -> unassign one related user
+ *
+ * Trust is a console decision; a client can never grant it to itself.
+ * Namespace memberships remain console-only — there is deliberately no write
+ * route for them here.
  */
 @ApiTags('svc')
 @UseGuards(ServiceAuthGuard)
@@ -49,6 +58,7 @@ export class ServiceApiController {
     private readonly prisma: PrismaProvider,
     private readonly namespaces: NamespaceService,
     private readonly claimsService: ClaimsServiceContract,
+    private readonly roles: RoleService,
   ) {}
 
   // -- my related users (READ) ------------------------------------
@@ -74,6 +84,7 @@ export class ServiceApiController {
         displayName: u.displayName,
         source: u.source,
         status: u.status,
+        adEnabled: u.adEnabled,
         memberSince: u.assignedAt,
       })),
     };
@@ -179,6 +190,115 @@ export class ServiceApiController {
       throw new UnauthorizedException('user is not related to this service');
     }
     return true;
+  }
+
+  // -- my roles (READ) --------------------------------------------
+
+  @Get('roles')
+  @ApiOperation({ summary: "This client's roles (its namespace only)" })
+  async myRoles(@Req() req: SvcRequest) {
+    return mapSvcErrors(() => this.roles.listRolesInNamespace(req.service!.serviceNamespace));
+  }
+
+  @Get('users/:userId/roles')
+  @ApiOperation({ summary: "A related user's roles in my namespace" })
+  async userRoles(@Req() req: SvcRequest, @Param('userId') userId: string) {
+    await this.assertRelated(req, userId);
+    return mapSvcErrors(() => this.roles.rolesForUserInNamespace(req.service!.serviceNamespace, userId));
+  }
+
+  // -- my roles (WRITE — trusted only) ----------------------------
+
+  private assertTrusted(req: SvcRequest): void {
+    if (!req.service!.trusted) {
+      throw new ForbiddenException('this service is not trusted — ask an admin to mark it trusted in the console');
+    }
+  }
+
+  @Post('roles')
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({
+    summary: 'TRUSTED clients only: create a role in my namespace',
+    description:
+      'Body: { name, claimKeys, description? } — every claim key must belong to this client\u2019s namespace and be in the approved catalog. ' +
+      '403 when the client is not trusted.',
+  })
+  async createRole(
+    @Req() req: SvcRequest,
+    @Body() body: { name?: string; claimKeys?: string[]; description?: string },
+  ) {
+    this.assertTrusted(req);
+    return mapSvcErrors(() =>
+      this.roles.createRoleInNamespace(
+        req.service!.serviceNamespace,
+        body?.name ?? '',
+        body?.claimKeys ?? [],
+        `svc:${req.service!.clientId}`,
+        body?.description?.trim() || undefined,
+      ),
+    );
+  }
+
+  @Patch('roles/:roleId')
+  @ApiOperation({ summary: 'TRUSTED clients only: edit a role in my namespace' })
+  async updateRole(
+    @Req() req: SvcRequest,
+    @Param('roleId') roleId: string,
+    @Body() body: { name?: string; description?: string | null; claimKeys?: string[] },
+  ) {
+    this.assertTrusted(req);
+    return mapSvcErrors(() =>
+      this.roles.updateRoleInNamespace(
+        req.service!.serviceNamespace,
+        roleId,
+        body ?? {},
+        `svc:${req.service!.clientId}`,
+      ),
+    );
+  }
+
+  @Delete('roles/:roleId')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({ summary: 'TRUSTED clients only: delete a role in my namespace' })
+  async deleteRole(@Req() req: SvcRequest, @Param('roleId') roleId: string) {
+    this.assertTrusted(req);
+    return mapSvcErrors(() => this.roles.deleteRoleInNamespace(req.service!.serviceNamespace, roleId));
+  }
+
+  @Post('roles/:roleId/assign')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'TRUSTED clients only: assign a role in my namespace to related users',
+    description:
+      'Body: { userIds: string[], reason? }. Per-user skips are reported, not thrown; non-members get the same skip reason as unknown ids (no user-existence oracle).',
+  })
+  async assignRole(
+    @Req() req: SvcRequest,
+    @Param('roleId') roleId: string,
+    @Body() body: { userIds?: string[]; reason?: string },
+  ) {
+    this.assertTrusted(req);
+    return mapSvcErrors(() =>
+      this.roles.assignRoleInNamespace(
+        req.service!.serviceNamespace,
+        roleId,
+        body?.userIds ?? [],
+        `svc:${req.service!.clientId}`,
+        body?.reason ?? 'trusted service write',
+      ),
+    );
+  }
+
+  @Delete('roles/:roleId/assign/:userId')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({ summary: "TRUSTED clients only: remove one related user's assignment" })
+  async unassignRole(
+    @Req() req: SvcRequest,
+    @Param('roleId') roleId: string,
+    @Param('userId') userId: string,
+  ) {
+    this.assertTrusted(req);
+    return mapSvcErrors(() => this.roles.unassignRoleInNamespace(req.service!.serviceNamespace, roleId, userId));
   }
 }
 

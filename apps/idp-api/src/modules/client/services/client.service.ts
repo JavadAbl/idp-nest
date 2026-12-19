@@ -47,6 +47,7 @@ export class ClientsService {
     serviceNamespace: string;
     redirectUris: string[];
     postLogoutRedirectUris?: string[];
+    backchannelLogoutUris?: string[];
     scopeIds?: string[];
   }) {
     await this.assertScopesExist(payload.scopeIds);
@@ -62,8 +63,12 @@ export class ClientsService {
         clientId: payload.clientId,
         clientName: payload.clientName,
         clientSecret: this.generateSecret(),
+        // Generated at registration so the broker integration works without
+        // a manual DB edit; returned exactly once (ClientSecretDto.brokerKey).
+        brokerKey: this.generateSecret(),
         redirectUris: JSON.stringify(payload.redirectUris),
         postLogoutRedirectUris: JSON.stringify(payload.postLogoutRedirectUris ?? []),
+        backchannelLogoutUris: JSON.stringify(payload.backchannelLogoutUris ?? []),
         serviceNamespace: payload.serviceNamespace,
         ...(payload.scopeIds && {
           scopes: { create: [...new Set(payload.scopeIds)].map((scopeId) => ({ scopeId })) },
@@ -81,12 +86,23 @@ export class ClientsService {
     });
   }
 
+  /** Rotate the per-client broker HMAC key; new key shown exactly once. */
+  async clientRotateBrokerKey(id: string) {
+    const client = await this.clientRep.findUnique({ where: { id } });
+    if (!client) throw new NotFoundException(`client ${id} not found`);
+    return this.clientRep.update({
+      where: { id },
+      data: { brokerKey: this.generateSecret() },
+    });
+  }
+
   async clientUpdate(
     id: string,
     payload: {
       clientName?: string;
       redirectUris?: string[];
       postLogoutRedirectUris?: string[];
+      backchannelLogoutUris?: string[];
       scopeIds?: string[];
       trusted?: boolean;
     },
@@ -101,6 +117,9 @@ export class ClientsService {
         ...(payload.redirectUris && { redirectUris: JSON.stringify(payload.redirectUris) }),
         ...(payload.postLogoutRedirectUris && {
           postLogoutRedirectUris: JSON.stringify(payload.postLogoutRedirectUris),
+        }),
+        ...(payload.backchannelLogoutUris && {
+          backchannelLogoutUris: JSON.stringify(payload.backchannelLogoutUris),
         }),
         // scopeIds, when present, REPLACES the whole assignment set ([] clears
         // all — absent leaves unchanged)

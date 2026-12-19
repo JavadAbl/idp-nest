@@ -11,9 +11,12 @@ Two independent integrations. Do them in this order:
 | --- | --- | --- | --- |
 | 1 | **OIDC login + token validation** | Authenticating users | [§1](#1-oidc-integration) |
 | 2 | **Claims broker (RabbitMQ)** | Publishing your claim catalog, receiving revocations | [§2](#2-claims-broker) |
+| 3 | **Service API (`/svc/me`)** | Listing users, reading/editing claims, managing roles | [§3](#3-service-api-svcme) |
 
 A service with only #1 works. It just won't appear in the admin console's
 catalog, and it won't learn about revocations until access tokens expire.
+The Service API is optional; a trusted client uses it to automate grants and
+roles without console clicks.
 
 ---
 
@@ -29,16 +32,24 @@ supply, and will be issued:
 | `redirectUris` | `https://inventory.corp.local/oidc/callback` | **Exact match** — no wildcards, no prefix matching. |
 | `postLogoutRedirectUris` | `https://inventory.corp.local/` | Optional. |
 | `serviceNamespace` | `inventory` | Your claims namespace. One per client, unique. |
-| `backchannelLogoutUris` | `https://inventory.corp.local/oidc/backchannel-logout` | Optional but recommended ([§1.6](#16-back-channel-logout)). |
+| `backchannelLogoutUris` | `https://inventory.corp.local/oidc/backchannel-logout` | Optional but recommended ([§1.8](#18-back-channel-logout)). |
 
 | You are issued | Use |
 | --- | --- |
-| `clientSecret` | Token endpoint auth. Treat as a secret. |
-| `brokerKey` | HMAC key for signing broker events ([§2.2](#22-signing)). Only if you use the broker. |
+| `clientSecret` | Token endpoint auth. Treat as a secret. Returned once on registration; rotate via the admin console or `POST /api/Clients/:id/rotate-secret`. |
+| `brokerKey` | HMAC key for signing broker events ([§2.2](#22-signing)). Only if you use the broker. Generated at registration and returned once with the create response; rotate via the admin console or `POST /api/Clients/:id/rotate-broker-key`. |
 | IdP public JWKS | `https://sso.corp.local/oidc/jwks` |
 
 > `serviceNamespace` is fixed at registration. Claims are always qualified
 > with it server-side — **you never send it**. See [§2.4](#24-claim-namespaces).
+> An IdP admin also assigns **namespace memberships** to users; a user who
+> does not hold your `serviceNamespace` cannot complete a login for your
+> client (the IdP login page refuses them).
+
+> **Login prerequisites.** Besides credentials and namespace membership, a
+> local account the admin created with a forced password change gets an
+> intermediate password-change step at first login (the IdP renders it on the
+> same interaction page). AD accounts do not.
 
 ---
 
@@ -190,7 +201,7 @@ A signed JWT. Verify against `/oidc/jwks`. Validation checklist:
 | `aud` | `=== https://sso.corp.local/rs/<your-namespace>` |
 | `exp` / `nbf` | standard; 5 s clock skew is reasonable |
 | `sub` | the user's stable IdP id. **Key your local records on this.** |
-| `sid` | IdP session id — needed for the deny-cache ([§1.6](#16-back-channel-logout)) |
+| `sid` | IdP session id — needed for the deny-cache ([§1.8](#18-back-channel-logout)) |
 | `claims` | array of granted claims, see [§1.5](#15-claims-in-the-token) |
 
 Signature algorithm: **ES256** (default with the JWKS keyset). Resolve the
@@ -336,6 +347,50 @@ new authorization. `prompt=login` on an authorization request forces
 re-authentication without ending the session — useful when you want to switch
 accounts but the previous session should otherwise stay valid.
 
+### 1.8 Back-channel logout
+
+Optional but recommended. The IdP notifies your service server-side whenever
+the IdP session dies (RP-initiated logout, admin session revoke, user
+disable, or refresh-token replay). It **POSTs** a signed `logout_token` to
+every URI registered in your `backchannelLogoutUris` — no browser involved.
+
+Request: `POST <registered backchannelLogoutUri>`,
+`application/x-www-form-urlencoded`:
+
+```
+logout_token=<JWT>
+```
+
+`logout_token` is an **ES256** JWT signed with the same IdP keystore as
+access tokens — verify it against `/oidc/jwks` (same cached keyset, refresh
+by `kid`). Claims:
+
+| Claim | Value |
+| --- | --- |
+| `iss` | `https://sso.corp.local` (exact) |
+| `aud` | **your client_id** |
+| `sub` | the user's stable IdP id |
+| `sid` | the IdP session id that died — matches `sid` in the user's access tokens |
+| `iat` / `jti` / `exp` | issuance time, unique id, 2-minute expiry |
+| `events` | `{ "http://schemas.openid.net/event/backchannel-logout": {} }` |
+
+Validation checklist (OIDC Back-Channel Logout 1.0 §2.6):
+
+1. Verify the signature against `/oidc/jwks`; check `iss` and `aud` = your
+   `client_id`.
+2. Check `events` contains the backchannel-logout event URI.
+3. Check `iat` is recent and `jti` was not already processed (replay guard).
+4. Check `sid`: kill that session's local state (cookies / session store) and
+   add `sid` to your deny-cache.
+5. Respond `200` (any `2xx`). The IdP records delivery failures in its audit
+   trail and treats delivery as best-effort — it never retries or blocks the
+   revoke. A missed push is covered by the broker's `iam.session.revoked`
+   event and access-token expiry ([§2.3](#23-consuming-idp-events)).
+
+Login and logout tokens are distinct: if you cannot process the token, still
+return `200` only after you verified it; if verification fails, respond `400`
+and drop it.
+
 ---
 
 ## 2. Claims Broker
@@ -431,10 +486,13 @@ Two rules that cause the most integration bugs:
 2. **Key order inside `payload` matters** because it is sorted. Get the sort
    right or the signature won't verify.
 
-Your `brokerKey` is issued by the IdP ([§0](#0-registration)). The IdP's
-public key — used to verify messages **it** sends you — is a separate value
-(`BROKER_IDP_KEY` in the SDK's config). Both sides verify; neither trusts
-payload content over the signature.
+Your `brokerKey` is issued by the IdP ([§0](#0-registration)): generated at
+registration and returned once, rotatable via the admin console or
+`POST /api/Clients/:id/rotate-broker-key`. The IdP's own signing key — used
+to verify messages **it** sends you — is a separate shared secret
+(`BROKER_IDP_KEY` in the IdP's environment). The IdP operator provides it
+out of band; there is no endpoint to fetch it. Both sides verify; neither
+trusts payload content over the signature.
 
 ### 2.3 Consuming IdP events
 
@@ -503,12 +561,19 @@ still grant it in the console.
 ### 2.5 What you may not do
 
 `iam.user.claims.granted` is **denied by policy**. Services describe what
-claims *exist*; they never say who *holds* them. Grants are an admin action in
-the IdP console only.
+claims *exist*; they never say who *holds* them over the broker. Publishing a
+denied event is recorded as a rejected audit row and ignored.
 
-Publishing a denied event is recorded as a rejected audit row and ignored. If
-your integration design depends on granting claims programmatically, it is
-wrong — redesign it.
+Grants are made in one of three ways:
+
+- an **admin** in the IdP console;
+- an **AD group rule** applied at login;
+- a **trusted client** through the Service API's replace-exact write
+  ([§3.3](#33-trusted-writes-claims)) — trust is granted by an admin and
+  scoped to the client's own namespace and related users.
+
+If your integration design depends on granting claims over the broker, it is
+wrong — redesign it around the Service API or the console.
 
 ### 2.6 Failure semantics
 
@@ -521,7 +586,98 @@ wrong — redesign it.
 
 ---
 
-## 3. Deployment checklist
+## 3. Service API (`/svc/me`)
+
+REST surface for registered clients, authenticated with **HTTP Basic
+`clientId:clientSecret`** — the same pair as `client_secret_basic`, over TLS.
+The IdP resolves the client row and derives your **namespace** and **trusted**
+flag from it; nothing in the URL or body can widen them. A public Swagger of
+exactly this surface is served at `GET /docs`.
+
+Two capability tiers:
+
+- **reads** — open to every registered client, scoped to your namespace;
+- **writes** — **trusted clients only** (`OidcClient.trusted`, flipped by an
+  admin in the console; a client can never set it itself). Untrusted writes
+  return `403`. Namespace memberships themselves are console-only.
+
+### 3.1 Read endpoints
+
+| Method | Path | Returns |
+| --- | --- | --- |
+| `GET` | `/api/svc/me/users?page=&pageSize=` | Namespace members, paged (`pageSize` ≤ 100) |
+| `GET` | `/api/svc/me/catalog` | Your approved catalog entries (namespace-prefixed) |
+| `GET` | `/api/svc/me/users/:userId/claims` | A related user's claims in your namespace, with provenance |
+| `GET` | `/api/svc/me/roles` | Roles bound to your namespace |
+| `GET` | `/api/svc/me/users/:userId/roles` | A related user's roles in your namespace |
+
+`GET /api/svc/me/users` item shape:
+
+```json
+{
+  "id": "0c8f…", "username": "jdoe", "email": "jdoe@corp.local",
+  "displayName": "Jane Doe", "source": "ad",
+  "status": "active", "adEnabled": true, "memberSince": "2026-12-01T…"
+}
+```
+
+Treat a user as allowed only when `status === "active"` **and** `adEnabled`
+is not `false` — the IdP's login path refuses either failure. A non-member
+user id on any per-user read returns `401` (no existence oracle).
+
+`GET /api/svc/me/users/:userId/claims` returns
+`{ userId, username, displayName, status, claims: [{ claimKey, grantedBy,
+reason, createdAt }] }` — your namespace only. Role-sourced keys carry
+`grantedBy: "role:<name>"`.
+
+`GET /api/svc/me/roles` returns
+`[{ id, name, namespace, description, claims: string[], userCount, createdAt, updatedAt }]`.
+
+### 3.2 Role management (trusted clients)
+
+A role is a named collection of claim keys bound to a single namespace
+([docs/04](./04-claims-and-authorization-model.md)). A trusted client manages
+roles only in its own namespace; foreign claim keys are `400`, foreign role
+ids are `404` (they do not exist for this client).
+
+| Method | Path | Body / effect |
+| --- | --- | --- |
+| `POST` | `/api/svc/me/roles` | `{ name, claimKeys: string[], description? }` — every key must be your namespace + approved catalog. `201` |
+| `PATCH` | `/api/svc/me/roles/:roleId` | `{ name?, description? \| null, claimKeys? }` — replace; cannot leave your namespace |
+| `DELETE` | `/api/svc/me/roles/:roleId` | Delete; holders lose its keys (assignments cascade). `204` |
+| `POST` | `/api/svc/me/roles/:roleId/assign` | `{ userIds: string[], reason? }` → `{ assigned, assignedIds, skipped: [{ userId, reason }] }` |
+| `DELETE` | `/api/svc/me/roles/:roleId/assign/:userId` | Unassign one related user. `204` |
+
+Assignment is limited to related (namespace-member) active users. Non-related
+and unknown user ids receive the **same** skip reason (`"user is not related
+to this service"`), so the response cannot be used to probe outside your
+namespace. Provenance is recorded as `svc:<clientId>` on role claim rows
+(`addedBy`) and assignments (`assignedBy`).
+
+### 3.3 Trusted writes: claims
+
+`POST /api/svc/me/users/:userId/claims`, body `{ "claims": string[] }`.
+
+Semantics are **replace-exact**: the array becomes the user's complete direct
+grant set **within your namespace**; direct grants in other namespaces and
+all role-sourced keys are untouched. Response:
+`{ userId, added, removed, kept }`, provenance `svc:<clientId>`.
+
+Guardrails: own-namespace keys only, approved catalog leaves only, the target
+must hold the namespace membership and be `active` (otherwise `404`/`400`).
+
+### 3.4 Error summary
+
+| Status | Meaning |
+| --- | --- |
+| `401` | Missing/wrong Basic credentials; non-member user on a per-user read |
+| `403` | Write attempted by an untrusted client |
+| `404` | Unknown or foreign role id; non-member user target; non-holder unassign |
+| `400` | Invalid claim key, foreign namespace, key not in approved catalog, bad body |
+
+---
+
+## 4. Deployment checklist
 
 Before going live:
 
@@ -540,7 +696,8 @@ Before going live:
 - [ ] You do **not** call an RFC 7009 revocation endpoint (it is disabled).
 - [ ] Your broker queue is declared durable and bound to both IdP events.
 - [ ] Canonical JSON verified against a known-good signature (see below).
-- [ ] Back-channel logout endpoint implemented if the URI is registered.
+- [ ] Back-channel logout endpoint implemented if the URI is registered
+      ([§1.8](#18-back-channel-logout)).
 
 ### Verifying your JSON canonicalisation
 
@@ -577,7 +734,7 @@ the integration is correct.
 
 ---
 
-## 4. Working examples
+## 5. Working examples
 
 There is no client SDK to install. Two complete implementations ship in this
 repo as fixtures — read them for patterns:
@@ -589,7 +746,9 @@ repo as fixtures — read them for patterns:
 | §1.4.1 UserInfo | `src/oidc.ts` (`userinfo`) and `src/app/api/auth/userinfo/route.ts` — "fetch GET /oidc/me" on either portal's home page |
 | §1.6 refresh (and its serialization caveat) | `src/app/api/auth/refresh/route.ts` |
 | §1.6 deny-cache | not implemented in the demo portals — see §2.3 |
+| §1.8 back-channel logout | not implemented in the demo portals — IdP side is `backchannel-logout.service.ts` |
 | §2.4 catalog publish | `scripts/claims-sync.mjs`; the IdP side is `broker.contracts.ts` |
+| §3 Service API | `skills/idp-svc-api/SKILL.md`, public Swagger at `/docs` |
 
 These are **fixtures, not a library** — deliberately hand-rolled with plain
 `fetch` + `jose` so they exercise the same surface an external team does. Copy
@@ -597,6 +756,6 @@ the patterns, not the code: this document is authoritative, and where an
 example disagrees with it, the document is correct.
 
 For the signing half of the integration, use the fixture in
-[§3](#verifying-your-json-canonicalisation) rather than any implementation
+[§4](#verifying-your-json-canonicalisation) rather than any implementation
 here — it is derived from the IdP's own signer and is the only value both
 sides must agree on.

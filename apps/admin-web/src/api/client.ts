@@ -133,6 +133,7 @@ export interface OidcClientView {
   clientName: string;
   redirectUris: string[];
   postLogoutRedirectUris: string[];
+  backchannelLogoutUris: string[];
   serviceNamespace: string;
   /** Console-granted trust (docs/06): trusted clients may set their related
    *  users' claims directly through the /svc API. */
@@ -201,6 +202,14 @@ export interface ClientSecretView {
   id: string;
   clientId: string;
   clientSecret: string;
+  /** Present only on create: the generated HMAC key for broker events. */
+  brokerKey?: string;
+}
+
+export interface ClientBrokerKeyView {
+  id: string;
+  clientId: string;
+  brokerKey: string;
 }
 
 export interface SessionRow {
@@ -367,10 +376,11 @@ export const api = {
   // oidc clients (AdminGuard: idp.admin.clients) — the secret appears ONLY
   // in the create / rotate responses (GitHub-PAT style); list never has it
   clients: () => request<OidcClientView[]>('GET', '/Clients'),
-  createClient: (payload: { clientId: string; clientName: string; serviceNamespace: string; redirectUris: string[]; postLogoutRedirectUris?: string[]; scopeIds?: string[] }) =>
+  createClient: (payload: { clientId: string; clientName: string; serviceNamespace: string; redirectUris: string[]; postLogoutRedirectUris?: string[]; backchannelLogoutUris?: string[]; scopeIds?: string[] }) =>
     request<ClientSecretView>('POST', '/Clients', payload),
   rotateClientSecret: (id: string) => request<ClientSecretView>('POST', `/Clients/${id}/rotate-secret`),
-  updateClient: (id: string, payload: { clientName?: string; redirectUris?: string[]; postLogoutRedirectUris?: string[]; scopeIds?: string[]; trusted?: boolean }) =>
+  rotateBrokerKey: (id: string) => request<ClientBrokerKeyView>('POST', `/Clients/${id}/rotate-broker-key`),
+  updateClient: (id: string, payload: { clientName?: string; redirectUris?: string[]; postLogoutRedirectUris?: string[]; backchannelLogoutUris?: string[]; scopeIds?: string[]; trusted?: boolean }) =>
     request<void>('PATCH', `/Clients/${id}`, payload),
 
   // claim scopes (AdminGuard: idp.admin.clients) — a scope bundles service

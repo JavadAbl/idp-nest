@@ -116,6 +116,146 @@ export class RoleService {
     }));
   }
 
+  // ── namespace-scoped operations (/svc surface) ────────────
+  //
+  // A trusted client manages roles inside its OWN service namespace only.
+  // A role's namespace is derived from its claim keys (single-namespace
+  // rule above), so ownership is a comparison rather than a stored column.
+  // Cross-namespace ids are reported as not-found — a client must not even
+  // learn that a role in another namespace exists.
+
+  /** Roles whose derived namespace is `namespace`, newest name order. */
+  async listRolesInNamespace(namespace: string): Promise<RoleView[]> {
+    const roles = await this.listRoles();
+    return roles.filter((r) => r.namespace === namespace);
+  }
+
+  /** Create a role in `namespace`; every claim key must live there. */
+  async createRoleInNamespace(
+    namespace: string,
+    name: string,
+    claimKeys: string[],
+    by: string,
+    description?: string,
+  ): Promise<RoleView> {
+    if (!Array.isArray(claimKeys)) {
+      throw new ClaimValidationError('claimKeys must be an array of claim keys');
+    }
+    const claims = [...new Set(claimKeys.map((k) => (typeof k === 'string' ? k.trim() : '')).filter(Boolean))];
+    this.assertKeysInNamespace(namespace, claims);
+    return this.createRole(name, claims, by, description);
+  }
+
+  /** Edit a role in `namespace`; replacing its claim set may not leave it. */
+  async updateRoleInNamespace(
+    namespace: string,
+    id: string,
+    payload: { name?: string; description?: string | null; claimKeys?: string[] },
+    by: string,
+  ): Promise<RoleView> {
+    await this.assertRoleInNamespace(id, namespace);
+    if (payload.claimKeys !== undefined) {
+      if (!Array.isArray(payload.claimKeys)) {
+        throw new ClaimValidationError('claimKeys must be an array of claim keys');
+      }
+      const claims = [
+        ...new Set(payload.claimKeys.map((k) => (typeof k === 'string' ? k.trim() : '')).filter(Boolean)),
+      ];
+      this.assertKeysInNamespace(namespace, claims);
+    }
+    return this.updateRole(id, payload, by);
+  }
+
+  /** Delete a role in `namespace`; holders lose its keys (cascade). */
+  async deleteRoleInNamespace(namespace: string, id: string): Promise<void> {
+    await this.assertRoleInNamespace(id, namespace);
+    return this.deleteRole(id);
+  }
+
+  /** Assign a role in `namespace` to users; only members of that namespace
+   *  are eligible. Non-members and unknown ids get the SAME skip reason so
+   *  the client surface is not a user-existence oracle. */
+  async assignRoleInNamespace(
+    namespace: string,
+    roleId: string,
+    userIds: string[],
+    by: string,
+    reason?: string,
+  ): Promise<{ assigned: number; assignedIds: string[]; skipped: Array<{ userId: string; reason: string }> }> {
+    await this.assertRoleInNamespace(roleId, namespace);
+    if (!Array.isArray(userIds)) {
+      throw new ClaimValidationError('userIds must be an array of user ids');
+    }
+    const unique = [...new Set(userIds.filter((id) => typeof id === 'string' && id.trim()))];
+    if (unique.length === 0) throw new ClaimValidationError('userIds must not be empty');
+
+    const memberships = await this.prisma.userNamespace.findMany({
+      where: { userId: { in: unique }, service: namespace },
+      select: { userId: true },
+    });
+    const members = new Set(memberships.map((m) => m.userId));
+    const related = unique.filter((id) => members.has(id));
+    const skipped: Array<{ userId: string; reason: string }> = unique
+      .filter((id) => !members.has(id))
+      .map((userId) => ({ userId, reason: 'user is not related to this service' }));
+
+    if (related.length === 0) return { assigned: 0, assignedIds: [], skipped };
+    const result = await this.assignRole(roleId, related, by, reason);
+    return {
+      assigned: result.assigned,
+      assignedIds: result.assignedIds,
+      skipped: [...skipped, ...result.skipped],
+    };
+  }
+
+  /** Remove one user's assignment from a role in `namespace`. The user must
+   *  be related to the service — no existence oracle for outsiders. */
+  async unassignRoleInNamespace(namespace: string, roleId: string, userId: string): Promise<void> {
+    await this.assertRoleInNamespace(roleId, namespace);
+    const member = await this.prisma.userNamespace.findUnique({
+      where: { userId_service: { userId, service: namespace } },
+      select: { userId: true },
+    });
+    if (!member) {
+      throw new ClaimNotFoundError(`user '${userId}' is not related to this service (no '${namespace}' membership)`);
+    }
+    return this.unassignRole(roleId, userId);
+  }
+
+  /** The roles a user holds that belong to `namespace` (svc user view). */
+  async rolesForUserInNamespace(
+    namespace: string,
+    userId: string,
+  ): Promise<Array<{ id: string; name: string; namespace: string; claims: string[] }>> {
+    const roles = await this.rolesForUser(userId);
+    return roles.filter((r) => r.namespace === namespace);
+  }
+
+  private assertKeysInNamespace(namespace: string, claimKeys: string[]): void {
+    const foreign = claimKeys.filter((k) => k.split('.')[0] !== namespace);
+    if (foreign.length > 0) {
+      throw new ClaimValidationError(
+        `claims outside the '${namespace}' namespace are not settable by this service: ${foreign.join(', ')}`,
+      );
+    }
+  }
+
+  private async assertRoleInNamespace(id: string, namespace: string): Promise<void> {
+    const role = await this.prisma.role.findUnique({
+      where: { id },
+      include: { claims: { select: { claimKey: true } } },
+    });
+    // Empty-claim roles cannot be created through either surface; treat a
+    // malformed row as not-in-namespace rather than crashing the comparison.
+    if (!role || role.claims.length === 0) {
+      throw new ClaimNotFoundError(`role '${id}' not found in the '${namespace}' namespace`);
+    }
+    const roleNamespace = namespaceOf(role.claims.map((c) => c.claimKey));
+    if (roleNamespace !== namespace) {
+      throw new ClaimNotFoundError(`role '${id}' not found in the '${namespace}' namespace`);
+    }
+  }
+
   // ── role CRUD ─────────────────────────────────────────────
 
   async createRole(

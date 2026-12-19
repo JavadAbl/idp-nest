@@ -6,6 +6,7 @@ const apiMock = vi.hoisted(() => ({
   clients: vi.fn(),
   createClient: vi.fn(),
   rotateClientSecret: vi.fn(),
+  rotateBrokerKey: vi.fn(),
   updateClient: vi.fn(),
   scopes: vi.fn(),
 }));
@@ -21,6 +22,7 @@ const CLIENT: OidcClientView = {
   clientName: 'HR Portal',
   redirectUris: ['http://localhost:4100/callback'],
   postLogoutRedirectUris: [],
+  backchannelLogoutUris: [],
   serviceNamespace: 'hr',
   trusted: false,
   scopeIds: ['scope-1'],
@@ -200,6 +202,8 @@ describe('ClientsPage', () => {
       expect(apiMock.updateClient).toHaveBeenCalledWith('client-1', {
         clientName: 'HR Portal v2',
         redirectUris: ['http://localhost:4100/callback', 'http://localhost:4101/callback'],
+        postLogoutRedirectUris: [],
+        backchannelLogoutUris: [],
         scopeIds: ['scope-1', 'scope-2'],
         trusted: false, // untouched toggle travels as-is (fixture trusted: false)
       }),
@@ -224,6 +228,60 @@ describe('ClientsPage', () => {
     );
   });
 
+  it('rotates the broker key after confirmation and shows the one-time value', async () => {
+    apiMock.rotateBrokerKey.mockResolvedValue({
+      id: 'client-1',
+      clientId: 'hr-portal',
+      brokerKey: 'rotated-broker-key',
+    });
+    renderPage();
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+
+    await userEvent.click(await screen.findByRole('button', { name: 'rotate broker key' }));
+
+    await waitFor(() => expect(apiMock.rotateBrokerKey).toHaveBeenCalledWith('client-1'));
+    const reveal = await screen.findByRole('alertdialog', { name: 'broker key' });
+    expect(reveal).toHaveTextContent('rotated-broker-key');
+  });
+
+  it('registers a client with post-logout and backchannel URIs', async () => {
+    apiMock.createClient.mockResolvedValue({
+      id: 'client-3',
+      clientId: 'billing-portal',
+      clientSecret: 'x',
+      brokerKey: 'broker-key-once',
+    });
+    renderPage();
+
+    await userEvent.click(await screen.findByRole('button', { name: '+ Register client' }));
+    await userEvent.type(screen.getByLabelText(/Client id/), 'billing-portal');
+    await userEvent.type(screen.getByLabelText(/Display name \*/), 'Billing Portal');
+    await userEvent.type(screen.getByLabelText(/Service namespace/), 'billing');
+    await userEvent.type(screen.getByLabelText(/Redirect URIs/), 'http://localhost:5000/callback');
+    await userEvent.type(
+      screen.getByLabelText(/Post-logout redirect URIs/),
+      'http://localhost:5000/',
+    );
+    await userEvent.type(
+      screen.getByLabelText(/Backchannel logout URIs/),
+      'http://localhost:5000/oidc/backchannel-logout',
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Register client' }));
+
+    await waitFor(() =>
+      expect(apiMock.createClient).toHaveBeenCalledWith({
+        clientId: 'billing-portal',
+        clientName: 'Billing Portal',
+        serviceNamespace: 'billing',
+        redirectUris: ['http://localhost:5000/callback'],
+        postLogoutRedirectUris: ['http://localhost:5000/'],
+        backchannelLogoutUris: ['http://localhost:5000/oidc/backchannel-logout'],
+      }),
+    );
+    const reveal = await screen.findByRole('alertdialog', { name: 'client secret' });
+    expect(reveal).toHaveTextContent('broker-key-once');
+  });
+
   it('clears ALL scope assignments when every checkbox is unchecked', async () => {
     apiMock.updateClient.mockResolvedValue(undefined);
     renderPage();
@@ -237,6 +295,8 @@ describe('ClientsPage', () => {
       expect(apiMock.updateClient).toHaveBeenCalledWith('client-1', {
         clientName: 'HR Portal',
         redirectUris: ['http://localhost:4100/callback'],
+        postLogoutRedirectUris: [],
+        backchannelLogoutUris: [],
         scopeIds: [],
         trusted: false, // untouched toggle travels as-is (fixture trusted: false)
       }),

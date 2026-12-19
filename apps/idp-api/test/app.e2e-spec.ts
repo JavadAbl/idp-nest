@@ -623,6 +623,7 @@ describe('IdP (e2e)', () => {
       })
       .expect(201);
     expect(createRes.body.clientSecret).toMatch(/^[A-Za-z0-9_-]{40,}$/); // 32 bytes base64url
+    expect(createRes.body.brokerKey).toMatch(/^[A-Za-z0-9_-]{40,}$/);
     const e2eClientId = createRes.body.id;
 
     // duplicate clientId → 409
@@ -655,6 +656,14 @@ describe('IdP (e2e)', () => {
     expect(rotateRes.body.clientSecret).toMatch(/^[A-Za-z0-9_-]{40,}$/);
     expect(rotateRes.body.clientSecret).not.toBe(createRes.body.clientSecret);
 
+    // rotate the broker key separately → new one-time value, never on list
+    const brokerRotate = await request(app.getHttpServer())
+      .post(`/api/Clients/${e2eClientId}/rotate-broker-key`)
+      .set('authorization', `Bearer ${adminToken}`)
+      .expect(201);
+    expect(brokerRotate.body.brokerKey).toMatch(/^[A-Za-z0-9_-]{40,}$/);
+    expect(brokerRotate.body.brokerKey).not.toBe(createRes.body.brokerKey);
+
     // unknown id → 404
     await request(app.getHttpServer())
       .post('/api/Clients/no-such-id/rotate-secret')
@@ -671,6 +680,22 @@ describe('IdP (e2e)', () => {
     const after = listAfter.body.find((c: { clientId: string }) => c.clientId === 'e2e-billing-portal');
     expect(after.clientName).toBe('E2E Billing Portal v2');
     expect(after.redirectUris).toHaveLength(2);
+    expect(after.brokerKey).toBeUndefined();
+    expect(after.clientSecret).toBeUndefined();
+
+    // post-logout + backchannel URIs are editable and round-trip
+    await request(app.getHttpServer())
+      .patch(`/api/Clients/${e2eClientId}`)
+      .set('authorization', `Bearer ${adminToken}`)
+      .send({
+        postLogoutRedirectUris: ['http://localhost:5000/'],
+        backchannelLogoutUris: ['http://localhost:5000/oidc/backchannel-logout'],
+      })
+      .expect(200);
+    const urisAfter = await request(app.getHttpServer()).get('/api/Clients').set('authorization', `Bearer ${adminToken}`);
+    const urisRow = urisAfter.body.find((c: { clientId: string }) => c.clientId === 'e2e-billing-portal');
+    expect(urisRow.postLogoutRedirectUris).toEqual(['http://localhost:5000/']);
+    expect(urisRow.backchannelLogoutUris).toEqual(['http://localhost:5000/oidc/backchannel-logout']);
   });
 
   it('client admin: rejects invalid payloads (bad URI scheme, missing fields)', async () => {

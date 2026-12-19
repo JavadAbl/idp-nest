@@ -39,6 +39,14 @@ export class ClientCreateDto {
   @IsHttpUrlAllowingLocalhost({ each: true })
   postLogoutRedirectUris?: string[];
 
+  /** Optional back-channel logout endpoints (docs/14 §1.8): the IdP POSTs
+   *  a signed logout_token here when the session dies. */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(20)
+  @IsHttpUrlAllowingLocalhost({ each: true })
+  backchannelLogoutUris?: string[];
+
   /** Claim scopes to ASSIGN (docs/06, M:N): each one the client later
    *  REQUESTS widens its token claims by that scope's services. Empty /
    *  omitted = own-namespace claims only (the default). */
