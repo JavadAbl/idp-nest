@@ -4,6 +4,7 @@ import { loginPageVersion } from '#common/config/configs/app.config.js';
 import { renderLoginPage } from './login-page.js';
 import { renderLoginPage as renderBandPage } from './v1/band-page.js';
 import { renderVaultLoginPage } from './v2/vault-page.js';
+import { renderHybridLoginPage } from './v3/hybrid-page.js';
 
 /**
  * The version system: LOGIN_PAGE_VERSION picks the generation, every
@@ -24,10 +25,10 @@ afterEach(() => {
 });
 
 describe('login page version selection', () => {
-  it('defaults to v1 (the base band design) when unset', () => {
+  it('defaults to v3 (the merged band×scene hybrid) when unset', () => {
     vi.stubEnv('LOGIN_PAGE_VERSION', '');
-    expect(loginPageVersion()).toBe('v1');
-    expect(renderLoginPage({ ...OPTS })).toBe(renderBandPage({ ...OPTS }));
+    expect(loginPageVersion()).toBe('v3');
+    expect(renderLoginPage({ ...OPTS })).toBe(renderHybridLoginPage({ ...OPTS }));
   });
 
   it('serves the v2 vault scene when v2 is configured', () => {
@@ -36,14 +37,20 @@ describe('login page version selection', () => {
     expect(renderLoginPage({ ...OPTS })).toBe(renderVaultLoginPage({ ...OPTS }));
   });
 
-  it('falls back to v1 on an unknown version instead of crashing the login', () => {
-    vi.stubEnv('LOGIN_PAGE_VERSION', 'v99');
+  it('serves the v1 base band design when v1 is configured', () => {
+    vi.stubEnv('LOGIN_PAGE_VERSION', 'v1');
     expect(loginPageVersion()).toBe('v1');
     expect(renderLoginPage({ ...OPTS })).toBe(renderBandPage({ ...OPTS }));
   });
 
+  it('falls back to v3 on an unknown version instead of crashing the login', () => {
+    vi.stubEnv('LOGIN_PAGE_VERSION', 'v99');
+    expect(loginPageVersion()).toBe('v3');
+    expect(renderLoginPage({ ...OPTS })).toBe(renderHybridLoginPage({ ...OPTS }));
+  });
+
   it('accepts every documented version', () => {
-    for (const version of ['v1', 'v2'] as const) {
+    for (const version of ['v1', 'v2', 'v3'] as const) {
       vi.stubEnv('LOGIN_PAGE_VERSION', version);
       expect(loginPageVersion()).toBe(version);
     }
@@ -53,6 +60,7 @@ describe('login page version selection', () => {
 describe.each([
   ['v1', renderBandPage],
   ['v2', renderVaultLoginPage],
+  ['v3', renderHybridLoginPage],
 ])('login page shared contract (%s)', (name, render) => {
   it('keeps the e2e-asserted form contract', () => {
     const html = render({ ...OPTS });

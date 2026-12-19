@@ -17,11 +17,13 @@
 import { loginPageVersion } from '#common/config/configs/app.config.js';
 import { renderLoginPage as renderBandPage } from './v1/band-page.js';
 import { renderVaultLoginPage } from './v2/vault-page.js';
+import { renderHybridLoginPage } from './v3/hybrid-page.js';
 
 /** Backing renderers, exported for tests that need a specific generation. */
 export const LOGIN_PAGE_RENDERERS = {
   v1: renderBandPage,
   v2: renderVaultLoginPage,
+  v3: renderHybridLoginPage,
 } as const;
 
 /** The full HTML page for the configured generation. */
@@ -34,6 +36,8 @@ export function renderLoginPage(opts: {
   switch (version) {
     case 'v2':
       return renderVaultLoginPage(opts);
+    case 'v3':
+      return renderHybridLoginPage(opts);
     default:
       // v1 is the default/base design; unknown values are normalized to it.
       return renderBandPage(opts);
