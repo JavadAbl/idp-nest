@@ -7,19 +7,23 @@
  * - the static logo chip leaves the band: the brand logo now lives at the
  *   heart of the animated 3D vault — a light chip inside the pulsing core,
  *   wrapped by the three spinning rings (the logo IS the keyhole now)
- * - the vault (logo and all) sits in the page's right negative space —
- *   was left — so the shape bookends the band's form column instead of
- *   filling its inner void; it stays at z-index -1 (behind the band, and
- *   the rings only kiss the band's outer edge at their closest approach)
- * - the band re-orders for RTL to big-label · hairline rule · form column;
- *   on phones (where the scene recedes) a compact logo chip returns above
- *   the stacked form, so the brand never disappears from the page
+ * - the vault becomes the band's brand member: first child of the band's
+ *   RTL flow (the exact slot v1's logo chip occupied), so the shape sits
+ *   directly beside the login inputs and the composition — vault · «ورود»
+ *   · rule · form — centers as one unit. v4.1: the shape no longer pins
+ *   to the viewport's right edge, which read as detached from the
+ *   centered form ("inputs center, brand at the very end of the right")
+ * - a --vs ladder scales the shape (260 → 210 → 170px) as the viewport
+ *   narrows so it always fits beside the form; the wide elliptical orbit
+ *   rings are gone (they belonged to the floating-in-a-void layout — the
+ *   motes keep the ambience alive). On phones (where the scene recedes)
+ *   a compact logo chip returns above the stacked form, so the brand
+ *   never disappears from the page
  *
  * Everything else inherits from the v3 merge: v1's band layout, oversized
  * light inputs and the circular submit overlapping the inputs' right edge;
- * v2's drifting sky blobs, perspective grid floor, elliptical orbits,
- * floating motes, staggered field entrances and the liquid shine clipped
- * to the circle.
+ * v2's drifting sky blobs, perspective grid floor, floating motes,
+ * staggered field entrances and the liquid shine clipped to the circle.
  *
  * Selected with LOGIN_PAGE_VERSION=v4. On this branch v4 is the default.
  *
@@ -194,22 +198,23 @@ export function renderLogoVaultLoginPage(opts: {
   @keyframes gridSlide { from { background-position: 0 0, 0 0; } to { background-position: 0 54px, 0 0; } }
 
   /* layer 2: the 3D gyroscopic vault — three CSS-3D rings around the brand
-     logo plate. v4 anchors the whole shape to the page's right edge:
-     centered 90px from the right, vertically aligned with the band — it
-     lives in the right negative space and stays behind everything
-     (z-index -1); the rings' sweep may kiss the band's outer edge.
-     Mid-width screens have no right void (the band fills the width), so a
-     media query below floats a compact vault in the top-right sky. */
+     logo plate. v4.1: the shape is a BAND MEMBER, not a viewport decoration
+     — position: static inside the band's flex flow (the slot v1's logo chip
+     occupied), so it renders directly beside the login inputs and moves
+     with the composition. --vs is the ring box size; the ladder below
+     scales it down as the viewport narrows. perspective needs a
+     positioned ancestor — the .vault-stage wrapper provides it. */
+  :root { --vs: 260px; }
   .vault-stage {
-    position: fixed; z-index: -1;
-    left: calc(100% - 90px); top: 44%;
-    width: 0; height: 0;
+    position: relative; z-index: 0;
+    flex: none;
+    width: var(--vs); height: var(--vs);
     perspective: 900px;
     pointer-events: none;
   }
   .vault {
-    position: absolute; left: -130px; top: -130px;
-    width: 260px; height: 260px;
+    position: absolute; left: 0; top: 0;
+    width: var(--vs); height: var(--vs);
     transform-style: preserve-3d;
     animation: vaultTilt 14s ease-in-out infinite alternate;
   }
@@ -238,10 +243,11 @@ export function renderLogoVaultLoginPage(opts: {
 
   /* the core — a pulsing plate holding the brand logo. The logo is the
      keyhole now: a light chip (the paper bg makes the dark logo readable)
-     softly breathing inside the spinning rings. */
+     softly breathing inside the spinning rings. Sized from the --vs ladder
+     so the plate keeps its proportion as the shape scales down. */
   .core {
     position: absolute; left: 50%; top: 50%;
-    width: 132px; height: 132px;
+    width: calc(var(--vs) * .52); height: calc(var(--vs) * .52);
     transform: translate(-50%, -50%);
     border-radius: 28px;
     background: radial-gradient(circle at 32% 28%, #10444c, #062229 78%);
@@ -259,35 +265,12 @@ export function renderLogoVaultLoginPage(opts: {
     padding: 12px;
     box-shadow: 0 6px 18px rgba(0, 0, 0, .45);
   }
-  .core-plate img { display: block; width: 96px; height: auto; }
+  .core-plate img { display: block; width: calc(var(--vs) * .38); height: auto; }
 
-  /* orbiting satellite dots + floating motes — 2D glints for depth.
-     The elliptical rings follow the vault to the right edge. */
-  .orbits { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
-  .orbit {
-    position: absolute; left: calc(100% - 90px); top: 44%;
-    width: 380px; height: 380px;
-    margin: -190px 0 0 -190px;
-    border: 1px dashed rgba(0, 183, 189, .22);
-    border-radius: 50%;
-    animation: orbitSpin 30s linear infinite;
-  }
-  .orbit::before {
-    content: "";
-    position: absolute; top: -5px; left: 50%;
-    width: 10px; height: 10px; margin-left: -5px;
-    border-radius: 50%;
-    background: var(--teal);
-    box-shadow: 0 0 14px 2px rgba(0, 227, 232, .75);
-  }
-  .orbit.o2 {
-    width: 500px; height: 270px; margin: -135px 0 0 -250px;
-    border-color: rgba(156, 240, 244, .14);
-    animation: orbitSpin 44s linear infinite reverse;
-  }
-  .orbit.o2::before { background: #9cf0f4; box-shadow: 0 0 12px 2px rgba(156,240,244,.7); }
-  @keyframes orbitSpin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
-
+  /* floating motes — 2D glints for depth. v4.1 drops the wide elliptical
+     orbit rings: they were sized for the floating-in-a-void layout and
+     would spill over the form when the vault sits in the band. The motes
+     keep the ambience alive. */
   .motes span {
     position: fixed; z-index: -1; border-radius: 50%;
     background: rgba(156, 240, 244, .75);
@@ -305,9 +288,11 @@ export function renderLogoVaultLoginPage(opts: {
     to   { transform: translate3d(0, -26px, 0); opacity: 1; }
   }
 
-  /* ── the band: label · divider · form (logo lives in the vault now) ──
-     The v1 structure minus the in-band logo chip; entrance is a staged
-     rise (band first, then its fields cascade in like v2). */
+  /* ── the band: vault · label · divider · form ────────────────────
+     v1's structure, with the vault shape as the band's first (brand)
+     member — the logo lives inside the animated shape instead of a
+     static chip. Entrance is a staged rise (band first, then its fields
+     cascade in like v2). */
   .band {
     display: flex;
     align-items: center;
@@ -498,21 +483,12 @@ export function renderLogoVaultLoginPage(opts: {
     color: var(--muted-3);
   }
 
-  /* mid-width ladder: below 1400px the centered band fills the width and
-     the right void disappears — the vault would sit behind the form. The
-     shape shrinks and floats in the top-right sky instead (out of the
-     band's way, still clearly "logo inside the vault on the right").
-     760–1399 keeps the shape; below 760 it recedes entirely (media query
-     below) and the compact logo chip returns. */
-  @media (max-width: 1399px) {
-    .vault-stage { left: calc(100% - 76px); top: 16%; }
-    .vault { left: -85px; top: -85px; width: 170px; height: 170px; }
-    .core { width: 92px; height: 92px; border-radius: 20px; }
-    .core-plate { border-radius: 12px; padding: 8px; }
-    .core-plate img { width: 64px; }
-    .orbit { left: calc(100% - 76px); top: 16%; width: 240px; height: 240px; margin: -120px 0 0 -120px; }
-    .orbit.o2 { width: 320px; height: 170px; margin: -85px 0 0 -160px; }
-  }
+  /* --vs ladder: the vault shrinks as the viewport narrows so the band's
+     composition — vault · label · rule · form — always fits and stays
+     centered as one unit. (Below 760px the scene recedes entirely and the
+     compact logo chip returns — media query below.) */
+  @media (max-width: 1240px) { :root { --vs: 210px; } }
+  @media (max-width: 1000px) { :root { --vs: 170px; } }
 
   /* responsive: the band stacks exactly like v1; the scene recedes (vault and
      orbits hide — the phone viewport has no room for them), so the compact
@@ -557,8 +533,8 @@ export function renderLogoVaultLoginPage(opts: {
     .go svg { margin: 0; width: 22px; height: 22px; }
     .go:hover { transform: none; }
     .go:active { bottom: 0; }
-    /* no room for the scene beside a stacked band */
-    .vault-stage, .orbits { display: none; }
+    /* no room for the shape beside a stacked band */
+    .vault-stage { display: none; }
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -574,29 +550,23 @@ export function renderLogoVaultLoginPage(opts: {
   </div>
   <div class="grid" aria-hidden="true"></div>
 
-  <div class="vault-stage" aria-hidden="true">
-    <div class="vault">
-      <div class="ring r1"></div>
-      <div class="ring r2"></div>
-      <div class="ring r3"></div>
-      <div class="core">
-        <div class="core-plate">
-          <img src="${brandingUrl('logo')}" alt="آتیه‌سازان امید نسل امروز" width="540" height="175" />
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <div class="orbits" aria-hidden="true">
-    <div class="orbit o1"></div>
-    <div class="orbit o2"></div>
-  </div>
-
   <div class="motes" aria-hidden="true">
     <span></span><span></span><span></span><span></span><span></span>
   </div>
 
   <main class="band">
+    <div class="vault-stage" aria-hidden="true">
+      <div class="vault">
+        <div class="ring r1"></div>
+        <div class="ring r2"></div>
+        <div class="ring r3"></div>
+        <div class="core">
+          <div class="core-plate">
+            <img src="${brandingUrl('logo')}" alt="آتیه‌سازان امید نسل امروز" width="540" height="175" />
+          </div>
+        </div>
+      </div>
+    </div>
     <div class="logo-chip">
       <img src="${brandingUrl('logo')}" alt="آتیه‌سازان امید نسل امروز" width="540" height="175" />
     </div>

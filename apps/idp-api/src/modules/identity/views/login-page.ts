@@ -6,7 +6,7 @@
  *   v2  views/v2/vault-page.ts   the animated 3D-vault scene, glass card
  *   v3  views/v3/hybrid-page.ts  band layout × animated scene
  *   v4  views/v4/logo-vault-page.ts v3 with the brand logo inside the
- *                                animated vault, moved to the page's right
+ *                                animated vault, in-band beside the form
  *
  * The controllers import ONLY this module (renderLoginPage), so switching
  * generations never touches request-handling code. Every version must keep

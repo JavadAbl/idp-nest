@@ -109,13 +109,22 @@ describe('v4: brand logo inside the vault, vault on the right', () => {
     expect(html.match(/<img [^>]*branding\/logo\.png/g)).toHaveLength(2);
   });
 
-  it('anchors the vault and its orbits to the right edge of the page', () => {
+  it('makes the vault a member of the band, directly beside the form', () => {
     const html = renderLogoVaultLoginPage({ ...OPTS });
-    // 90px from the right edge — the right negative space.
-    expect(html).toMatch(/\.vault-stage \{[^}]*left: calc\(100% - 90px\);/s);
-    expect(html).toMatch(/\.orbit \{[^}]*left: calc\(100% - 90px\);/s);
-    // mid widths: compact vault in the top-right sky, clear of the band.
-    expect(html).toMatch(/@media \(max-width: 1399px\) \{[\s\S]*?\.vault-stage \{ left: calc\(100% - 76px\); top: 16%; \}/);
+    // the vault-stage must live INSIDE <main class="band">, before the form
+    // column — the slot v1's logo chip occupied — so the whole composition
+    // (vault · label · rule · form) centers as one unit instead of the
+    // shape hanging detached off the page's right edge.
+    const band = html.match(/<main class="band">([\s\S]*?)<\/main>/);
+    expect(band?.[1]).toMatch(/class="vault-stage"/);
+    expect(band?.[1].indexOf('vault-stage')).toBeLessThan(band?.[1].indexOf('class="form-col"'));
+    // in-flow (not viewport-pinned): position relative, sized by the ladder.
+    expect(html).toMatch(/\.vault-stage \{[^}]*position: relative;/s);
+    expect(html).toMatch(/--vs: 260px/);
+    expect(html).toMatch(/@media \(max-width: 1240px\) \{ :root \{ --vs: 210px; \} \}/);
+    expect(html).toMatch(/@media \(max-width: 1000px\) \{ :root \{ --vs: 170px; \} \}/);
+    // the wide elliptical orbit rings are gone (floating-void leftovers).
+    expect(html).not.toMatch(/class="orbit/);
   });
 
   it('drops the in-band logo chip on desktop but restores it on phones', () => {

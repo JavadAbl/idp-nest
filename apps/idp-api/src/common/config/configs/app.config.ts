@@ -11,7 +11,7 @@ export const appConfigValidationSchema = {
   // Which generation of the branded login page to serve (see
   // modules/identity/views/): 'v1' the original band layout, 'v2' the
   // animated 3D-vault scene, 'v3' the band×scene hybrid, 'v4' the hybrid
-  // with the brand logo inside the vault, moved to the page's right.
+  // with the brand logo inside the vault, in-band beside the form.
   // Defaults to v4 — the logo-in-vault design is this branch's purpose.
   LOGIN_PAGE_VERSION: Joi.string().valid('v1', 'v2', 'v3', 'v4').default('v4'),
 };
