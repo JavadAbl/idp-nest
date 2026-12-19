@@ -31,6 +31,8 @@
  *   original speeds on every layer (see .vault-stage:hover)
  * - the five motes drift ~30% faster, each with its own irrational-looking
  *   duration + staggered negative delay so they never visibly sync
+ * - v4.3: the mote field grows to twelve glints (same per-dot rules),
+ *   a denser ambient drift behind the band
  *
  * Selected with LOGIN_PAGE_VERSION=v4. On this branch v4 is the default.
  *
@@ -298,14 +300,23 @@ export function renderLogoVaultLoginPage(opts: {
     animation: moteFloat ease-in-out infinite alternate;
     pointer-events: none;
   }
-  /* v4.2: motes drift ~30% faster and every dot carries its own
-     irrational-looking duration + staggered negative delay, so the five
-     glints never sync — at a glance they read as random speeds. */
+  /* v4.3: the mote field grows 5 → 12 glints. Same rules as v4.2, kept
+     for every new dot: its own position on the page, its own size, its
+     own irrational-looking duration in the 4.4–8.2s band, and a
+     staggered negative delay — twelve phases that never line up, so the
+     field reads as random ambient drift, not a looping pattern. */
   .motes span:nth-child(1) { left: 12%; top: 22%; width: 4px; height: 4px; animation-duration: 4.8s; animation-delay: -1.9s; }
   .motes span:nth-child(2) { left: 84%; top: 30%; width: 3px; height: 3px; animation-duration: 6.3s; animation-delay: -3.7s; }
   .motes span:nth-child(3) { left: 22%; top: 74%; width: 5px; height: 5px; animation-duration: 7.9s; animation-delay: -2.3s; }
   .motes span:nth-child(4) { left: 70%; top: 82%; width: 3px; height: 3px; animation-duration: 5.5s; animation-delay: -4.1s; }
   .motes span:nth-child(5) { left: 46%; top: 12%; width: 4px; height: 4px; animation-duration: 7.1s; animation-delay: -0.6s; }
+  .motes span:nth-child(6) { left: 33%; top: 46%; width: 3px; height: 3px; animation-duration: 4.4s; animation-delay: -2.8s; }
+  .motes span:nth-child(7) { left: 91%; top: 63%; width: 4px; height: 4px; animation-duration: 6.9s; animation-delay: -5.2s; }
+  .motes span:nth-child(8) { left: 8%; top: 88%; width: 3px; height: 3px; animation-duration: 8.2s; animation-delay: -1.4s; }
+  .motes span:nth-child(9) { left: 58%; top: 36%; width: 5px; height: 5px; animation-duration: 5.2s; animation-delay: -6.3s; }
+  .motes span:nth-child(10) { left: 39%; top: 68%; width: 3px; height: 3px; animation-duration: 7.4s; animation-delay: -3.1s; }
+  .motes span:nth-child(11) { left: 78%; top: 8%; width: 4px; height: 4px; animation-duration: 6.1s; animation-delay: -4.7s; }
+  .motes span:nth-child(12) { left: 5%; top: 52%; width: 3px; height: 3px; animation-duration: 5.8s; animation-delay: -0.9s; }
   @keyframes moteFloat {
     from { transform: translate3d(0, 0, 0); opacity: .35; }
     to   { transform: translate3d(0, -26px, 0); opacity: 1; }
@@ -574,7 +585,7 @@ export function renderLogoVaultLoginPage(opts: {
   <div class="grid" aria-hidden="true"></div>
 
   <div class="motes" aria-hidden="true">
-    <span></span><span></span><span></span><span></span><span></span>
+    <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
   </div>
 
   <main class="band">

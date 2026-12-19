@@ -163,20 +163,27 @@ describe('v4.2: animation tempo — calm vault, livelier motes', () => {
     expect(html).not.toMatch(/\.vault-stage \{[^}]*pointer-events: none/s);
   });
 
-  it('gives every mote its own faster, never-syncing duration', () => {
+  it('gives every mote its own faster, never-syncing duration (12 dots)', () => {
     const html = renderLogoVaultLoginPage({ ...OPTS });
-    const durations = [...html.matchAll(/\.motes span:nth-child\(\d\) \{[^}]*animation-duration: ([\d.]+)s/g)]
+    const durations = [...html.matchAll(/\.motes span:nth-child\(\d+\) \{[^}]*animation-duration: ([\d.]+)s/g)]
       .map((m) => m[1]);
-    expect(durations).toHaveLength(5);
-    // five distinct values → dots visibly move at different speeds…
-    expect(new Set(durations).size).toBe(5);
+    // twelve styled dots in the CSS…
+    expect(durations).toHaveLength(12);
+    // …and twelve <span> elements in the markup to carry them
+    expect(html.match(/<span><\/span>/g)).toHaveLength(12);
+    // all distinct values → dots visibly move at different speeds…
+    expect(new Set(durations).size).toBe(12);
     // …each a little faster than v4.1's tempo (old range 7–11s): the slowest
-    // new mote (7.9s) still beats the old median (9s) — quicker, not frantic.
-    for (const d of durations) expect(parseFloat(d)).toBeLessThan(8);
+    // mote (8.2s) still beats the old median (9s) — quicker, not frantic.
+    for (const d of durations) expect(parseFloat(d)).toBeLessThan(8.3);
     // staggered negative delays keep the phase spread from syncing
-    const delays = [...html.matchAll(/\.motes span:nth-child\(\d\) \{[^}]*animation-delay: (-?[\d.]+)s/g)]
+    const delays = [...html.matchAll(/\.motes span:nth-child\(\d+\) \{[^}]*animation-delay: (-?[\d.]+)s/g)]
       .map((m) => m[1]);
-    expect(delays).toHaveLength(5);
+    expect(delays).toHaveLength(12);
     expect(delays.every((d) => parseFloat(d) < 0)).toBe(true);
+    // each dot also pins its own spot on the page, so no two glints stack
+    const positions = [...html.matchAll(/\.motes span:nth-child\(\d+\) \{ left: (\d+)%; top: (\d+)%;/g)]
+      .map((m) => `${m[1]},${m[2]}`);
+    expect(new Set(positions).size).toBe(12);
   });
 });
