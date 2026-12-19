@@ -10,24 +10,25 @@ export const appConfigValidationSchema = {
     .required(),
   // Which generation of the branded login page to serve (see
   // modules/identity/views/): 'v1' the original band layout, 'v2' the
-  // animated 3D-vault scene, 'v3' the band×scene hybrid. Defaults to v3 —
-  // the merged design is the whole point of this branch.
-  LOGIN_PAGE_VERSION: Joi.string().valid('v1', 'v2', 'v3').default('v3'),
+  // animated 3D-vault scene, 'v3' the band×scene hybrid, 'v4' the hybrid
+  // with the brand logo inside the vault, moved to the page's right.
+  // Defaults to v4 — the logo-in-vault design is this branch's purpose.
+  LOGIN_PAGE_VERSION: Joi.string().valid('v1', 'v2', 'v3', 'v4').default('v4'),
 };
 
-export const LOGIN_PAGE_VERSIONS = ['v1', 'v2', 'v3'] as const;
+export const LOGIN_PAGE_VERSIONS = ['v1', 'v2', 'v3', 'v4'] as const;
 export type LoginPageVersion = (typeof LOGIN_PAGE_VERSIONS)[number];
 
 export const loginPageVersion = (): LoginPageVersion => {
   const raw = process.env.LOGIN_PAGE_VERSION;
-  return LOGIN_PAGE_VERSIONS.includes(raw as LoginPageVersion) ? (raw as LoginPageVersion) : 'v3';
+  return LOGIN_PAGE_VERSIONS.includes(raw as LoginPageVersion) ? (raw as LoginPageVersion) : 'v4';
 };
 
 // config
 export const appConfig = registerAs('app', () => ({
   env: process.env.NODE_ENV!,
   port: process.env.APP_PORT!,
-  loginPageVersion: process.env.LOGIN_PAGE_VERSION ?? 'v3',
+  loginPageVersion: process.env.LOGIN_PAGE_VERSION ?? 'v4',
 }));
 
 export type AppConfigs = ConfigType<typeof appConfig>;
