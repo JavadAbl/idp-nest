@@ -111,7 +111,14 @@ async function bootstrap() {
     // Branding assets (the login page's logo) are root-level too — the page
     // references them relative to the issuer origin, not under /api.
     // Admin controllers stay under /api.
-    exclude: ['interaction/:uid', 'interaction/:uid/password', 'branding/logo.png', 'branding/Vazirmatn-Regular.woff2', 'branding/Vazirmatn-Bold.woff2'],
+    exclude: [
+      'interaction/:uid',
+      'interaction/:uid/password',
+      'branding/logo.png',
+      'branding/Vazirmatn-Regular.woff2',
+      'branding/Vazirmatn-Bold.woff2',
+      'branding/login-page.js',
+    ],
   });
 
   // Two swagger variants (docs/06): a PUBLIC one at /docs carrying only the

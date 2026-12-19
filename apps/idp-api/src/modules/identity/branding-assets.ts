@@ -4,8 +4,9 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 /**
- * Brand asset registry — the single source of truth for the bundled images and
- * webfonts behind the SSO login page (docs/02 step 3).
+ * Brand asset registry — the single source of truth for the bundled images,
+ * webfonts and progressive-enhancement script behind the SSO login page
+ * (docs/02 step 3).
  *
  * Both the controller (which streams the files) and the view (which links to
  * them) import this module, so the URLs rendered into login-page.ts can never
@@ -48,6 +49,10 @@ export const BRANDING_ASSETS = {
   logo: { route: 'logo.png', file: 'atie-logo.png', contentType: 'image/png' },
   vazirRegular: { route: 'Vazirmatn-Regular.woff2', file: 'Vazirmatn-Regular.woff2', contentType: 'font/woff2' },
   vazirBold: { route: 'Vazirmatn-Bold.woff2', file: 'Vazirmatn-Bold.woff2', contentType: 'font/woff2' },
+  // Progressive enhancement for the login page: vault hover speed-up via
+  // the Web Animations API. Same-origin, so helmet's default script-src
+  // 'self' allows it; inline scripts stay forbidden.
+  loginPageScript: { route: 'login-page.js', file: 'login-page.js', contentType: 'text/javascript' },
 } as const;
 
 export type BrandingAssetKey = keyof typeof BRANDING_ASSETS;

@@ -63,4 +63,10 @@ export class BrandingController {
   vazirBold(@Res({ passthrough: true }) res: Response): Promise<StreamableFile> {
     return this.asset('vazirBold', res);
   }
+
+  /** Progressive enhancement for the login page (vault hover speed-up). */
+  @Get('login-page.js')
+  loginPageScript(@Res({ passthrough: true }) res: Response): Promise<StreamableFile> {
+    return this.asset('loginPageScript', res);
+  }
 }

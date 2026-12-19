@@ -44,7 +44,14 @@ describe('IdP (e2e)', () => {
     // page), and the global ValidationPipe (DTO checks like UserCreateLocalDto
     // / ClientCreateDto) — without it, invalid payloads would NOT 400 here.
     app.setGlobalPrefix('api', {
-      exclude: ['interaction/:uid', 'interaction/:uid/password', 'branding/logo.png', 'branding/Vazirmatn-Regular.woff2', 'branding/Vazirmatn-Bold.woff2'],
+      exclude: [
+        'interaction/:uid',
+        'interaction/:uid/password',
+        'branding/logo.png',
+        'branding/Vazirmatn-Regular.woff2',
+        'branding/Vazirmatn-Bold.woff2',
+        'branding/login-page.js',
+      ],
     });
     // ...and the global ValidationPipe (DTO checks like UserCreateLocalDto /
     // ClientCreateDto) — without it, invalid payloads would NOT 400 here.
@@ -147,6 +154,12 @@ describe('IdP (e2e)', () => {
 
   it('branding: unknown asset 404s (no directory listing, no fallback)', () => {
     return request(app.getHttpServer()).get('/branding/nope.png').expect(404);
+  });
+
+  it('branding: login-page.js is served root-level as same-origin JavaScript', async () => {
+    const res = await request(app.getHttpServer()).get('/branding/login-page.js').expect(200);
+    expect(res.headers['content-type']).toMatch(/javascript/);
+    expect(res.text).toContain('playbackRate');
   });
 
   it('claims catalog tree is served to an authorized admin', () => {
