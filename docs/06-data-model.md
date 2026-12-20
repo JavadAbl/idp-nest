@@ -42,7 +42,6 @@ model User {
 model LocalCredential {
   userId        String  @id
   passwordHash  String
-  mustChangePw  Boolean @default(true)
   failedAttempts Int   @default(0)
   lockedUntil   DateTime?
   changedAt     DateTime @default(now())

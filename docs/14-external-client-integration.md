@@ -46,10 +46,13 @@ supply, and will be issued:
 > does not hold your `serviceNamespace` cannot complete a login for your
 > client (the IdP login page refuses them).
 
-> **Login prerequisites.** Besides credentials and namespace membership, a
-> local account the admin created with a forced password change gets an
-> intermediate password-change step at first login (the IdP renders it on the
-> same interaction page). AD accounts do not.
+> **Login prerequisites.** Besides credentials and namespace membership,
+> the account must be `active` in the IdP **and** not disabled in AD (for AD
+> accounts). Passwords are permanent until an admin or a namespace-trusted
+> client changes them — there is no forced first-login password-change step.
+> A trusted client may create local users bound to its namespace and change
+> the password of local users holding its namespace — see
+> [§3.4](#34-trusted-user-management).
 
 ---
 
@@ -666,13 +669,36 @@ all role-sourced keys are untouched. Response:
 Guardrails: own-namespace keys only, approved catalog leaves only, the target
 must hold the namespace membership and be `active` (otherwise `404`/`400`).
 
-### 3.4 Error summary
+### 3.4 Trusted user management
+
+Trusted clients can create local users and change local passwords inside
+their own namespace. The namespace is always derived from the authenticated
+client row — never from the request body.
+
+| Method | Path | Body / effect |
+| --- | --- | --- |
+| `POST` | `/api/svc/me/users` | `{ username, password, email?, displayName? }` — creates a LOCAL user with a permanent password and **exactly** this client's namespace membership. `201` returns `{ id, username, email, displayName, source, status, namespaces }`. Duplicate username → `409`. |
+| `PATCH` | `/api/svc/me/users/:userId/password` | `{ password }` — changes the password (permanent) of a LOCAL user holding this client's namespace. Unknown/non-member → `404` (identical message — no existence oracle); AD user → `409`. |
+
+Guardrails:
+- Creation always sets `source='local'`, `createdBy='svc:<clientId>'`, and one
+  membership row in the client's namespace (`assignedBy='svc:<clientId>'`).
+  Clients cannot add other namespaces, edit profile fields after creation, or
+  change status.
+- Password change requires the target user to hold the client's namespace.
+  Any trusted client whose namespace the user holds may change it — including
+  namespaces shared with another client or the admin console.
+- AD accounts are read-only on this surface (password managed in AD).
+- Only the console admin can move namespaces or edit a user afterwards.
+
+### 3.5 Error summary
 
 | Status | Meaning |
 | --- | --- |
 | `401` | Missing/wrong Basic credentials; non-member user on a per-user read |
 | `403` | Write attempted by an untrusted client |
 | `404` | Unknown or foreign role id; non-member user target; non-holder unassign |
+| `409` | Duplicate username on user creation; AD user password change |
 | `400` | Invalid claim key, foreign namespace, key not in approved catalog, bad body |
 
 ---

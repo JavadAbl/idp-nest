@@ -32,11 +32,11 @@ with it server-side — the client never sends it.
   an admin in the console (or an AD group-rule sync) — the client cannot
   set it via `/svc/me`. For a returning user, a membership removed between
   interactions also blocks the silent SSO path.
-- **Forced first-login password change** — a local (non-AD) account created
-  with `mustChangePw` renders an intermediate password-change step on the
-  same `/interaction/:uid` page before the provider completes the login.
-  This is not an error; let the browser follow the interaction redirect.
-  AD accounts skip this step.
+- **Account status** — login requires `status === 'active'` **and**, for AD
+  accounts, `adEnabled !== false` (directory state). Either being disabled
+  refuses the login; there is no forced password-change step on first login.
+  Passwords are permanent until an admin or a namespace-trusted client
+  changes them.
 - **Throttling/lockout** — repeated failed passwords lock the
   username@IP combination for a while; the login page shows a countdown
   message. Do not implement blind login retries in a redirect loop.

@@ -172,7 +172,7 @@ describe('Claim scopes (e2e)', () => {
         username: LOGIN_USER,
         displayName: 'Scope E2E',
         status: 'active',
-        localCredential: { create: { passwordHash: await hashPassword(LOGIN_PASS), mustChangePw: false } },
+        localCredential: { create: { passwordHash: await hashPassword(LOGIN_PASS) } },
       },
     });
     // Namespace login gate (docs/06): logins here are against hr-portal;

@@ -140,7 +140,7 @@ describe('IdP Phase 4 (e2e)', () => {
         username: LOGIN_USER,
         displayName: 'Phase 4 Local',
         status: 'active',
-        localCredential: { create: { passwordHash: await hashPassword(LOGIN_PASS), mustChangePw: false } },
+        localCredential: { create: { passwordHash: await hashPassword(LOGIN_PASS) } },
       },
     });
     // Namespace login gate (docs/06): this suite logs in against

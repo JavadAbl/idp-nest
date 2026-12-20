@@ -364,10 +364,22 @@ export const api = {
   /** All known namespaces (for the assignment UI): from the clients list. */
   allNamespaces: () =>
     request<OidcClientView[]>('GET', '/Clients').then((cs) => [...new Set(cs.map((c) => c.serviceNamespace))].sort()),
-  // create a local (non-AD) user — password must be 10+ chars; the user
-  // gets mustChangePw=true, so their first login prompts a new password
+  // create a local (non-AD) user — password must be 10+ chars and is
+  // permanent until an admin changes it
   createUser: (payload: { username: string; password: string; email?: string; displayName?: string }) =>
     request<AdminUser>('POST', `/Users`, payload),
+  // admin full edit — status applies to every source; profile fields and
+  // password are local-only (AD accounts are read-only here)
+  updateUser: (
+    id: string,
+    payload: {
+      username?: string;
+      email?: string | null;
+      displayName?: string | null;
+      status?: 'active' | 'disabled';
+      password?: string;
+    },
+  ) => request<AdminUser>('PATCH', `/Users/${id}`, payload),
 
   // directory import (AdminGuard: idp.admin.users) — docs/03
   syncAd: () => request<AdSyncSummary>('POST', '/ad/sync'),

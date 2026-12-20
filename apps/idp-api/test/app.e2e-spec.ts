@@ -46,7 +46,6 @@ describe('IdP (e2e)', () => {
     app.setGlobalPrefix('api', {
       exclude: [
         'interaction/:uid',
-        'interaction/:uid/password',
         'branding/logo.png',
         'branding/Vazirmatn-Regular.woff2',
         'branding/Vazirmatn-Bold.woff2',
@@ -87,7 +86,7 @@ describe('IdP (e2e)', () => {
         username: 'e2e-subject',
         displayName: 'E2E Subject',
         status: 'active',
-        localCredential: { create: { passwordHash: await hashPassword('e2e-pass-123'), mustChangePw: false } },
+        localCredential: { create: { passwordHash: await hashPassword('e2e-pass-123') } },
       },
     });
     adminId = subject.id;

@@ -101,8 +101,12 @@ Rules:
   role ids are 404 (no existence oracle), and role writes are gated on
   `OidcClient.trusted` (untrusted → 403). Assignment still requires the
   target user to hold the role's namespace, and non-related/unknown user
-  ids share one skip reason. Admin console `/api/roles` remains the
-  cross-namespace surface.
+  ids share one skip reason. Trusted clients may also create **local** users
+  bound to exactly their own namespace and change the password of a local
+  user holding their namespace (unknown/non-member → identical 404, AD →
+  409); editing any other user field or changing memberships stays
+  console-only. Admin console `/api/roles` remains the cross-namespace
+  surface.
 
 ## What goes in the JWT — raw grants, not expanded actions
 

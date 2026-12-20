@@ -8,7 +8,9 @@ import {
   Query,
   HttpCode,
   HttpStatus,
+  Req,
 } from '@nestjs/common';
+import type { Request } from 'express';
 import { ApiTags, ApiOperation, ApiOkResponse, ApiCreatedResponse, ApiQuery } from '@nestjs/swagger';
 import { plainToInstance } from 'class-transformer';
 import { UserDto } from '../dto/response/user.dto.js';
@@ -73,20 +75,39 @@ export class UserController {
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({ summary: 'Create a local (non-AD) user (admin)' })
   @ApiCreatedResponse({ description: 'User successfully created', type: UserDto })
-  async userCreate(@Body() payload: UserCreateLocalDto): Promise<UserDto> {
-    // createdBy: 'bootstrap-admin' until the admin claims guard lands (Phase 2)
-    const user = await this.usersService.userCreateLocal({ ...payload, createdBy: 'bootstrap-admin' });
+  async userCreate(@Body() payload: UserCreateLocalDto, @Req() req: AdminRequest): Promise<UserDto> {
+    const actor = req.admin?.sub ?? 'bootstrap-admin';
+    const user = await this.usersService.userCreateLocal({ ...payload, createdBy: actor });
     return plainToInstance(UserDto, user, { excludeExtraneousValues: false });
   }
 
   @Patch(':userId')
-  @ApiOperation({ summary: 'Update a user: status / password reset (admin)' })
-  async userUpdate(@Param('userId') id: string, @Body() payload: UserUpdateDto): Promise<void> {
-    if (payload.status) {
-      await this.usersService.userSetStatus(id, payload.status, 'bootstrap-admin');
-    }
-    if (payload.password) {
-      await this.usersService.userChangeLocalPassword(id, payload.password, true);
-    }
+  @ApiOperation({
+    summary: 'Update a user: profile (local only), status, or password (local only) (admin)',
+    description:
+      'Status applies to every source and is ANDed with the AD directory state at login. ' +
+      'Profile fields and password are local-only; AD accounts are read-only here (409).',
+  })
+  async userUpdate(
+    @Param('userId') id: string,
+    @Body() payload: UserUpdateDto,
+    @Req() req: AdminRequest,
+  ): Promise<UserDto> {
+    const actor = req.admin?.sub ?? 'bootstrap-admin';
+    const updated = await this.usersService.userAdminUpdate(
+      id,
+      {
+        ...(payload.username !== undefined ? { username: payload.username } : {}),
+        ...(payload.email !== undefined ? { email: payload.email } : {}),
+        ...(payload.displayName !== undefined ? { displayName: payload.displayName } : {}),
+        ...(payload.status !== undefined ? { status: payload.status } : {}),
+        ...(payload.password !== undefined ? { password: payload.password } : {}),
+      },
+      actor,
+    );
+    const full = await this.usersService.userGetById(updated.id);
+    return plainToInstance(UserDto, full ?? updated, { excludeExtraneousValues: false });
   }
 }
+
+type AdminRequest = Request & { admin?: { sub: string } };

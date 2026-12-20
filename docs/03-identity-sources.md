@@ -32,7 +32,8 @@ export abstract class IdentitySourceContract {
 ### Local source
 
 - Credentials stored as **argon2id** hashes in `local_credentials`; no plaintext anywhere; no admin "view password".
-- Admin flows: create user with initial password, `must_change_pw = true` (forced change at first login), disable/enable, reset password.
+- Admin flows: create user with a permanent initial password, edit profile, disable/enable, change password (permanent until the next change). There is **no** forced first-login password change.
+- Trusted clients may create local users bound to their own namespace and change the password of local users holding their namespace (see [14 §3](./14-external-client-integration.md#3-service-api-svcme)).
 - Lockout is **our** responsibility (AD does not cover these accounts): `failed_attempts` + `locked_until` + exponential backoff, mirroring the AD policy so both account types feel the same.
 
 ## Canonical user model
@@ -87,7 +88,9 @@ User.status     -- the admin's intent inside the IdP   ('active' | 'disabled')
 User.adEnabled  -- what the directory said last sync   (false = disabled or gone)
 ```
 
-A login requires **both**. Keeping them separate is what lets an admin
+A login (and token/userinfo issuance) requires **both**: if either the IdP
+status is disabled or the directory reports the account disabled, the user is
+refused. Keeping them separate is what lets an admin
 disable an AD user without the next sync flipping them back on, and lets AD
 disable an account without erasing the admin's grants.
 
@@ -164,8 +167,9 @@ Alternatives considered:
 
 1. **Lockout asymmetry** — AD locks out on its own policy; local users need our own lockout columns. Both must feel identical to an attacker (same counters, same backoff).
 2. **No blind AD fallback on wrong passwords** — try AD only when the username is *not* a known local user; otherwise typo'd local passwords become failed AD binds, polluting AD lockout counters and audit logs.
-3. **Password hygiene is our job for locals** — argon2id, minimum-length policy, forced first-login change, admin resets.
-4. **Admin UI permissions differ by source** — password operations exist only for `source='local'`; AD-sourced accounts can be *disabled in the IdP* but never password-reset here (that's AD's job).
+3. **Password hygiene is our job for locals** — argon2id, minimum-length policy, permanent passwords until an admin changes them.
+4. **Admin UI permissions differ by source** — profile and password edits exist only for `source='local'`; AD-sourced accounts are read-only for profile/password (managed in AD) and can only be disabled/enabled in the IdP. Status is ANDed with the directory state: either flag disabled blocks login.
+5. **Trusted clients are namespace-bound** — a trusted client may create a local user (which gets exactly the client's `serviceNamespace`) and change a local user's password only if that user holds the client's namespace; no other user fields are editable by clients, and namespaces after creation are console-only.
 5. **Same person in both sources** — we ship without identity linking, but keep the model ready (`identity_links` table later). Retrofitting linking later is painful; leaving room now is cheap.
 
 ## Future: Kerberos desktop SSO

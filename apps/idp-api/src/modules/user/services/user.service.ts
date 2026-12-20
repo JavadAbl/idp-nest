@@ -1,4 +1,4 @@
-import { Injectable, ConflictException } from '@nestjs/common';
+import { Injectable, ConflictException, NotFoundException } from '@nestjs/common';
 import { UserRepository } from '../repositories/user.repository.js';
 import { UsersServiceContract } from '../contracts/user-service.contract.js';
 import { User } from '#common/infrastructure/database/generated/prisma/client.js';
@@ -95,6 +95,10 @@ export class UsersService extends UsersServiceContract {
     email?: string;
     displayName?: string;
     createdBy: string;
+    /** Namespaces to grant atomically at creation; the only writer of the
+     *  first membership row is the admin console or a trusted svc client. */
+    namespaces?: string[];
+    namespacesAssignedBy?: string;
   }): Promise<User> {
     await this.userRep.checkDuplicateBy(
       { where: { username: payload.username } },
@@ -103,6 +107,7 @@ export class UsersService extends UsersServiceContract {
     );
 
     const passwordHash = await hashPassword(payload.password);
+    const namespaces = [...new Set((payload.namespaces ?? []).map((s) => s.trim()).filter(Boolean))];
     return this.userRep.create({
       data: {
         source: 'local',
@@ -112,13 +117,23 @@ export class UsersService extends UsersServiceContract {
         status: 'active',
         createdBy: payload.createdBy,
         localCredential: {
-          create: { passwordHash, mustChangePw: true },
+          create: { passwordHash },
         },
+        ...(namespaces.length > 0
+          ? {
+              namespaces: {
+                create: namespaces.map((service) => ({
+                  service,
+                  assignedBy: payload.namespacesAssignedBy ?? payload.createdBy,
+                })),
+              },
+            }
+          : {}),
       },
     });
   }
 
-  async userChangeLocalPassword(userId: string, newPassword: string, mustChange: boolean): Promise<void> {
+  async userChangeLocalPassword(userId: string, newPassword: string): Promise<void> {
     const user = await this.userRep.findAndCheckExistsBy({ where: { id: userId } }, 'id', userId);
     if (user.source !== 'local') {
       throw new ConflictException('password operations exist only for local users (docs/03)');
@@ -128,12 +143,78 @@ export class UsersService extends UsersServiceContract {
       where: { userId },
       data: {
         passwordHash,
-        mustChangePw: mustChange,
         changedAt: new Date(),
         failedAttempts: 0,
         lockedUntil: null,
       },
     });
+  }
+
+  /** Trusted-client password change: only local users holding `namespace`
+   *  are reachable. Unknown and non-member ids get the same NotFound (no
+   *  existence oracle); AD users get 409 (read-only here). */
+  async userChangeLocalPasswordForNamespace(
+    namespace: string,
+    userId: string,
+    newPassword: string,
+  ): Promise<void> {
+    const member = await this.userRep.prismaClient.userNamespace.findUnique({
+      where: { userId_service: { userId, service: namespace } },
+      include: { user: { select: { id: true, source: true } } },
+    });
+    if (!member) {
+      throw new NotFoundException('user not found');
+    }
+    if (member.user.source !== 'local') {
+      throw new ConflictException('password operations exist only for local users (docs/03)');
+    }
+    await this.userChangeLocalPassword(userId, newPassword);
+  }
+
+  /** Admin full-user edit (console only). Status applies to every source; the
+   *  auth gate ANDs it with adEnabled for AD accounts. Profile fields and
+   *  password are local-only — AD accounts are managed in the directory. */
+  async userAdminUpdate(
+    userId: string,
+    payload: {
+      username?: string;
+      email?: string | null;
+      displayName?: string | null;
+      status?: 'active' | 'disabled';
+      password?: string;
+    },
+    _actor: string,
+  ): Promise<User> {
+    const user = await this.userRep.findAndCheckExistsBy({ where: { id: userId } }, 'id', userId);
+
+    const wantsProfile =
+      payload.username !== undefined || payload.email !== undefined || payload.displayName !== undefined;
+    if (user.source !== 'local' && (wantsProfile || payload.password !== undefined)) {
+      throw new ConflictException('AD users are read-only here — profile and password are managed in the directory (docs/03)');
+    }
+
+    const data: { username?: string; email?: string | null; displayName?: string | null; status?: string } = {};
+    if (payload.username !== undefined && payload.username !== user.username) {
+      await this.userRep.checkDuplicateBy(
+        { where: { username: payload.username } },
+        'username',
+        payload.username,
+      );
+      data.username = payload.username;
+    }
+    if (payload.email !== undefined) data.email = payload.email ?? null;
+    if (payload.displayName !== undefined) data.displayName = payload.displayName ?? null;
+    if (payload.status !== undefined) data.status = payload.status;
+
+    const updated =
+      Object.keys(data).length > 0
+        ? await this.userRep.update({ where: { id: userId }, data })
+        : user;
+
+    if (payload.password !== undefined) {
+      await this.userChangeLocalPassword(userId, payload.password);
+    }
+    return updated;
   }
 
   async userRecordLocalFailure(username: string): Promise<'locked' | 'failed' | 'not-found'> {

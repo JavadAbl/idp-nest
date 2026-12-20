@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { ServiceApiController } from './controllers/service-api.controller.js';
 import { ServiceAuthGuard } from '#common/guards/service-auth.guard.js';
 import { ClaimsModule } from '#modules/claims/claims.module.js';
+import { UserModule } from '#modules/user/user.module.js';
 
 /**
  * The service-facing REST surface (docs/06), isolated in its own module:
@@ -20,7 +21,7 @@ import { ClaimsModule } from '#modules/claims/claims.module.js';
  * it independently (public /docs shows only svc; /admin/docs shows all).
  */
 @Module({
-  imports: [ClaimsModule],
+  imports: [ClaimsModule, UserModule],
   controllers: [ServiceApiController],
   providers: [ServiceAuthGuard],
 })

@@ -6,6 +6,7 @@ const apiMock = vi.hoisted(() => ({
   users: vi.fn(),
   user: vi.fn(),
   createUser: vi.fn(),
+  updateUser: vi.fn(),
   grantClaim: vi.fn(),
   bulkGrantClaim: vi.fn(),
   revokeClaim: vi.fn(),
@@ -103,7 +104,7 @@ const CATALOG = [
 ];
 
 /** Open the detail modal for a user and switch to one of its tabs. */
-async function openUserAtTab(username: string, tab: 'Overview' | 'Namespaces' | 'Roles' | 'Grants' | 'Effective') {
+async function openUserAtTab(username: string, tab: 'Overview' | 'Edit' | 'Namespaces' | 'Roles' | 'Grants' | 'Effective') {
   await userEvent.click(await screen.findByText(username));
   await userEvent.click(await screen.findByRole('tab', { name: tab }));
 }
@@ -536,6 +537,64 @@ describe('UsersPage directory sync + bulk grant (docs/03)', () => {
   });
 });
 
+describe('UsersPage edit user', () => {
+  it('edits a local user: profile fields, status and optional new password', async () => {
+    const LOCAL: AdminUser = {
+      id: 'user-3',
+      source: 'local',
+      username: 'luser',
+      email: 'luser@corp.local',
+      displayName: 'Local User',
+      status: 'active',
+      createdAt: '2026-12-05T00:00:00Z',
+    };
+    apiMock.users.mockResolvedValue({ totalCount: 1, items: [LOCAL] });
+    apiMock.user.mockResolvedValue(LOCAL);
+    apiMock.effectiveClaims.mockResolvedValue({ user: null, grants: [] });
+    apiMock.updateUser.mockResolvedValue({ ...LOCAL, username: 'luser2', displayName: 'Renamed' });
+    renderPage();
+
+    await openUserAtTab('luser', 'Edit');
+    const form = screen.getByRole('form', { name: 'edit user' });
+    const username = within(form).getByLabelText(/Username/);
+    await userEvent.clear(username);
+    await userEvent.type(username, 'luser2');
+    const displayName = within(form).getByLabelText(/Display name/);
+    await userEvent.clear(displayName);
+    await userEvent.type(displayName, 'Renamed');
+    await userEvent.type(within(form).getByLabelText(/New password/), 'new-password-123');
+    await userEvent.click(within(form).getByRole('button', { name: /Save changes/ }));
+
+    await waitFor(() =>
+      expect(apiMock.updateUser).toHaveBeenCalledWith('user-3', {
+        username: 'luser2',
+        email: 'luser@corp.local',
+        displayName: 'Renamed',
+        status: 'active',
+        password: 'new-password-123',
+      }),
+    );
+    expect(await screen.findByRole('status')).toHaveTextContent("user 'luser2' updated");
+  });
+
+  it('AD users: profile and password fields are disabled, only status can be saved', async () => {
+    setup();
+    apiMock.updateUser.mockResolvedValue({ ...USER, status: 'disabled' });
+    renderPage();
+
+    await openUserAtTab('jdoe', 'Edit');
+    const form = screen.getByRole('form', { name: 'edit user' });
+    expect(within(form).getByLabelText(/Username/)).toBeDisabled();
+    expect(within(form).getByLabelText(/Email/)).toBeDisabled();
+    expect(within(form).queryByLabelText(/New password/)).not.toBeInTheDocument();
+
+    await userEvent.selectOptions(within(form).getByLabelText(/Status/), 'disabled');
+    await userEvent.click(within(form).getByRole('button', { name: /Save changes/ }));
+
+    await waitFor(() => expect(apiMock.updateUser).toHaveBeenCalledWith('user-1', { status: 'disabled' }));
+  });
+});
+
 describe('UsersPage create user (local)', () => {
   const CREATED: AdminUser = {
     id: 'user-2',
@@ -555,7 +614,7 @@ describe('UsersPage create user (local)', () => {
     await userEvent.click(await screen.findByRole('button', { name: '+ Create user' }));
     const form = screen.getByRole('form', { name: 'create user' });
     await userEvent.type(within(form).getByLabelText(/Username/), 'jsmith');
-    await userEvent.type(within(form).getByLabelText(/Temporary password/), 'temp-password-123');
+    await userEvent.type(within(form).getByLabelText(/^Password/), 'permanent-password-123');
     await userEvent.type(within(form).getByLabelText(/Email/), 'jsmith@corp.local');
     await userEvent.type(within(form).getByLabelText(/Display name/), 'John Smith');
     await userEvent.click(within(form).getByRole('button', { name: 'Create user' }));
@@ -563,7 +622,7 @@ describe('UsersPage create user (local)', () => {
     await waitFor(() =>
       expect(apiMock.createUser).toHaveBeenCalledWith({
         username: 'jsmith',
-        password: 'temp-password-123',
+        password: 'permanent-password-123',
         email: 'jsmith@corp.local',
         displayName: 'John Smith',
       }),
@@ -580,7 +639,7 @@ describe('UsersPage create user (local)', () => {
     await userEvent.click(await screen.findByRole('button', { name: '+ Create user' }));
     const form = screen.getByRole('form', { name: 'create user' });
     await userEvent.type(within(form).getByLabelText(/Username/), 'jsmith');
-    await userEvent.type(within(form).getByLabelText(/Temporary password/), 'short');
+    await userEvent.type(within(form).getByLabelText(/^Password/), 'short');
     await userEvent.click(within(form).getByRole('button', { name: 'Create user' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent('password must be 10');
@@ -595,7 +654,7 @@ describe('UsersPage create user (local)', () => {
     await userEvent.click(await screen.findByRole('button', { name: '+ Create user' }));
     const form = screen.getByRole('form', { name: 'create user' });
     await userEvent.type(within(form).getByLabelText(/Username/), 'jsmith');
-    await userEvent.type(within(form).getByLabelText(/Temporary password/), 'temp-password-123');
+    await userEvent.type(within(form).getByLabelText(/^Password/), 'permanent-password-123');
     await userEvent.click(within(form).getByRole('button', { name: 'Create user' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent('already exists');

@@ -55,6 +55,14 @@ export function UsersPage() {
   useEffect(() => {
     if (!selected) return;
     setNsView(null);
+    setEditError(null);
+    setEditForm({
+      username: selected.username,
+      email: selected.email ?? '',
+      displayName: selected.displayName ?? '',
+      status: selected.status === 'disabled' ? 'disabled' : 'active',
+      password: '',
+    });
     api.userNamespaces(selected.id).then(setNsView).catch(() => setNsView(null));
     api.allNamespaces().then(setNsOptions).catch(() => setNsOptions([]));
     api.userRoles(selected.id).then(setUserRoles).catch(() => setUserRoles([]));
@@ -80,10 +88,21 @@ export function UsersPage() {
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [bulkOpen, setBulkOpen] = useState(false);
 
-  // create-user form (local users: source=local, mustChangePw=true)
+  // create-user form (local users: source=local, permanent password)
   const [showCreate, setShowCreate] = useState(false);
   const [form, setForm] = useState({ username: '', password: '', email: '', displayName: '' });
   const [formError, setFormError] = useState<string | null>(null);
+
+  // admin edit form (full edit for local users; status only for AD users)
+  const [editForm, setEditForm] = useState({
+    username: '',
+    email: '',
+    displayName: '',
+    status: 'active' as 'active' | 'disabled',
+    password: '',
+  });
+  const [editError, setEditError] = useState<string | null>(null);
+  const [editBusy, setEditBusy] = useState(false);
 
   const load = useCallback(
     async (opts?: { page?: number; search?: string; source?: '' | 'ad' | 'local' }) => {
@@ -342,7 +361,7 @@ export function UsersPage() {
         email: email || undefined,
         displayName: form.displayName.trim() || undefined,
       });
-      toast(`user '${created.username}' created — they must set a new password at first login`, 'ok');
+      toast(`user '${created.username}' created — password is permanent until changed here`, 'ok');
       setForm({ username: '', password: '', email: '', displayName: '' });
       setShowCreate(false);
       setSearch('');
@@ -351,6 +370,50 @@ export function UsersPage() {
       setFormError((err as Error).message);
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function saveUserEdit() {
+    if (!selected) return;
+    const isLocal = selected.source === 'local';
+    const username = editForm.username.trim();
+    const email = editForm.email.trim();
+    const displayName = editForm.displayName.trim();
+    setEditError(null);
+    if (isLocal) {
+      if (username.length < 3 || username.length > 100) {
+        setEditError('username must be 3–100 characters');
+        return;
+      }
+      if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        setEditError('email is not a valid address');
+        return;
+      }
+      if (editForm.password && (editForm.password.length < 10 || editForm.password.length > 128)) {
+        setEditError('password must be 10–128 characters');
+        return;
+      }
+    }
+    setEditBusy(true);
+    try {
+      const payload = isLocal
+        ? {
+            username,
+            email: email || null,
+            displayName: displayName || null,
+            status: editForm.status,
+            ...(editForm.password ? { password: editForm.password } : {}),
+          }
+        : { status: editForm.status };
+      const updated = await api.updateUser(selected.id, payload);
+      toast(`user '${updated.username}' updated`, 'ok');
+      setSelected(updated);
+      setEditForm({ ...editForm, password: '' });
+      await load();
+    } catch (err) {
+      setEditError((err as Error).message);
+    } finally {
+      setEditBusy(false);
     }
   }
 
@@ -577,6 +640,9 @@ export function UsersPage() {
           allRoles={allRoles}
           roleBusy={roleBusy}
           busy={busy}
+          editForm={editForm}
+          editError={editError}
+          editBusy={editBusy}
           onClose={() => setSelected(null)}
           onGrantKeysChange={setGrantKeys}
           onGrant={() => void grant()}
@@ -585,6 +651,8 @@ export function UsersPage() {
           onNsSave={saveNamespaces}
           onRoleToggle={toggleRole}
           onRevokeAllSessions={revokeAllSessions}
+          onEditFormChange={setEditForm}
+          onEditSave={() => void saveUserEdit()}
         />
       )}
 
@@ -599,7 +667,7 @@ export function UsersPage() {
       {showCreate && (
         <Modal
           title="Create local user"
-          description="local (non-AD) account — the user must choose their own password at first login (must-change-password)"
+          description="local (non-AD) account — the password is permanent until an admin changes it"
           onClose={() => setShowCreate(false)}
         >
           <form
@@ -618,7 +686,7 @@ export function UsersPage() {
                 required
               />
               <TextField
-                label="Temporary password *"
+                label="Password *"
                 size="small"
                 type="password"
                 value={form.password}

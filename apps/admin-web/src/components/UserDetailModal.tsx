@@ -9,6 +9,7 @@ import {
   Mail,
   IdCard,
   PackagePlus,
+  Pencil,
   Save,
   ScrollText,
   ShieldOff,
@@ -26,6 +27,7 @@ import { Modal } from './Modal.js';
 import { Tabs } from './Tabs.js';
 import { ClaimTreePicker } from './ClaimTreePicker.js';
 import {
+  Alert,
   Button,
   Chip,
   CircularProgress,
@@ -36,6 +38,7 @@ import {
   TableContainer,
   TableHead,
   TableRow,
+  TextField,
 } from '@mui/material';
 
 /**
@@ -95,6 +98,9 @@ export function UserDetailModal({
   allRoles,
   roleBusy,
   busy,
+  editForm,
+  editError,
+  editBusy,
   onClose,
   onGrantKeysChange,
   onGrant,
@@ -103,6 +109,8 @@ export function UserDetailModal({
   onNsSave,
   onRoleToggle,
   onRevokeAllSessions,
+  onEditFormChange,
+  onEditSave,
 }: {
   user: AdminUser;
   effective: EffectiveClaimsView | null;
@@ -117,6 +125,15 @@ export function UserDetailModal({
   allRoles: RoleView[];
   roleBusy: boolean;
   busy: boolean;
+  editForm: {
+    username: string;
+    email: string;
+    displayName: string;
+    status: 'active' | 'disabled';
+    password: string;
+  };
+  editError: string | null;
+  editBusy: boolean;
   onClose: () => void;
   onGrantKeysChange: (next: string[]) => void;
   onGrant: () => void;
@@ -125,8 +142,17 @@ export function UserDetailModal({
   onNsSave: () => void;
   onRoleToggle: (role: RoleView, held: boolean) => void;
   onRevokeAllSessions: () => void;
+  onEditFormChange: (next: {
+    username: string;
+    email: string;
+    displayName: string;
+    status: 'active' | 'disabled';
+    password: string;
+  }) => void;
+  onEditSave: () => void;
 }) {
   const [tab, setTab] = useState('overview');
+  const isLocal = user.source === 'local';
   const grants = effective?.grants ?? [];
 
   // Namespaces: the draft vs saved delta, to badge what Save would change.
@@ -210,6 +236,99 @@ export function UserDetailModal({
                   </div>
                 </div>
               </div>
+            ),
+          },
+          {
+            key: 'edit',
+            label: (
+              <span className="flex items-center gap-1.5">
+                <Pencil className="size-4" aria-hidden />
+                Edit
+              </span>
+            ),
+            content: (
+              <form
+                className="flex flex-col gap-3"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  onEditSave();
+                }}
+                aria-label="edit user"
+              >
+                <p className="hint">
+                  {isLocal
+                    ? 'local account — you can edit profile fields, status, and set a new permanent password'
+                    : 'AD account is read-only here — profile and password are managed in AD; only IdP status can be changed'}
+                </p>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <TextField
+                    label="Username"
+                    size="small"
+                    value={editForm.username}
+                    disabled={!isLocal}
+                    onChange={(e) => onEditFormChange({ ...editForm, username: e.target.value })}
+                    slotProps={{ input: { autoComplete: 'off' } }}
+                  />
+                  <TextField
+                    label="Email"
+                    size="small"
+                    type="email"
+                    value={editForm.email}
+                    disabled={!isLocal}
+                    onChange={(e) => onEditFormChange({ ...editForm, email: e.target.value })}
+                    slotProps={{ input: { autoComplete: 'off' } }}
+                  />
+                  <TextField
+                    label="Display name"
+                    size="small"
+                    value={editForm.displayName}
+                    disabled={!isLocal}
+                    onChange={(e) => onEditFormChange({ ...editForm, displayName: e.target.value })}
+                    slotProps={{ input: { autoComplete: 'off' } }}
+                  />
+                  <TextField
+                    select
+                    label="Status"
+                    size="small"
+                    value={editForm.status}
+                    onChange={(e) =>
+                      onEditFormChange({ ...editForm, status: e.target.value as 'active' | 'disabled' })
+                    }
+                    slotProps={{ select: { native: true }, inputLabel: { shrink: true } }}
+                  >
+                    <option value="active">active</option>
+                    <option value="disabled">disabled</option>
+                  </TextField>
+                  {isLocal && (
+                    <TextField
+                      label="New password"
+                      size="small"
+                      type="password"
+                      value={editForm.password}
+                      onChange={(e) => onEditFormChange({ ...editForm, password: e.target.value })}
+                      placeholder="leave blank to keep current"
+                      slotProps={{ input: { autoComplete: 'new-password' } }}
+                    />
+                  )}
+                </div>
+                {!isLocal && (
+                  <p className="hint">
+                    AD user is flagged disabled when either this status is disabled or the directory reports it
+                    disabled.
+                  </p>
+                )}
+                {editError && (
+                  <Alert severity="error" role="alert">
+                    {editError}
+                  </Alert>
+                )}
+                <div className="form-actions">
+                  <Button variant="contained" size="small" type="submit" disabled={editBusy}>
+                    <Save className="size-4" aria-hidden />
+                    Save changes
+                  </Button>
+                </div>
+              </form>
             ),
           },
           {

@@ -22,9 +22,9 @@
  * spread live in one config object there) instead of hard-coded CSS dots.
  *
  * Contract notes:
- * - POST /interaction/:uid with username/password (and /password for the
- *   must-change-password step) — the e2e suites assert name="password"
- *   and the SSO auto-approve flow relies on this form's presence.
+ * - POST /interaction/:uid with username/password — the e2e suites assert
+ *   name="password" and the SSO auto-approve flow relies on this form's
+ *   presence.
  * - Progressive enhancement: the page emits no inline JavaScript (helmet's
  *   default CSP blocks it). The password visibility toggle is a CSS checkbox
  *   pattern; autofocus is the HTML attribute; the one external same-origin
@@ -52,27 +52,15 @@ function esc(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
-/** The full HTML page. `step` present ⇒ the must-change-password form. */
+/** The full HTML page. */
 export function renderLoginPage(opts: {
   uid: string;
   error: string | null;
-  step: { userId: string } | null;
 }): string {
-  const { uid, error, step } = opts;
-  const action = step
-    ? `/interaction/${encodeURIComponent(uid)}/password`
-    : `/interaction/${encodeURIComponent(uid)}`;
+  const { uid, error } = opts;
+  const action = `/interaction/${encodeURIComponent(uid)}`;
 
-  const fields = step
-    ? `
-        <input type="hidden" name="userId" value="${esc(step.userId)}" />
-        <input id="password" type="text" name="password" class="pw" autocomplete="new-password"
-               required minlength="10" placeholder="رمز عبور جدید — حداقل ۱۰ کاراکتر" dir="ltr"
-               aria-label="رمز عبور جدید" autofocus />
-        <input id="confirm" type="text" name="confirm" class="pw" autocomplete="new-password"
-               required minlength="10" placeholder="تکرار رمز عبور جدید" dir="ltr"
-               aria-label="تکرار رمز عبور جدید" />`
-    : `
+  const fields = `
         <input id="username" type="text" name="username" autocomplete="username"
                required placeholder="نام کاربری" dir="ltr" aria-label="نام کاربری" autofocus />
         <div class="pw-slot">
@@ -82,12 +70,11 @@ export function renderLoginPage(opts: {
           <label for="show-pw" class="eye" title="نمایش / پنهان‌سازی رمز">👁</label>
         </div>`;
 
-  const label = step ? 'رمز جدید' : 'ورود';
-  const heading = step ? 'تعیین رمز عبور جدید' : 'ورود به سامانه‌های سازمان';
-  const submitLabel = step ? 'ثبت و ادامه' : 'ورود';
-  const aside = step
-    ? 'ورود نخست با رمز موقت — برای ادامه، یک رمز عبور اختصاصی برای حساب خود تعیین کنید.'
-    : 'رمزتان را فراموش کرده‌اید؟ اتفاقاً برای همه پیش می‌آید — با پشتیبانی فناوری اطلاعات تماس بگیرید تا بازیابی‌اش کنیم.';
+  const label = 'ورود';
+  const heading = 'ورود به سامانه‌های سازمان';
+  const submitLabel = 'ورود';
+  const aside =
+    'رمزتان را فراموش کرده‌اید؟ اتفاقاً برای همه پیش می‌آید — با پشتیبانی فناوری اطلاعات تماس بگیرید تا بازیابی‌اش کنیم.';
 
   return `<!doctype html>
 <html lang="fa" dir="rtl">
@@ -585,8 +572,7 @@ export function renderLoginPage(opts: {
     <span class="rule" aria-hidden="true"></span>
 
     <section class="form-col">
-      ${step ? '' : `<h2 class="headline">${esc(heading)}</h2>`}
-      ${step ? `<p class="notice">${esc(heading)}</p>` : ''}
+      <h2 class="headline">${esc(heading)}</h2>
       ${error ? `<p class="error" role="alert">${esc(error)}</p>` : ''}
 
       <form method="post" action="${esc(action)}">

@@ -11,7 +11,7 @@ Status as of 2026-11-29 (final). Branch `dev`. **Phase 4 COMPLETE incl. exit cri
 | oidc-provider 9.15.1 wiring: JWT access tokens (ES256), resource indicators, strict rotation, login-only interaction policy, PKCE required | `src/common/libs/oidc/` | ✅ |
 | Adapters: in-memory runtime adapter + Prisma-backed client adapter (clients from `OidcClient` table) | `src/common/libs/oidc/adapters/` | ✅ |
 | Identity resolver (local-first, AD fallback), AD source via ldapts (LDAPS, UPN bind) + dev-mode fixture, local source (argon2id + lockout) | `src/modules/identity/` | ✅ |
-| Single login page (plain HTML, dark-mode aware) incl. forced must-change-password step | `src/modules/identity/controllers/login-interaction.controller.ts` | ✅ |
+| Single login page (plain HTML, dark-mode aware) | `src/modules/identity/controllers/login-interaction.controller.ts` | ✅ |
 | Claims: catalog tree, grants (3 levels), JWT `claims[]` filtered to resource namespace, `hasClaim` dot-boundary matcher | `src/modules/claims/`, `src/common/utils/claims.ts` | ✅ |
 | **Broker: HMAC-signed envelopes, memory driver (dev) + amqplib driver (prod), audit trail** | `src/common/infrastructure/broker/` | ✅ Phase 2 |
 | **Broker consumer: catalog sync — bare claims prefixed by the IdP from the verified client row, with reconciliation (retires what a client stops declaring). No grants consumer, so services cannot grant** | `src/modules/claims/services/broker-consumers.service.ts` | ✅ Phase 2 |
@@ -176,7 +176,7 @@ Every row of [08](./08-security-considerations.md) against the code as built:
 | LDAPS only, CA validation, refuse on cert failure | ✅ implemented (live-DC path; dev runs the fixture) | `ad-identity-source.provider.ts` |
 | AD password transient only | ✅ by design — bind call, never logged/persisted | resolver + AD source |
 | Login-page brute force: rate limit per username + source IP | ✅ 5/5min → 15min lock, ip threshold 4× (fixed lockout window, not exponential backoff — documented simplification) | `login-throttle.service.ts` |
-| argon2id, min length, forced first change | ✅ | `password.ts`, local source, interaction flow |
+| argon2id, min length (permanent passwords, admin/client-managed) | ✅ | `password.ts`, local source, interaction flow |
 | Local lockout mirror (`failed_attempts`/`locked_until`) | ✅ | local source + users service |
 | Local-first then AD (no typo-driven AD binds) | ✅ (incl. the Phase 4 resolver fix) | `identity-resolver.service.ts` |
 | Refresh rotation + reuse detection → family revoke + **audit event** | ✅ — provider replay path emits `grant.revoked`, hooked into SecurityEvent; e2e replays a rotated token and asserts family death + audit row | phase4 e2e |

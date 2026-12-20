@@ -9,7 +9,7 @@ Mandatory mitigations, not nice-to-haves. Each maps to a threat we accept exists
 | Password sniffing on the AD path | **LDAPS (636) only**, TLS certificate validation against the corporate CA; refuse to start on cert failure |
 | IdP becoming a password store | AD passwords exist only transiently in memory for the bind call; never logged, never persisted |
 | Brute force via the login page | Rate limiting + exponential backoff per username and per source IP; AD accounts additionally inherit **AD lockout policy** |
-| Local-user password theft | **argon2id** hashes; no plaintext, no admin "view password"; minimum-length policy; forced change on first login for admin-created accounts |
+| Local-user password theft | **argon2id** hashes; no plaintext, no admin "view password"; minimum-length policy; passwords are permanent until an admin or a namespace-trusted client changes them (no forced first-login change) |
 | Local users never locking out | `failed_attempts` + `locked_until` mirroring the AD policy — both account types must look identical to an attacker |
 | Typos causing AD lockouts | AD fallback **only when the username is not a known local user** — no accidental failed binds against AD |
 
@@ -45,7 +45,8 @@ Mandatory mitigations, not nice-to-haves. Each maps to a threat we accept exists
 
 | Threat | Mitigation |
 | --- | --- |
-| Admin takeover | Admin accounts are IdP users with a dedicated claim (`idp.admin.*`); password ops only for `source='local'`; every admin action writes an append-only **audit event** |
+| Admin takeover | Admin accounts are IdP users with a dedicated claim (`idp.admin.*`); profile/password ops only for `source='local'`, AD accounts read-only for those fields (status remains controllable); every admin action writes an append-only **audit event** |
+| Trusted client abusing user management | Trusted clients can create local users only in their own namespace and change passwords only for local users holding their namespace; namespace comes from the authenticated client row, never the request body; non-member/unknown ids get identical 404 responses |
 | No traceability | Audit log records logins, failed logins, grant changes, revocations, broker-applied changes (actor, target, detail, IP, timestamp) |
 | Swagger leaking in prod | Already handled by the template: docs disabled when `NODE_ENV` starts with `prod` |
 

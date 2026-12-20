@@ -33,8 +33,7 @@ import { renderLoginPage } from '../views/login-page.js';
  * provider.interactionFinished(req, res, { login: { accountId } }) — oidc-provider
  * then issues the code and redirects back to the requesting service.
  *
- * Consent is never prompted (login-only interaction policy). Local users with
- * mustChangePw=true go through a forced password-change step first (docs/03).
+ * Consent is never prompted (login-only interaction policy).
  *
  * NAMESPACE GATE: a user may only log in to a client whose serviceNamespace
  * they hold a membership row for (docs/06). Enforced in TWO places — the
@@ -92,7 +91,7 @@ export class LoginInteractionController {
       return;
     }
 
-    res.type('html').status(200).send(renderLoginPage({ uid, error: null, step: null }));
+    res.type('html').status(200).send(renderLoginPage({ uid, error: null }));
   }
 
   @Post(':uid')
@@ -108,7 +107,7 @@ export class LoginInteractionController {
     const ip = req.ip;
 
     if (!username || !password) {
-      res.status(200).send(renderLoginPage({ uid, error: 'نام کاربری و رمز عبور الزامی است.', step: null }));
+      res.status(200).send(renderLoginPage({ uid, error: 'نام کاربری و رمز عبور الزامی است.' }));
       return;
     }
 
@@ -124,7 +123,7 @@ export class LoginInteractionController {
         ? `تلاش‌های ناموفق زیاد بود؛ ${seconds} ثانیه دیگر دوباره امتحان کنید.`
         : 'تلاش‌های ناموفق زیاد بود؛ کمی صبر کنید و دوباره امتحان کنید.';
       res.status((err as { status: number }).status ?? 423).send(
-        renderLoginPage({ uid, error: faError, step: null }),
+        renderLoginPage({ uid, error: faError }),
       );
       return;
     }
@@ -136,7 +135,7 @@ export class LoginInteractionController {
       this.logger.error(`login failed for ${username}: ${String(err)}`);
       // Wrong credentials / disabled account — same message for both (docs/08).
       await this.throttle.recordFailure(username, ip);
-      res.status(200).send(renderLoginPage({ uid, error: 'نام کاربری یا رمز عبور اشتباه است.', step: null }));
+      res.status(200).send(renderLoginPage({ uid, error: 'نام کاربری یا رمز عبور اشتباه است.' }));
       return;
     }
 
@@ -162,60 +161,12 @@ export class LoginInteractionController {
         renderLoginPage({
           uid,
           error: 'حساب شما به این سامانه دسترسی ندارد — با پشتیبانی تماس بگیرید.',
-          step: null,
         }),
       );
       return;
     }
 
-    if (login.mustChangePassword) {
-      // Forced first-login change (local users only).
-      res.status(200).send(renderLoginPage({ uid, error: null, step: { userId: login.user.id } }));
-      return;
-    }
-
     await this.finishLogin(req, res, login.user.id);
-  }
-
-  @Post(':uid/password')
-  async changePassword(
-    @Param('uid') uid: string,
-    @Body() body: { userId?: string; password?: string; confirm?: string },
-    @Req() req: Request,
-    @Res() res: Response,
-  ): Promise<void> {
-    await this.guardInteraction(uid, res);
-    const { userId, password, confirm } = body;
-
-    if (!userId || !password || password !== confirm) {
-      res.status(200).send(renderLoginPage({ uid, error: 'تکرار رمز عبور با رمز جدید یکسان نیست.', step: null }));
-      return;
-    }
-    if (password.length < 10) {
-      res.status(200).send(renderLoginPage({ uid, error: 'رمز عبور جدید باید حداقل ۱۰ کاراکتر باشد.', step: null }));
-      return;
-    }
-
-    // The membership can have been revoked between the login submit and this
-    // step — the gate applies here too, or a half-finished interaction would
-    // let a just-removed user set a password and land a session.
-    const interaction = await this.provider.Interaction.find(uid).catch(() => undefined);
-    if (interaction) {
-      const gate = await this.namespaceGate(interaction, userId);
-      if (!gate.ok && gate.reason === 'not-a-member') {
-        res.status(200).send(
-          renderLoginPage({
-            uid,
-            error: 'حساب شما به این سامانه دسترسی ندارد — با پشتیبانی تماس بگیرید.',
-            step: null,
-          }),
-        );
-        return;
-      }
-    }
-
-    await this.usersService.userChangeLocalPassword(userId, password, false);
-    await this.finishLogin(req, res, userId);
   }
 
   // ─── helpers ───────────────────────────────────────────────
@@ -265,7 +216,8 @@ export class LoginInteractionController {
     if (!session || session.accountId !== snapshot.accountId) return null;
 
     const user = await this.usersService.userGetById(snapshot.accountId).catch(() => null);
-    if (!user || user.status !== 'active') return null;
+    // Same AND rule as the credential path: admin status AND directory state.
+    if (!user || user.status !== 'active' || user.adEnabled === false) return null;
 
     // Namespace gate for the silent path (see method doc).
     const gate = await this.namespaceGate(interaction, snapshot.accountId);

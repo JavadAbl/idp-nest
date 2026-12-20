@@ -1,0 +1,375 @@
+import { beforeAll, afterAll, describe, expect, it } from 'vitest';
+import request from 'supertest';
+import type { INestApplication } from '@nestjs/common';
+import { createHash } from 'node:crypto';
+import { createIdpTestApp } from './support/idp-test-app.js';
+import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.js';
+import { ensureFixtureNamespaces } from './support/fixture-namespaces.js';
+import { hashPassword } from '#common/utils/password.js';
+
+const IDP = 'http://localhost:3000';
+const REDIRECT = 'http://localhost:4200/api/auth/callback';
+const RESOURCE = 'http://localhost:3000/rs/sales';
+
+function pkcePair(): { verifier: string; challenge: string } {
+  const verifier = 'svc-users-e2e-verifier-0123456789abcdefghijklmnopqrstuvwxyz012345';
+  const challenge = createHash('sha256').update(verifier).digest('base64url');
+  return { verifier, challenge };
+}
+
+/**
+ * Trusted-client user management + admin user editing (docs/03, docs/14 §3).
+ *
+ * - Trusted clients create LOCAL users bound to exactly their own namespace.
+ * - Trusted clients change passwords of local users holding their namespace
+ *   (admin-created or created by a sibling client sharing the namespace).
+ * - Only the admin edits profiles; AD accounts are read-only for profile and
+ *   password; status works for both sources and is ANDed with adEnabled.
+ */
+describe('Trusted clients: user creation + password change (e2e)', () => {
+  let app: INestApplication;
+  let prisma: PrismaProvider;
+  let adminToken: string;
+
+  const basic = (id: string, secret: string) =>
+    `Basic ${Buffer.from(`${id}:${secret}`).toString('base64')}`;
+
+  const sales = () => basic('sales-portal', 'sales-secret');
+  const hr = () => basic('hr-portal', 'hr-secret');
+
+  /** Full OIDC login through the interaction form for sales-portal. */
+  async function interactionLogin(
+    username: string,
+    password: string,
+  ): Promise<{ status: number; tokens?: { access_token: string } }> {
+    const { verifier, challenge } = pkcePair();
+    const agent = request.agent(app.getHttpServer());
+    const auth = await agent.get(
+      `/oidc/auth?client_id=sales-portal&response_type=code&scope=${encodeURIComponent('openid')}` +
+        `&redirect_uri=${encodeURIComponent(REDIRECT)}&resource=${encodeURIComponent(RESOURCE)}` +
+        `&code_challenge=${challenge}&code_challenge_method=S256&state=su&nonce=su-nonce`,
+    );
+    if (auth.status !== 303) return { status: auth.status };
+    const interactionUrl = new URL(auth.headers.location, IDP);
+    await agent.get(interactionUrl.pathname + interactionUrl.search);
+    const submit = await agent
+      .post(interactionUrl.pathname + interactionUrl.search)
+      .send({ username, password });
+    if (submit.status !== 303) return { status: submit.status };
+    const resumeUrl = new URL(submit.headers.location!);
+    const resume = await agent.get(resumeUrl.pathname + resumeUrl.search);
+    if (resume.status !== 303) return { status: resume.status };
+    const callback = new URL(resume.headers.location, REDIRECT);
+    const code = callback.searchParams.get('code');
+    if (!code) return { status: 500 };
+    const token = await request(app.getHttpServer())
+      .post('/oidc/token')
+      .set('authorization', sales())
+      .type('form')
+      .send({
+        grant_type: 'authorization_code',
+        code,
+        redirect_uri: REDIRECT,
+        code_verifier: verifier,
+        resource: RESOURCE,
+      });
+    return token.status === 200
+      ? { status: 200, tokens: token.body as { access_token: string } }
+      : { status: token.status };
+  }
+
+  const TEST_USERNAMES = [
+    'svc-created-sales',
+    'svc-created-sales-dup',
+    'svc-dup-probe',
+    'svc-shared-user',
+    'svc-hr-only-user',
+    'svc-ad-user',
+    'admin-edit-local',
+    'svc-created-ns-probe',
+  ];
+
+  const cleanupUsers = async () => {
+    const users = await prisma.user.findMany({
+      where: { username: { in: TEST_USERNAMES } },
+      select: { id: true },
+    });
+    const ids = users.map((u) => u.id);
+    if (ids.length === 0) return;
+    await prisma.localCredential.deleteMany({ where: { userId: { in: ids } } });
+    await prisma.userNamespace.deleteMany({ where: { userId: { in: ids } } });
+    await prisma.grant.deleteMany({ where: { userId: { in: ids } } });
+    await prisma.userRole.deleteMany({ where: { userId: { in: ids } } });
+    await prisma.session.deleteMany({ where: { userId: { in: ids } } });
+    await prisma.user.deleteMany({ where: { id: { in: ids } } });
+  };
+
+  beforeAll(async () => {
+    app = await createIdpTestApp();
+    await app.init();
+    prisma = app.get(PrismaProvider);
+
+    const res = await request(app.getHttpServer())
+      .post('/api/auth/admin-token')
+      .send({
+        username: process.env.IDP_ADMIN_USERNAME ?? 'admin',
+        password: process.env.IDP_ADMIN_PASSWORD ?? 'admin-password-123',
+      });
+    adminToken = res.body.token as string;
+
+    await prisma.oidcClient.update({ where: { clientId: 'sales-portal' }, data: { trusted: true } });
+    await prisma.oidcClient.update({ where: { clientId: 'hr-portal' }, data: { trusted: false } });
+
+    // Cleanup any rows from a previous run so usernames are free.
+    await cleanupUsers();
+  }, 90_000);
+
+  afterAll(async () => {
+    await cleanupUsers();
+    await app?.close();
+  });
+
+  it('untrusted client: user creation and password change are 403', async () => {
+    const create = await request(app.getHttpServer())
+      .post('/api/svc/me/users')
+      .set('authorization', hr())
+      .send({ username: 'svc-hr-only-user', password: 'password-12345' })
+      .expect(403);
+    expect(String(create.body.message)).toContain('not trusted');
+
+    const pwd = await request(app.getHttpServer())
+      .patch('/api/svc/me/users/00000000-0000-4000-8000-000000000000/password')
+      .set('authorization', hr())
+      .send({ password: 'password-12345' })
+      .expect(403);
+    expect(String(pwd.body.message)).toContain('not trusted');
+  });
+
+  it('trusted client creates a local user bound to exactly its own namespace', async () => {
+    const created = await request(app.getHttpServer())
+      .post('/api/svc/me/users')
+      .set('authorization', sales())
+      .send({
+        username: 'svc-created-sales',
+        password: 'password-12345',
+        email: 'svc-created-sales@corp.local',
+        displayName: 'Svc Created Sales',
+      })
+      .expect(201);
+
+    expect(created.body.username).toBe('svc-created-sales');
+    expect(created.body.source).toBe('local');
+    expect(created.body.status).toBe('active');
+    expect(created.body.namespaces).toEqual(['sales']);
+
+    const row = await prisma.user.findUniqueOrThrow({
+      where: { username: 'svc-created-sales' },
+      include: { namespaces: true, localCredential: true },
+    });
+    expect(row.createdBy).toBe('svc:sales-portal');
+    expect(row.namespaces.map((n) => n.service)).toEqual(['sales']);
+    expect(row.namespaces[0].assignedBy).toBe('svc:sales-portal');
+    expect(row.localCredential).not.toBeNull();
+  });
+
+  it('trusted client cannot widen namespaces via the body — namespace comes from the client row only', async () => {
+    const created = await request(app.getHttpServer())
+      .post('/api/svc/me/users')
+      .set('authorization', sales())
+      .send({
+        username: 'svc-created-ns-probe',
+        password: 'password-12345',
+        namespaces: ['sales', 'hr'],
+      })
+      .expect(201);
+    expect(created.body.namespaces).toEqual(['sales']);
+    const row = await prisma.user.findUniqueOrThrow({
+      where: { username: 'svc-created-ns-probe' },
+      include: { namespaces: true },
+    });
+    expect(row.namespaces.map((n) => n.service)).toEqual(['sales']);
+  });
+
+  it('duplicate username returns 409', async () => {
+    await request(app.getHttpServer())
+      .post('/api/svc/me/users')
+      .set('authorization', sales())
+      .send({ username: 'svc-created-sales', password: 'password-12345' })
+      .expect(409);
+  });
+
+  it('trusted client changes password for a local user holding its namespace', async () => {
+    // A user who belongs to BOTH namespaces: every namespace's trusted client
+    // may change the password (created by the admin console, not by sales).
+    await prisma.user.create({
+      data: {
+        source: 'local',
+        username: 'svc-shared-user',
+        status: 'active',
+        localCredential: { create: { passwordHash: await hashPassword('old-password-123') } },
+      },
+    });
+    await ensureFixtureNamespaces(prisma, 'svc-shared-user', ['sales', 'hr']);
+    const shared = await prisma.user.findUniqueOrThrow({ where: { username: 'svc-shared-user' } });
+
+    await request(app.getHttpServer())
+      .patch(`/api/svc/me/users/${shared.id}/password`)
+      .set('authorization', sales())
+      .send({ password: 'new-password-123' })
+      .expect(200);
+
+    // hr-portal is untrusted in this fixture: trust gate comes first (403).
+    await request(app.getHttpServer())
+      .patch(`/api/svc/me/users/${shared.id}/password`)
+      .set('authorization', hr())
+      .send({ password: 'nope-password-123' })
+      .expect(403);
+
+    // Once trusted, hr-portal may change it too — the user belongs to hr.
+    await prisma.oidcClient.update({ where: { clientId: 'hr-portal' }, data: { trusted: true } });
+    await request(app.getHttpServer())
+      .patch(`/api/svc/me/users/${shared.id}/password`)
+      .set('authorization', hr())
+      .send({ password: 'newer-password-123' })
+      .expect(200);
+
+    // A trusted hr-portal cannot touch a sales-only user (404, same as unknown).
+    const salesOnly = await prisma.user.findUniqueOrThrow({ where: { username: 'svc-created-sales' } });
+    const cross = await request(app.getHttpServer())
+      .patch(`/api/svc/me/users/${salesOnly.id}/password`)
+      .set('authorization', hr())
+      .send({ password: 'cross-password-123' });
+    expect(cross.status).toBe(404);
+
+    const unknown = await request(app.getHttpServer())
+      .patch('/api/svc/me/users/00000000-0000-4000-8000-000000000000/password')
+      .set('authorization', sales())
+      .send({ password: 'password-12345' });
+    expect(unknown.status).toBe(404);
+    expect(cross.body.message).toBe(unknown.body.message);
+
+    await prisma.oidcClient.update({ where: { clientId: 'hr-portal' }, data: { trusted: false } });
+  });
+
+  it('trusted client cannot change an AD user password (409)', async () => {
+    const ad = await prisma.user.upsert({
+      where: { username: 'svc-ad-user' },
+      update: { status: 'active' },
+      create: {
+        source: 'ad',
+        externalId: 'S-1-5-21-0000000000-0000000000-0000000000-9999',
+        username: 'svc-ad-user',
+        status: 'active',
+      },
+    });
+    await ensureFixtureNamespaces(prisma, 'svc-ad-user', ['sales']);
+    await request(app.getHttpServer())
+      .patch(`/api/svc/me/users/${ad.id}/password`)
+      .set('authorization', sales())
+      .send({ password: 'password-12345' })
+      .expect(409);
+  });
+
+  it('admin edits a local user: username, email, displayName, status, password', async () => {
+    const created = await request(app.getHttpServer())
+      .post('/api/Users')
+      .set('authorization', `Bearer ${adminToken}`)
+      .send({ username: 'admin-edit-local', password: 'initial-password-1' })
+      .expect(201);
+    const id = created.body.id as string;
+
+    const updated = await request(app.getHttpServer())
+      .patch(`/api/Users/${id}`)
+      .set('authorization', `Bearer ${adminToken}`)
+      .send({
+        username: 'admin-edit-local',
+        email: 'edited@corp.local',
+        displayName: 'Edited Local',
+        status: 'disabled',
+        password: 'changed-password-1',
+      })
+      .expect(200);
+    expect(updated.body.email).toBe('edited@corp.local');
+    expect(updated.body.displayName).toBe('Edited Local');
+    expect(updated.body.status).toBe('disabled');
+
+    const row = await prisma.user.findUniqueOrThrow({
+      where: { id },
+      include: { localCredential: true },
+    });
+    expect(row.localCredential).not.toBeNull();
+  });
+
+  it('admin status toggle works for AD users, but AD profile/password edits are rejected (409)', async () => {
+    const ad = await prisma.user.upsert({
+      where: { username: 'svc-ad-user' },
+      update: { status: 'active' },
+      create: {
+        source: 'ad',
+        externalId: 'S-1-5-21-0000000000-0000000000-0000000000-9999',
+        username: 'svc-ad-user',
+        status: 'active',
+      },
+    });
+
+    await request(app.getHttpServer())
+      .patch(`/api/Users/${ad.id}`)
+      .set('authorization', `Bearer ${adminToken}`)
+      .send({ status: 'disabled' })
+      .expect(200);
+
+    await request(app.getHttpServer())
+      .patch(`/api/Users/${ad.id}`)
+      .set('authorization', `Bearer ${adminToken}`)
+      .send({ displayName: 'Nope' })
+      .expect(409);
+
+    await request(app.getHttpServer())
+      .patch(`/api/Users/${ad.id}`)
+      .set('authorization', `Bearer ${adminToken}`)
+      .send({ password: 'password-12345' })
+      .expect(409);
+  });
+
+  it('a client-created local user logs in directly (no password-change step)', async () => {
+    const login = await interactionLogin('svc-created-sales', 'password-12345');
+    expect(login.status).toBe(200);
+    expect(login.tokens?.access_token).toBeTruthy();
+  });
+
+  it('AD login is refused when the admin status is disabled (even with AD active)', async () => {
+    // jdoe is the dev-mode AD fixture user; make sure it holds sales (seed)
+    // and is active in both dimensions to start.
+    await ensureFixtureNamespaces(prisma, 'jdoe', ['sales']);
+    await prisma.user.updateMany({
+      where: { username: 'jdoe' },
+      data: { status: 'active', adEnabled: true },
+    });
+
+    // Baseline: AD login works.
+    expect((await interactionLogin('jdoe', 'domain-password-123')).tokens).toBeTruthy();
+
+    // Admin disabled, AD still enabled → login refused.
+    await prisma.user.updateMany({ where: { username: 'jdoe' }, data: { status: 'disabled', adEnabled: true } });
+    expect((await interactionLogin('jdoe', 'domain-password-123')).tokens).toBeUndefined();
+
+    // Restore.
+    await prisma.user.updateMany({ where: { username: 'jdoe' }, data: { status: 'active', adEnabled: true } });
+    expect((await interactionLogin('jdoe', 'domain-password-123')).tokens).toBeTruthy();
+  });
+
+  it('an admin-disabled local user cannot log in', async () => {
+    const user = await prisma.user.findUniqueOrThrow({ where: { username: 'svc-created-sales' } });
+    await request(app.getHttpServer())
+      .patch(`/api/Users/${user.id}`)
+      .set('authorization', `Bearer ${adminToken}`)
+      .send({ status: 'disabled' })
+      .expect(200);
+    expect((await interactionLogin('svc-created-sales', 'password-12345')).tokens).toBeUndefined();
+    await request(app.getHttpServer())
+      .patch(`/api/Users/${user.id}`)
+      .set('authorization', `Bearer ${adminToken}`)
+      .send({ status: 'active' })
+      .expect(200);
+  });
+});

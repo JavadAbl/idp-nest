@@ -164,7 +164,7 @@ describe('Roles (e2e)', () => {
           username,
           displayName: 'Role E2E',
           status: 'active',
-          localCredential: { create: { passwordHash: await hashPassword(pass), mustChangePw: false } },
+          localCredential: { create: { passwordHash: await hashPassword(pass) } },
         },
       });
       await ensureFixtureNamespaces(prisma, username, ['hr']);

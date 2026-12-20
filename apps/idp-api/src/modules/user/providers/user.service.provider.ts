@@ -29,8 +29,20 @@ export class UsersProvider extends UsersServiceContract {
     return this.usersService.userCreateLocal(payload);
   }
 
-  userChangeLocalPassword(userId: string, newPassword: string, mustChange: boolean) {
-    return this.usersService.userChangeLocalPassword(userId, newPassword, mustChange);
+  userChangeLocalPassword(userId: string, newPassword: string) {
+    return this.usersService.userChangeLocalPassword(userId, newPassword);
+  }
+
+  userChangeLocalPasswordForNamespace(namespace: string, userId: string, newPassword: string) {
+    return this.usersService.userChangeLocalPasswordForNamespace(namespace, userId, newPassword);
+  }
+
+  userAdminUpdate(
+    userId: string,
+    payload: Parameters<UsersService['userAdminUpdate']>[1],
+    actor: string,
+  ) {
+    return this.usersService.userAdminUpdate(userId, payload, actor);
   }
 
   userRecordLocalFailure(username: string) {

@@ -53,8 +53,8 @@ describe('OIDC client contract (docs/14)', () => {
       });
       await prisma.localCredential.upsert({
         where: { userId: existing.id },
-        update: { passwordHash, failedAttempts: 0, lockedUntil: null, mustChangePw: false },
-        create: { userId: existing.id, passwordHash, mustChangePw: false },
+        update: { passwordHash, failedAttempts: 0, lockedUntil: null },
+        create: { userId: existing.id, passwordHash },
       });
     } else {
       await prisma.user.create({
@@ -64,7 +64,7 @@ describe('OIDC client contract (docs/14)', () => {
           displayName: 'OIDC Contract Probe',
           email: probeEmail,
           status: 'active',
-          localCredential: { create: { passwordHash, mustChangePw: false } },
+          localCredential: { create: { passwordHash } },
         },
       });
     }

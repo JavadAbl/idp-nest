@@ -88,4 +88,6 @@ the deny-cache.
    wins — report the discrepancy so the skill can be corrected.
 8. **Namespace membership gates login** — a user must hold your client's
    serviceNamespace (assigned by an IdP admin) or the login page refuses
-   them; the client cannot grant memberships through `/svc/me`.
+   them; the client cannot grant memberships through `/svc/me`. Trusted
+   clients can create local users in their own namespace and change local
+   users' passwords where the user holds their namespace (see `idp-svc-api`).

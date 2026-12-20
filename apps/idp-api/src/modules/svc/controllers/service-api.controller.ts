@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -6,6 +7,7 @@ import {
   Get,
   HttpCode,
   HttpStatus,
+  NotFoundException,
   Param,
   Patch,
   Post,
@@ -20,6 +22,7 @@ import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.
 import { ClaimsServiceContract } from '#modules/claims/contracts/claims-service.contract.js';
 import { NamespaceService } from '#modules/claims/services/namespace.service.js';
 import { RoleService } from '#modules/claims/services/role.service.js';
+import { UsersServiceContract } from '#modules/user/contracts/user-service.contract.js';
 import { ServiceAuthGuard } from '#common/guards/service-auth.guard.js';
 import { mapSvcErrors } from './svc-errors.js';
 
@@ -38,6 +41,10 @@ import { mapSvcErrors } from './svc-errors.js';
  *   GET  /svc/me/roles                -> my namespace's roles
  *
  * WRITE — TRUSTED clients only (docs/06):
+ *   POST   /svc/me/users                   -> create a local user bound to MY
+ *                                             namespace (permanent password)
+ *   PATCH  /svc/me/users/:userId/password  -> change a local related user's
+ *                                             password (own namespace only)
  *   POST   /svc/me/users/:userId/claims    -> replace-exact set of the user's
  *                                             claims in MY namespace.
  *   POST   /svc/me/roles                   -> create a role in MY namespace
@@ -47,8 +54,10 @@ import { mapSvcErrors } from './svc-errors.js';
  *   DELETE /svc/me/roles/:roleId/assign/:userId -> unassign one related user
  *
  * Trust is a console decision; a client can never grant it to itself.
- * Namespace memberships remain console-only — there is deliberately no write
- * route for them here.
+ * Namespace memberships after creation remain console-only — a trusted client
+ * can create a user (which gets exactly its own namespace) and change the
+ * password of any local user holding its namespace, but cannot edit any other
+ * user field or add/remove memberships.
  */
 @ApiTags('svc')
 @UseGuards(ServiceAuthGuard)
@@ -59,6 +68,7 @@ export class ServiceApiController {
     private readonly namespaces: NamespaceService,
     private readonly claimsService: ClaimsServiceContract,
     private readonly roles: RoleService,
+    private readonly users: UsersServiceContract,
   ) {}
 
   // -- my related users (READ) ------------------------------------
@@ -157,6 +167,86 @@ export class ServiceApiController {
       // mint for the user, not other services' business.
       claims: all.filter((g) => g.claimKey.split('.')[0] === req.service!.serviceNamespace),
     };
+  }
+
+  // -- my users (WRITE — trusted only) ----------------------------
+
+  @Post('users')
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({
+    summary: 'TRUSTED clients only: create a local user bound to my namespace',
+    description:
+      'Body: { username, password, email?, displayName? } — creates a local account with a permanent password and ' +
+      'exactly this client\u2019s namespace membership. Namespace is derived from the authenticated client row, never ' +
+      'the body. 403 when the client is not trusted; 409 when the username already exists.',
+  })
+  async createUser(
+    @Req() req: SvcRequest,
+    @Body() body: { username?: string; password?: string; email?: string; displayName?: string },
+  ) {
+    this.assertTrusted(req);
+    const username = typeof body?.username === 'string' ? body.username.trim() : '';
+    const password = typeof body?.password === 'string' ? body.password : '';
+    const email = typeof body?.email === 'string' ? body.email.trim() : undefined;
+    const displayName = typeof body?.displayName === 'string' ? body.displayName.trim() : undefined;
+    if (username.length < 3 || username.length > 100) {
+      throw new BadRequestException('username must be 3–100 characters');
+    }
+    if (password.length < 10 || password.length > 128) {
+      throw new BadRequestException('password must be 10–128 characters');
+    }
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      throw new BadRequestException('email is not a valid address');
+    }
+    if (displayName !== undefined && displayName.length > 200) {
+      throw new BadRequestException('displayName must be at most 200 characters');
+    }
+
+    const actor = `svc:${req.service!.clientId}`;
+    const user = await this.users.userCreateLocal({
+      username,
+      password,
+      ...(email ? { email } : {}),
+      ...(displayName ? { displayName } : {}),
+      createdBy: actor,
+      namespaces: [req.service!.serviceNamespace],
+      namespacesAssignedBy: actor,
+    });
+    return {
+      id: user.id,
+      username: user.username,
+      email: user.email,
+      displayName: user.displayName,
+      source: user.source,
+      status: user.status,
+      namespaces: [req.service!.serviceNamespace],
+    };
+  }
+
+  @Patch('users/:userId/password')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: "TRUSTED clients only: change a related local user's password",
+    description:
+      'Body: { password } (10–128). The target must hold this client\u2019s namespace; unknown and non-member users ' +
+      'both return 404 (no existence oracle). AD users return 409 — their password is managed in the directory.',
+  })
+  async changeUserPassword(
+    @Req() req: SvcRequest,
+    @Param('userId') userId: string,
+    @Body() body: { password?: string },
+  ) {
+    this.assertTrusted(req);
+    const password = typeof body?.password === 'string' ? body.password : '';
+    if (password.length < 10 || password.length > 128) {
+      throw new BadRequestException('password must be 10–128 characters');
+    }
+    await this.users.userChangeLocalPasswordForNamespace(
+      req.service!.serviceNamespace,
+      userId,
+      password,
+    );
+    return { userId, passwordChanged: true };
   }
 
   // -- my users' claims (WRITE — trusted only) ---------------------

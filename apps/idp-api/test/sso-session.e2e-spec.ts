@@ -63,8 +63,8 @@ describe('SSO across clients', () => {
       await prisma.user.update({ where: { id: existing.id }, data: { status: 'active' } });
       await prisma.localCredential.upsert({
         where: { userId: existing.id },
-        update: { passwordHash, failedAttempts: 0, lockedUntil: null, mustChangePw: false },
-        create: { userId: existing.id, passwordHash, mustChangePw: false },
+        update: { passwordHash, failedAttempts: 0, lockedUntil: null },
+        create: { userId: existing.id, passwordHash },
       });
     } else {
       await prisma.user.create({
@@ -73,7 +73,7 @@ describe('SSO across clients', () => {
           username: PROBE_USER,
           displayName: 'SSO Probe',
           status: 'active',
-          localCredential: { create: { passwordHash, mustChangePw: false } },
+          localCredential: { create: { passwordHash } },
         },
       });
     }

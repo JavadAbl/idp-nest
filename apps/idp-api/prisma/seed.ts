@@ -149,7 +149,7 @@ async function seedHrClient() {
  * client's namespace, so the demo data needs some rows or nobody can log in
  * after this lands:
  *
- * - a local `admin` user (mustChangePw=false) holding hr + sales — the
+ * - a local `admin` user holding hr + sales — the
  *   fixture every dev/e2e flow logs in with;
  * - `jdoe`, the dev AD fixture, holding hr + sales as well — the AD-path
  *   suites (phase4, ad-sync) log in as jdoe and the ad-sync suite's imported
@@ -192,7 +192,7 @@ async function seedDemoUsers() {
       username: 'admin',
       displayName: 'Seed Admin',
       status: 'active',
-      localCredential: { create: { passwordHash: await hashSeedPassword('admin-password-123'), mustChangePw: false } },
+      localCredential: { create: { passwordHash: await hashSeedPassword('admin-password-123') } },
     },
   });
   await prisma.user.upsert({

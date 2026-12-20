@@ -4,16 +4,10 @@ import { renderLoginPage } from './login-page.js';
 
 /**
  * The single branded login page contract: form fields, RTL, brand identity,
- * branding assets, the must-change-password step, and the logo-in-vault
- * layout with its animation tempo.
+ * branding assets, and the logo-in-vault layout with its animation tempo.
  */
 
-const OPTS = { uid: 'some-uid', error: null, step: null } as const;
-const STEP_OPTS = {
-  uid: 'some-uid',
-  error: null,
-  step: { userId: 'user-1' },
-} as const;
+const OPTS = { uid: 'some-uid', error: null } as const;
 
 describe('login page shared contract', () => {
   it('keeps the e2e-asserted form contract', () => {
@@ -26,11 +20,11 @@ describe('login page shared contract', () => {
     expect(html).toContain(brandingUrl('logo'));
   });
 
-  it('renders the must-change-password step against /password', () => {
-    const html = renderLoginPage({ ...STEP_OPTS });
-    expect(html).toContain('action="/interaction/some-uid/password"');
-    expect(html).toMatch(/name="userId" value="user-1"/);
-    expect(html).toMatch(/name="confirm"/);
+  it('has no first-login password-change step anymore', () => {
+    const html = renderLoginPage({ ...OPTS });
+    expect(html).not.toContain('/password');
+    expect(html).not.toMatch(/name="userId"/);
+    expect(html).not.toMatch(/name="confirm"/);
   });
 
   it('surfaces the error message as a role=alert paragraph', () => {

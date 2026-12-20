@@ -10,7 +10,7 @@ export abstract class UsersServiceContract {
   /** Local user by username with the credential row included (login path). */
   abstract userFindLocalByUsernameWithCredential(
     username: string,
-  ): Promise<(User & { localCredential: { passwordHash: string; mustChangePw: boolean; failedAttempts: number; lockedUntil: Date | null } | null }) | null>;
+  ): Promise<(User & { localCredential: { passwordHash: string; failedAttempts: number; lockedUntil: Date | null } | null }) | null>;
 
   /** Get-or-create the canonical user for a verified AD identity. */
   abstract userEnsureCanonicalFromAd(identity: {
@@ -20,17 +20,39 @@ export abstract class UsersServiceContract {
     displayName?: string;
   }): Promise<User>;
 
-  /** Create the canonical local user (admin-created; docs/03). */
+  /** Create the canonical local user (admin or trusted-client creation; docs/03). */
   abstract userCreateLocal(payload: {
     username: string;
     password: string;
     email?: string;
     displayName?: string;
     createdBy: string;
+    namespaces?: string[];
+    namespacesAssignedBy?: string;
   }): Promise<User>;
 
-  /** Change local password (forced first-login change or admin reset). */
-  abstract userChangeLocalPassword(userId: string, newPassword: string, mustChange: boolean): Promise<void>;
+  /** Change a local password (permanent until the next change). */
+  abstract userChangeLocalPassword(userId: string, newPassword: string): Promise<void>;
+
+  /** Trusted-client password change: only local namespace members are reachable. */
+  abstract userChangeLocalPasswordForNamespace(
+    namespace: string,
+    userId: string,
+    newPassword: string,
+  ): Promise<void>;
+
+  /** Admin full-user edit (console only). */
+  abstract userAdminUpdate(
+    userId: string,
+    payload: {
+      username?: string;
+      email?: string | null;
+      displayName?: string | null;
+      status?: 'active' | 'disabled';
+      password?: string;
+    },
+    actor: string,
+  ): Promise<User>;
 
   /** Failed-attempt bookkeeping for local lockout (docs/08). */
   abstract userRecordLocalFailure(username: string): Promise<'locked' | 'failed' | 'not-found'>;

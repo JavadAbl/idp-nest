@@ -7,7 +7,6 @@ import { User } from '#common/infrastructure/database/generated/prisma/client.js
 
 export interface ResolvedLogin {
   user: User;
-  mustChangePassword: boolean;
 }
 
 /**
@@ -38,7 +37,6 @@ export class IdentityResolverService {
       }
       return {
         user: localUser,
-        mustChangePassword: localUser.localCredential?.mustChangePw ?? false,
       };
     }
 
@@ -62,6 +60,6 @@ export class IdentityResolverService {
     // (docs/03). Grant provenance 'group-rule' — admin grants are untouched.
     await this.groupClaims.applyGroupsForUser(user.id, user.username, adIdentity.groups ?? []);
 
-    return { user, mustChangePassword: false };
+    return { user };
   }
 }

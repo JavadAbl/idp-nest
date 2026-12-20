@@ -113,7 +113,6 @@ async function bootstrap() {
     // Admin controllers stay under /api.
     exclude: [
       'interaction/:uid',
-      'interaction/:uid/password',
       'branding/logo.png',
       'branding/Vazirmatn-Regular.woff2',
       'branding/Vazirmatn-Bold.woff2',

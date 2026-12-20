@@ -1,6 +1,6 @@
 ---
 name: idp-svc-api
-description: The client service API of the internal IdP: /api/svc/me endpoints guarded by client HTTP Basic — list namespace users, read your approved claim catalog, read one user grants with provenance, and (trusted clients only) replace-exact grant writes plus namespace-scoped role CRUD and assignment. Sub-skill of idp-client; load it when pulling the user list for local rules or automating grants and roles.
+description: The client service API of the internal IdP: /api/svc/me endpoints guarded by client HTTP Basic — list namespace users, read your approved claim catalog, read one user grants with provenance, and (trusted clients only) replace-exact grant writes plus namespace-scoped role CRUD and assignment, local user creation and password changes. Sub-skill of idp-client; load it when pulling the user list for local rules or automating grants, roles and user onboarding.
 ---
 
 # Service API — `/svc/me`
@@ -18,6 +18,8 @@ public Swagger of exactly this API is at `GET /docs`.
 | GET | `/api/svc/me/users/:userId/roles` | One related user's roles (your namespace) |
 | GET | `/api/svc/me/roles` | Your namespace's roles |
 | POST | `/api/svc/me/users/:userId/claims` | **Trusted clients only**: replace-exact grant set |
+| POST | `/api/svc/me/users` | **Trusted clients only**: create a local user bound to your namespace |
+| PATCH | `/api/svc/me/users/:userId/password` | **Trusted clients only**: change a related local user's password |
 | POST | `/api/svc/me/roles` | **Trusted clients only**: create a role in your namespace |
 | PATCH | `/api/svc/me/roles/:roleId` | **Trusted clients only**: edit a role in your namespace |
 | DELETE | `/api/svc/me/roles/:roleId` | **Trusted clients only**: delete a role in your namespace |
@@ -74,6 +76,28 @@ Use this to automate onboarding (e.g. "every new `products/list` user also
 gets `products/view`") without console clicks. For ad-hoc grants the admin
 console remains the primary path; `iam.user.claims.granted` over the broker
 is **denied by policy**.
+
+## Users (trusted user management)
+
+**Trusted clients only** — untrusted → 403. The namespace is always derived
+from the authenticated client row, never from the request body.
+
+- `POST /api/svc/me/users` — body `{ "username", "password", "email?",
+  "displayName?" }` (username 3–100, password 10–128, valid email). Creates
+  a **local** user with a permanent initial password and **exactly** your
+  `serviceNamespace` membership. `201` returns `{ id, username, email,
+  displayName, source, status, namespaces }`. Duplicate username → `409`.
+  Cannot set other namespaces or any other field.
+- `PATCH /api/svc/me/users/:userId/password` — body `{ "password" }`
+  (10–128). Changes a **local** user's password permanently (resets lockout).
+  The target must hold your namespace: unknown and non-member ids both return
+  `404` with the same message (no existence oracle). AD users → `409` (the
+  password is managed in AD). Any trusted client whose namespace the user
+  holds may change it (including namespaces shared with another client or
+  the admin console).
+
+Only the console admin can edit other profile fields, status, or namespaces
+after creation. Membership after creation remains console-only.
 
 ## Roles (namespace-scoped)
 
