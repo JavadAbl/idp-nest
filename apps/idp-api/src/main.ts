@@ -167,6 +167,7 @@ async function bootstrap() {
     logger.log(`==========================================================`);
     logger.log(`📑 Swagger (service, public):  ${chalk.green(`${appUrl}/docs`)}`);
     logger.log(`📑 Swagger (admin, password):  ${chalk.green(`${appUrl}/admin/docs`)}`);
+    logger.log(`📚 Client skills docs:         ${chalk.green(`${appUrl}/api/skills`)}`);
   }
 
   async function gracefulShutdown(app: INestApplication, code: string) {

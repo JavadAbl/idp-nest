@@ -5,10 +5,10 @@ description: Claims broker integration over RabbitMQ with the internal IdP: the 
 
 # Claims broker — RabbitMQ
 
-Authoritative spec: `docs/14-external-client-integration.md` §2; reference
-publish script: `scripts/claims-sync.mjs`. Two purposes: **you publish your
-claim catalog**, and **you receive revocations**. Skipping the broker leaves
-OIDC working — but no catalog presence and no sub-second revocation.
+This skill is self-contained and normative for the broker contract. Two
+purposes: **you publish your claim catalog**, and **you receive revocations**.
+Skipping the broker leaves OIDC working — but no catalog presence and no
+sub-second revocation.
 
 ## Topology
 

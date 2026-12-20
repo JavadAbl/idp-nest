@@ -5,9 +5,9 @@ description: Authentication via the internal IdP (sso.corp.local): the full OIDC
 
 # Authentication — OIDC integration
 
-The authoritative spec is `docs/14-external-client-integration.md` §1; the
-reference implementation is `apps/hr-portal-next/src/oidc.ts` +
-`src/session.ts` (Next.js + `jose` + plain `fetch`).
+This skill is self-contained and normative for the OIDC integration. The
+snippets below are plain TypeScript + `jose` + `fetch` — copy the patterns,
+not a library.
 
 ## Registration (prerequisite)
 
@@ -47,10 +47,10 @@ Configure by **issuer only** — `https://sso.corp.local`. The document is at
 `{issuer}/.well-known/openid-configuration` (also served at
 `/oidc/.well-known/openid-configuration`). Do NOT hardcode endpoint paths;
 resolve `jwks_uri` from discovery and cache the keyset, refreshing by `kid`
-(keys rotate — docs/11).
+(the IdP rotates its signing keys).
 
-> If discovery returns 404/HTML, the TLS proxy is missing the issuer-root
-> `/.well-known/` route (docs/12, `deploy/edge.nginx.conf` has it).
+> If discovery returns 404/HTML, the TLS proxy in front of the IdP is
+> missing the issuer-root `/.well-known/` route — contact the IdP operator.
 
 Endpoints: `/oidc/auth`, `/oidc/token`, `/oidc/jwks`, `/oidc/me` (userinfo),
 `/oidc/session/end` (logout). There is NO revocation endpoint.
@@ -71,7 +71,7 @@ GET /oidc/auth?
   prompt=consent             # REQUIRED whenever offline_access is scoped
 ```
 
-Reference: `apps/hr-portal-next/src/oidc.ts`:
+Building the authorization URL (plain TypeScript + `fetch`):
 ```ts
 const url = new URL('/oidc/auth', cfg.issuer);
 url.searchParams.set('scope', 'openid profile email offline_access');
@@ -125,7 +125,7 @@ Codes are single-use, 60 s lifetime.
 | `sid` | IdP session id — needed for the deny-cache |
 | `claims` | array of granted claims (already filtered to your namespace, + any widened scope namespaces) |
 
-Reference (`apps/hr-portal-next/src/session.ts`):
+Access-token verification with `jose`:
 ```ts
 const { payload } = await jwtVerify(token, await jwksFor(cfg), {
   issuer: cfg.issuer,      // the PUBLIC issuer, never an internal host
@@ -186,7 +186,7 @@ Ending the session kills every refresh family and triggers back-channel
 logout. `id_token_hint` is accepted instead of `client_id`, but must be a
 valid (unexpired) id_token.
 
-Reference (`apps/hr-portal-next/src/app/api/auth/logout/route.ts`):
+Logout route handler (Next.js route handler shown; the redirect is the important part):
 ```ts
 const res = NextResponse.redirect(endSessionUrl(cfg), 303);  // 303, not 307
 res.cookies.delete(SESSION_COOKIE);
@@ -199,13 +199,28 @@ Account switching: sign out at the IdP, then start a new authorization;
 
 **Back-channel logout** (optional, recommended): register a
 `backchannelLogoutUri` (admin console → Clients → Edit → Backchannel logout
-URIs) and the IdP POSTs `logout_token=<JWT>` (ES256, verified against
-`/oidc/jwks`; `{iss, aud: clientId, sub, sid, iat, jti, exp,
-events: {'http://schemas.openid.net/event/backchannel-logout': {}}}`)
-form-urlencoded at session death. Verify signature + `iss` + `aud` + `events`,
-dedupe by `jti`, then kill that `sid`'s local session and deny-cache it.
-Respond `2xx`; the IdP treats delivery as best-effort and audits failures.
-See docs/14 §1.8 for the full checklist.
+URIs). At session death (RP-initiated logout, admin revoke, user disable, or
+refresh-token replay) the IdP **POSTs** `application/x-www-form-urlencoded`
+`logout_token=<JWT>` to every registered URI. The `logout_token` is an ES256
+JWT signed with the same keyset as access tokens; verify against `/oidc/jwks`.
+
+| Claim | Value |
+| --- | --- |
+| `iss` | `https://sso.corp.local` (exact) |
+| `aud` | **your client_id** |
+| `sub` | the user's stable IdP id |
+| `sid` | the IdP session id that died — matches `sid` in the user's access tokens |
+| `iat` / `jti` / `exp` | issuance time, unique id, 2-minute expiry |
+| `events` | `{ "http://schemas.openid.net/event/backchannel-logout": {} }` |
+
+Verify in this order: (1) signature + `iss` + `aud`; (2) `events` contains the
+backchannel-logout event URI; (3) `iat` is recent and `jti` was not seen before
+(replay guard); (4) `sid` — kill that session's local state (cookies / session
+store) and add `sid` to your deny-cache; (5) respond `200` (any `2xx`). The IdP
+treats delivery as best-effort and audits failures, never retries or blocks the
+revoke; a missed push is covered by `iam.session.revoked` and access-token
+expiry. Treat the `logout_token` as untrusted until every check passes; an
+invalid token should get `400` and no state change.
 
 **No single-token revocation exists** (RFC 7009 disabled). "This user is
 signed out" = end-session or admin console action; sub-second revocation of

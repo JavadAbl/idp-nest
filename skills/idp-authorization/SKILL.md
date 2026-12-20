@@ -5,9 +5,7 @@ description: Authorization via the internal IdP claim system: claim keys <namesp
 
 # Authorization — the claim system
 
-Authoritative spec: `docs/04-claims-and-authorization-model.md` and
-`docs/14-external-client-integration.md` §1.5. Reference implementation:
-`hasClaim` in `apps/hr-portal-next/src/session.ts`.
+This skill is self-contained and normative for claim authorization.
 
 ## Model
 
@@ -27,12 +25,12 @@ Authoritative spec: `docs/04-claims-and-authorization-model.md` and
 
 ## Claim matching — dot-boundary prefix (normative)
 
-docs/14 §1.5 gives the normative algorithm: walk the required claim's dot
+The normative algorithm: walk the required claim's dot
 parts from **full length down to 1**; if any prefix at a dot boundary is
 itself granted, the claim matches:
 
 ```ts
-// normative algorithm from docs/14 §1.5
+// normative dot-boundary algorithm
 export function hasClaim(granted: string[], required: string): boolean {
   const parts = required.split('.');
   for (let depth = parts.length; depth >= 1; depth--) {
@@ -46,14 +44,7 @@ export function hasClaim(granted: string[], required: string): boolean {
 `inventory.products.*`. **Never `startsWith`** — `inventory` must not match
 `inventory2`; a bare prefix match is a known security bug.
 
-> Implementation note: the demo portals ship a simplified two-level variant
-> (`apps/hr-portal-next/src/session.ts` — exact match, or `svc` / `svc.*`
-> covering the whole service), which is sufficient for their flat
-> `svc.controller.action` catalogs. When generating code for a client with
-> deeper claim trees, implement the docs/14 algorithm above — it is the
-> authoritative one.
-
-Route guard pattern (`apps/hr-portal-next/src/guard.ts`):
+Route guard pattern:
 ```ts
 if (!session) return { error: NextResponse.json({ error: 'unauthenticated' }, { status: 401 }) };
 if (!hasClaim(session.claims, 'hr.employees.list'))

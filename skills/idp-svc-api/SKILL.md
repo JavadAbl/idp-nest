@@ -10,8 +10,6 @@ TLS** (same pair as `client_secret_basic`; constant-time secret compare; the
 namespace is always derived from the DB row, never from request input). A
 public Swagger of exactly this API is at `GET /docs`.
 
-Controller: `apps/idp-api/src/modules/svc/controllers/service-api.controller.ts`.
-
 | Method | Path | Purpose |
 | --- | --- | --- |
 | GET | `/api/svc/me/users` | List namespace members (paginated) |
@@ -68,7 +66,7 @@ Semantics: **replace-exact** — the set you send becomes the user's complete
 grant set **within your namespace** (other namespaces untouched). Response:
 `{ userId, added, removed, kept }`. Provenance recorded as `svc:<clientId>`.
 
-Guardrails (enforced server-side, `claims.service.ts`):
+Guardrails (enforced server-side):
 - keys must be your namespace's + approved-catalog leaves only → else 400
 - target must hold namespace membership and be `active` → else 404
 
@@ -79,8 +77,8 @@ is **denied by policy**.
 
 ## Roles (namespace-scoped)
 
-A role is a named, reusable collection of claims bound to a single namespace
-(docs/04). Trusted clients manage roles only inside their own namespace —
+A role is a named, reusable collection of claims bound to a single namespace.
+Trusted clients manage roles only inside their own namespace —
 the namespace is derived from the authenticated client row, never from
 request input.
 

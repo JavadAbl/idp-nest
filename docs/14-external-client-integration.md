@@ -748,7 +748,7 @@ repo as fixtures — read them for patterns:
 | §1.6 deny-cache | not implemented in the demo portals — see §2.3 |
 | §1.8 back-channel logout | not implemented in the demo portals — IdP side is `backchannel-logout.service.ts` |
 | §2.4 catalog publish | `scripts/claims-sync.mjs`; the IdP side is `broker.contracts.ts` |
-| §3 Service API | `skills/idp-svc-api/SKILL.md`, public Swagger at `/docs` |
+| §3 Service API | `skills/idp-svc-api/SKILL.md` (served at `GET /api/skills`), public Swagger at `/docs` |
 
 These are **fixtures, not a library** — deliberately hand-rolled with plain
 `fetch` + `jose` so they exercise the same surface an external team does. Copy

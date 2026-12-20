@@ -55,6 +55,7 @@
     "joi": "^18.2.5",
     "jose": "^6.2.18",
     "ldapts": "^9.3.6",
+    "marked": "^18.4.2",
     "nestjs-i18n": "^10.8.5",
     "nestjs-pino": "^5.1.0",
     "oidc-provider": "^9.15.1",
