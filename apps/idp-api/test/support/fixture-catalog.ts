@@ -15,7 +15,7 @@ import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.
  * demo client can never retire these rows out from under a running suite).
  *
  * Idempotent upserts (never deletes): suites run sequentially against the
- * shared dev.db, so one suite's cleanup must not strip another's.
+ * shared IdP database, so one suite's cleanup must not strip another's.
  */
 export const E2E_CATALOG: Array<{ key: string; title: string }> = [
   { key: 'sales.deals.list', title: 'View deals' },

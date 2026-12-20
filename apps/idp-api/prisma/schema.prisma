@@ -2,13 +2,14 @@
 // learn more about it in the docs: https://pris.ly/d/prisma-schema
 
 generator client {
-  provider     = "prisma-client"
-  output       = "../src/common/infrastructure/database/generated/prisma"
-  moduleFormat = "esm"
+  provider        = "prisma-client"
+  output          = "../src/common/infrastructure/database/generated/prisma"
+  moduleFormat    = "esm"
+  previewFeatures = ["partialIndexes"]
 }
 
 datasource db {
-  provider = "sqlite"
+  provider = "sqlserver"
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -17,14 +18,14 @@ datasource db {
 
 /// Canonical user — the JWT "sub". One row per human, regardless of source.
 model User {
-  id          String    @id @default(uuid())
-  source      String // 'ad' | 'local'
-  externalId  String? // AD objectSid; null for local
-  username    String    @unique
-  email       String?
-  displayName String?
-  status      String    @default("active") // active | disabled
-  createdBy   String?
+  id          String    @id @default(uuid()) @db.NVarChar(36)
+  source      String    @db.NVarChar(16) // 'ad' | 'local'
+  externalId  String?   @db.NVarChar(200) // AD objectSid; null for local
+  username    String    @unique @db.NVarChar(200)
+  email       String?   @db.NVarChar(320)
+  displayName String?   @db.NVarChar(300)
+  status      String    @default("active") @db.NVarChar(20) // active | disabled
+  createdBy   String?   @db.NVarChar(100)
   /// AD account state as last seen by a directory sync: false = disabled in AD
   /// or gone from the directory. Login requires status='active' AND adEnabled —
   /// the two are deliberately separate so an admin-disabled AD user is not
@@ -41,7 +42,7 @@ model User {
   namespaces      UserNamespace[]
   roles           UserRole[]
 
-  @@unique([source, externalId])
+  @@unique([source, externalId], where: { externalId: { not: null } })
   @@index([source, status])
   @@index([source, adSyncedAt])
 }
@@ -55,13 +56,13 @@ model User {
 ///      the user holds — grants in namespaces lost later are ignored at
 ///      mint time without deleting rows (audit history preserved).
 model UserNamespace {
-  id        String   @id @default(uuid())
-  userId    String
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  service   String
+  id         String   @id @default(uuid()) @db.NVarChar(36)
+  userId     String   @db.NVarChar(36)
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  service    String   @db.NVarChar(100)
   /// Who assigned it: an admin sub, 'seed', or 'group-rule'.
-  assignedBy String  @default("admin")
-  createdAt DateTime @default(now())
+  assignedBy String   @default("admin") @db.NVarChar(100)
+  createdAt  DateTime @default(now())
 
   @@unique([userId, service])
   @@index([service])
@@ -71,9 +72,9 @@ model UserNamespace {
 /// to show "last synced at + what changed"; history gives an audit trail of
 /// how the user table grew.
 model AdSyncRun {
-  id         String    @id @default(cuid())
-  trigger    String // manual | schedule | startup
-  status     String    @default("running") // running | success | failed
+  id         String    @id @default(cuid()) @db.NVarChar(36)
+  trigger    String    @db.NVarChar(40) // manual | schedule | startup
+  status     String    @default("running") @db.NVarChar(20) // running | success | failed
   startedAt  DateTime  @default(now())
   finishedAt DateTime?
   created    Int       @default(0)
@@ -84,15 +85,15 @@ model AdSyncRun {
   /// recreated (typical after rebuilding a dev DC — the domain SID changes).
   rebound    Int       @default(0)
   skipped    Int       @default(0) // username collisions etc. — never abort the run
-  error      String?
+  error      String?   @db.NVarChar(Max)
 
   @@index([startedAt])
 }
 
 /// Credentials for source='local' users only. argon2id, never plaintext.
 model LocalCredential {
-  userId         String    @id
-  passwordHash   String
+  userId         String    @id @db.NVarChar(36)
+  passwordHash   String    @db.NVarChar(255)
   failedAttempts Int       @default(0)
   lockedUntil    DateTime?
   changedAt      DateTime  @default(now())
@@ -110,23 +111,23 @@ model LocalCredential {
 /// console. There is NO approval step — being in the catalog only makes a
 /// claim GRANTABLE; the admin grant is the access decision.
 model ClaimCatalogEntry {
-  id         String    @id @default(uuid())
-  key        String    @unique // 'inventory.products.delete' (namespace always composed by the IdP)
-  service    String
-  controller String
-  action     String
-  title      String?
+  id           String    @id @default(uuid()) @db.NVarChar(36)
+  key          String    @unique @db.NVarChar(200) // 'inventory.products.delete' (namespace always composed by the IdP)
+  service      String    @db.NVarChar(100)
+  controller   String    @db.NVarChar(150)
+  action       String    @db.NVarChar(150)
+  title        String?   @db.NVarChar(300)
   /// approved (grantable) | retired (decommissioned / no longer declared)
-  status     String    @default("approved")
+  status       String    @default("approved") @db.NVarChar(20)
   /// Who put this row here: 'broker' (client sync), 'admin' (console), 'seed'.
   /// Reconciliation may only retire rows it owns ('broker') — an admin- or
   /// seed-registered entry in the same namespace must never be touched by a
   /// client's sync.
-  source     String    @default("admin")
-  syncedAt   DateTime  @default(now())
+  source       String    @default("admin") @db.NVarChar(20)
+  syncedAt     DateTime  @default(now())
   /// Who registered a non-broker entry ('seed' or admin sub). Null for
   /// broker-declared entries — no human was involved.
-  registeredBy String?
+  registeredBy String?   @db.NVarChar(100)
   registeredAt DateTime?
 
   @@index([service, source, status])
@@ -136,11 +137,11 @@ model ClaimCatalogEntry {
 /// No FK to the catalog: service/controller-level grants have no catalog row —
 /// validity is enforced at grant time against the catalog (claims.service.ts).
 model Grant {
-  id        String   @id @default(uuid())
-  userId    String
-  claimKey  String
-  grantedBy String // admin user id | 'svc:<service>' (Phase 2 broker events)
-  reason    String?
+  id        String   @id @default(uuid()) @db.NVarChar(36)
+  userId    String   @db.NVarChar(36)
+  claimKey  String   @db.NVarChar(200)
+  grantedBy String   @db.NVarChar(100) // admin user id | 'svc:<service>' (Phase 2 broker events)
+  reason    String?  @db.NVarChar(500)
   createdAt DateTime @default(now())
 
   user User @relation(fields: [userId], references: [id])
@@ -159,15 +160,15 @@ model Grant {
 /// users; editing the role's membership re-propagates to ALL holders on
 /// their next token (union at mint time, see claims.service.ts).
 model Role {
-  id          String       @id @default(uuid())
+  id          String      @id @default(uuid()) @db.NVarChar(36)
   /// Short slug shown in the console: 'hr-editor', 'auditor' (2-50 chars,
   /// lowercase letters/digits/dashes — same grammar as scope names).
-  name        String       @unique
-  description String?
+  name        String      @unique @db.NVarChar(100)
+  description String?     @db.NVarChar(500)
   claims      RoleClaim[]
   users       UserRole[]
-  createdAt   DateTime     @default(now())
-  updatedAt   DateTime     @updatedAt
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
 
   @@index([name])
 }
@@ -178,10 +179,10 @@ model Role {
 /// are allowed as wildcard grants by the same rules as Grant rows. All
 /// keys must belong to the role's single namespace (their first segment).
 model RoleClaim {
-  id        String   @id @default(uuid())
-  roleId    String
-  claimKey  String
-  addedBy   String   @default("admin")
+  id        String   @id @default(uuid()) @db.NVarChar(36)
+  roleId    String   @db.NVarChar(36)
+  claimKey  String   @db.NVarChar(200)
+  addedBy   String   @default("admin") @db.NVarChar(100)
   createdAt DateTime @default(now())
 
   role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
@@ -196,12 +197,12 @@ model RoleClaim {
 /// the role is the single source, so a role edit is instantly effective
 /// for every holder.
 model UserRole {
-  id         String   @id @default(uuid())
-  userId     String
-  roleId     String
+  id         String   @id @default(uuid()) @db.NVarChar(36)
+  userId     String   @db.NVarChar(36)
+  roleId     String   @db.NVarChar(36)
   /// Who assigned it: an admin sub or 'seed' (mirrors UserNamespace.assignedBy).
-  assignedBy String   @default("admin")
-  reason     String?
+  assignedBy String   @default("admin") @db.NVarChar(100)
+  reason     String?  @db.NVarChar(500)
   assignedAt DateTime @default(now())
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -223,22 +224,22 @@ model UserRole {
 /// (invalid_scope at the authorization endpoint). A client may hold MANY
 /// scopes; their namespaces UNION when more than one is requested.
 model Scope {
-  id          String          @id @default(uuid())
-  name        String          @unique // 'hr' — shown in the console, used in seed
-  description String?
+  id          String         @id @default(uuid()) @db.NVarChar(36)
+  name        String         @unique @db.NVarChar(100) // 'hr' — shown in the console, used in seed
+  description String?        @db.NVarChar(500)
   services    ScopeService[]
   clients     ClientScope[]
-  createdAt   DateTime        @default(now())
+  createdAt   DateTime       @default(now())
 }
 
 /// Scope ↔ service namespace membership. The service side mirrors
 /// OidcClient.serviceNamespace / ClaimCatalogEntry.service — both are the
 /// first segment of a claim key.
 model ScopeService {
-  id        String   @id @default(uuid())
-  scopeId   String
+  id        String   @id @default(uuid()) @db.NVarChar(36)
+  scopeId   String   @db.NVarChar(36)
   scope     Scope    @relation(fields: [scopeId], references: [id])
-  service   String
+  service   String   @db.NVarChar(100)
   createdAt DateTime @default(now())
 
   @@unique([scopeId, service])
@@ -249,10 +250,10 @@ model ScopeService {
 /// scopes; each requested one widens its token's allowed namespaces by that
 /// scope's services (union across all requested scopes).
 model ClientScope {
-  id        String     @id @default(uuid())
-  clientId  String
+  id        String     @id @default(uuid()) @db.NVarChar(36)
+  clientId  String     @db.NVarChar(36)
   client    OidcClient @relation(fields: [clientId], references: [id], onDelete: Cascade)
-  scopeId   String
+  scopeId   String     @db.NVarChar(36)
   scope     Scope      @relation(fields: [scopeId], references: [id])
   createdAt DateTime   @default(now())
 
@@ -263,13 +264,13 @@ model ClientScope {
 /// Registered relying services. Pairs an OIDC client with its claims namespace.
 /// URI lists are JSON-encoded strings (SQLite dev has no scalar lists — docs/06).
 model OidcClient {
-  id                     String   @id @default(uuid())
-  clientId               String   @unique
-  clientName             String
-  clientSecret           String
-  redirectUris           String // JSON array of strings
-  postLogoutRedirectUris String   @default("[]") // JSON array of strings
-  serviceNamespace       String   @unique // 'inventory' — claims audience & namespace
+  id                     String        @id @default(uuid()) @db.NVarChar(36)
+  clientId               String        @unique @db.NVarChar(100)
+  clientName             String        @db.NVarChar(200)
+  clientSecret           String        @db.NVarChar(255)
+  redirectUris           String        @db.NVarChar(Max) // JSON array of strings
+  postLogoutRedirectUris String        @default("[]") @db.NVarChar(Max) // JSON array of strings
+  serviceNamespace       String        @unique @db.NVarChar(100) // 'inventory' — claims audience & namespace
   /// Claim scopes ASSIGNED to this client (M:N via ClientScope — docs/06):
   /// a scope's service namespaces are ADDED to the client's own namespace
   /// when the client requests that scope by name. Zero scopes = own-namespace
@@ -277,30 +278,30 @@ model OidcClient {
   scopes                 ClientScope[]
   /// HMAC-SHA256 key for signing broker events published by this service
   /// (docs/04 broker security rule 2). Null for services not on the broker yet.
-  brokerKey              String?
+  brokerKey              String?       @db.NVarChar(255)
   /// JSON array of back-channel logout URIs (docs/05): on session revoke the
   /// IdP POSTs a signed logout_token to each, so services kill their own
   /// deny-cache entries even without a broker.
-  backchannelLogoutUris  String   @default("[]")
+  backchannelLogoutUris  String        @default("[]") @db.NVarChar(Max)
   /// Console-granted trust (docs/06): a trusted client may set its related
   /// users' claims directly through the /svc API (its own namespace only,
   /// related users only). The console is the only writer — never the client.
-  trusted                Boolean  @default(false)
-  createdAt              DateTime @default(now())
+  trusted                Boolean       @default(false)
+  createdAt              DateTime      @default(now())
 }
 
 /// The "who's logged in" registry (docs/05).
 model Session {
-  id            String   @id // oidc-provider session uid
-  userId        String
-  status        String   @default("active") // active | revoked | expired
-  clientIds     String   @default("[]") // JSON array of clientIds
-  ip            String?
-  userAgent     String?
+  id            String    @id @db.NVarChar(100) // oidc-provider session uid
+  userId        String    @db.NVarChar(36)
+  status        String    @default("active") @db.NVarChar(20) // active | revoked | expired
+  clientIds     String    @default("[]") @db.NVarChar(Max) // JSON array of clientIds
+  ip            String?   @db.NVarChar(64)
+  userAgent     String?   @db.NVarChar(500)
   createdAt     DateTime  @default(now())
   lastRefreshAt DateTime  @default(now())
   expiresAt     DateTime
-  revokedBy     String?
+  revokedBy     String?   @db.NVarChar(100)
   revokedAt     DateTime?
 
   user User @relation(fields: [userId], references: [id])
@@ -311,14 +312,14 @@ model Session {
 /// Broker event log (docs/08: audit trail). Every accepted inbound event and
 /// every outbound publication is recorded here for forensics + troubleshooting.
 model BrokerEvent {
-  id         String   @id @default(uuid())
-  direction  String // 'inbound' | 'outbound'
-  event      String // 'iam.claims.catalog.sync' | 'iam.user.claims.granted' | …
-  service    String? // publisher service (null for IdP-emitted events)
-  consumed   Boolean  @default(false) // inbound: was it applied?
-  error      String? // inbound: rejection reason
-  payload    String // canonical JSON of the event body
-  createdAt  DateTime @default(now())
+  id        String   @id @default(uuid()) @db.NVarChar(36)
+  direction String   @db.NVarChar(20) // 'inbound' | 'outbound'
+  event     String   @db.NVarChar(100) // 'iam.claims.catalog.sync' | 'iam.user.claims.granted' | …
+  service   String?  @db.NVarChar(100) // publisher service (null for IdP-emitted events)
+  consumed  Boolean  @default(false) // inbound: was it applied?
+  error     String?  @db.NVarChar(Max) // inbound: rejection reason
+  payload   String   @db.NVarChar(Max) // canonical JSON of the event body
+  createdAt DateTime @default(now())
 
   @@index([event, createdAt])
   @@index([direction, createdAt])
@@ -329,12 +330,12 @@ model BrokerEvent {
 /// Admin-readable via GET /api/security/events — "the audit trail shows
 /// the whole story".
 model SecurityEvent {
-  id        String   @id @default(cuid())
-  type      String // login_failed | login_locked | session_revoked | backchannel_logout | group_rules_applied
-  userId    String?
-  username  String?
-  ip        String?
-  detail    String   @default("{}") // JSON blob (client, reason, deliver results…)
+  id        String   @id @default(cuid()) @db.NVarChar(36)
+  type      String   @db.NVarChar(50) // login_failed | login_locked | session_revoked | backchannel_logout | group_rules_applied
+  userId    String?  @db.NVarChar(36)
+  username  String?  @db.NVarChar(200)
+  ip        String?  @db.NVarChar(64)
+  detail    String   @default("{}") @db.NVarChar(Max) // JSON blob (client, reason, deliver results…)
   createdAt DateTime @default(now())
 
   @@index([type, createdAt])
@@ -345,10 +346,10 @@ model SecurityEvent {
 /// every matching rule as a grant (provenance 'group-rule'). Rules replaced
 /// at login: auto-grants that no longer match are removed.
 model GroupClaimRule {
-  id         String   @id @default(cuid())
-  groupName  String // AD group name (CN), matched case-insensitively
-  claimKey   String // full catalog key, e.g. inventory.products.list
-  approvedBy String
+  id         String   @id @default(cuid()) @db.NVarChar(36)
+  groupName  String   @db.NVarChar(200) // AD group name (CN), matched case-insensitively
+  claimKey   String   @db.NVarChar(200) // full catalog key, e.g. inventory.products.list
+  approvedBy String   @db.NVarChar(100)
   createdAt  DateTime @default(now())
 
   @@unique([groupName, claimKey])
@@ -361,9 +362,9 @@ model GroupClaimRule {
 /// TokenSettingsService (no restart, no provider rebuild — ttl functions
 /// read the live value per issuance).
 model AppSetting {
-  key       String   @id
-  value     String // JSON-encoded value
-  updatedBy String // 'admin-api' | 'seed' | 'migrate'
+  key       String   @id @db.NVarChar(100)
+  value     String   @db.NVarChar(Max) // JSON-encoded value
+  updatedBy String   @db.NVarChar(100) // 'admin-api' | 'seed' | 'migrate'
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }

@@ -83,7 +83,7 @@ describe('SSO across clients', () => {
     await ensureFixtureNamespaces(prisma, PROBE_USER, ['hr', 'sales']);
 
     // The logout test sends post_logout_redirect_uri, which the provider
-    // requires to be registered. Existing dev.db rows predate the seed's
+    // requires to be registered. Existing database rows predate the seed's
     // post-logout URIs, so apply them here — idempotent with seed.ts.
     for (const client of [HR, SALES]) {
       await prisma.oidcClient.update({

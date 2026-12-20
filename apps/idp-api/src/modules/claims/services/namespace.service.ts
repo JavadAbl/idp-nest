@@ -77,7 +77,7 @@ export class NamespaceService {
 
     if (added.length > 0) {
       // createMany's skipDuplicates is typed as never on this generated
-      // client (SQLite path) — create per row is fine at admin-action scale.
+      // client — create per row is fine at admin-action scale.
       await Promise.all(
         added.map((service) =>
           this.prisma.userNamespace.create({ data: { userId, service, assignedBy } }).catch((err) => {

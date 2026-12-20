@@ -83,7 +83,7 @@ export default function Home() {
    * (iam.claims.catalog.sync). What used to be seed data is now a live
    * declaration: the IdP creates/refreshes the hr.* catalog entries, and
    * its reconciliation retires anything we stop declaring. Needs RabbitMQ
-   * (compose.dev.yml, amqp://localhost:5672).
+   * (infra from compose.dev.yml, amqp://localhost:5672).
    */
   async function publishCatalog() {
     setCatalogResult(null);

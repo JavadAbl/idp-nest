@@ -31,7 +31,7 @@ All planning and design material lives in [`docs/`](./docs):
 
 ## Stack
 
-NestJS 12 · `oidc-provider` (certified OIDC core) · `ldapts` (AD over LDAPS) · Prisma 7 (SQLite dev / MSSQL prod, per template) · Redis (sessions, grants, deny-lists) · RabbitMQ (claims broker) · Pino logging · Swagger · Vitest.
+NestJS 12 · `oidc-provider` (certified OIDC core) · `ldapts` (AD over LDAPS) · Prisma 7 (SQL Server via `@prisma/adapter-mssql`) · Redis (sessions, grants, deny-lists) · RabbitMQ (claims broker) · Pino logging · Swagger · Vitest.
 
 ## Status
 
@@ -72,8 +72,9 @@ credentials and failure modes — is documented once in
 Quickstart (dev):
 
 ```bash
-$ npm install
 $ cp apps/idp-api/.env.example apps/idp-api/.env
+$ docker compose -f compose.dev.yml up -d     # Redis, RabbitMQ, Samba AD DC
+$ npm install
 $ npm run db:push && npm run prisma:generate && npm run db:seed
 $ node apps/idp-api/scripts/generate-jwks.mjs apps/idp-api/jwks.json
 $ npm run dev -w @idp/idp-api          # IdP on :3000
@@ -81,8 +82,10 @@ $ npm run dev -w admin-web             # console on :5173
 ```
 
 Dev config lives with the app package (`apps/idp-api/.env`) so the cwd-relative
-`dev.db`, `jwks.json` and `logs/` resolve inside it. Production secrets stay at the
-repo root (`.env.production` → `.env`) for docker-compose interpolation.
+`jwks.json` and `logs/` resolve inside it. Durable data lives in SQL Server, configured
+through `DATABASE_URL` in that file. The same `apps/idp-api/.env` is the only
+env file: `docker-compose.yml` loads it via `env_file` for the full stack,
+and `compose.dev.yml` boots infrastructure only for `npm run dev`.
 
 Production (docker-compose): [docs/12-deploy-runbook.md](./docs/12-deploy-runbook.md).
 

@@ -136,7 +136,7 @@ describe('Claim scopes (e2e)', () => {
     expect(adminToken).toBeTruthy();
 
     // Idempotency: a previous run may have left rows behind (this suite
-    // shares dev.db with every other spec). ScopeService rows reference the
+    // shares the IdP database with every other spec). ScopeService rows reference the
     // scope, so delete them first or the FK rejects the scope delete.
     await prisma.oidcClient.deleteMany({ where: { clientId: 'e2e-scoped-client' } });
     for (const name of ['e2e-combined', 'e2e-reports', 'e2e-crud']) {

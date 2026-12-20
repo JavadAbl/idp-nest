@@ -11,7 +11,7 @@ export interface PortalConfig {
    *  into every token. Must match the IdP's OIDC_ISSUER exactly. */
   issuer: string;
   /** Base URL for SERVER-to-SERVER calls (token endpoint, JWKS). Defaults
-   *  to `issuer`. In docker (compose.dev.yml `hr-portal`) the browser still
+   *  to `issuer`. In a containerized run the browser still
    *  sees http://localhost:3000, but inside the container the host-run IdP
    *  is reachable only via http://host.docker.internal:3000 — set
    *  IDP_INTERNAL_ISSUER to that. Token `iss`/`aud` verification always

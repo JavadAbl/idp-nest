@@ -15,7 +15,7 @@ COPY apps/admin-web/package.json ./apps/admin-web/package.json
 COPY apps/hr-portal-next/package.json ./apps/hr-portal-next/package.json
 COPY apps/sales-portal/package.json ./apps/sales-portal/package.json
 # allowScripts is honored by npm when copying the package.json,
-# so native deps (better-sqlite3, prisma engines) build correctly
+# so native deps (argon2, prisma engines) build correctly
 RUN npm ci
 
 COPY . .
@@ -50,13 +50,12 @@ COPY --from=builder --chown=node:node /app/apps/idp-api/package.json ./package.j
 # too (docs/11).
 COPY --from=builder --chown=node:node /app/apps/idp-api/scripts ./scripts
 
-# Runtime state lives on volumes: SQLite at /app/data, JWKS at /app/jwks.
+# Runtime state lives on a volume: JWKS at /app/jwks.
+# Durable data lives in the external SQL Server (set DATABASE_URL in the environment).
 # Logs are written relative to the process cwd (this WORKDIR), so they need
 # their own writable directory here — not /app/logs.
-# Set DATABASE_URL=file:/app/data/app.db in the environment.
-RUN mkdir -p /app/data /app/jwks /app/apps/idp-api/logs \
-  && chown -R node:node /app/data /app/jwks /app/apps/idp-api/logs
-VOLUME /app/data
+RUN mkdir -p /app/jwks /app/apps/idp-api/logs \
+  && chown -R node:node /app/jwks /app/apps/idp-api/logs
 
 USER node
 

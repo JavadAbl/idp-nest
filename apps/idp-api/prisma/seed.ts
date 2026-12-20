@@ -15,10 +15,13 @@
 // UNION when more than one is requested. The seed assigns each demo client a
 // same-named scope containing its own namespace — no widening by default,
 // but the plumbing is exercised.
-import { PrismaBetterSqlite3 } from '@prisma/adapter-better-sqlite3';
+import { PrismaMssql } from '@prisma/adapter-mssql';
 import { PrismaClient } from '../src/common/infrastructure/database/generated/prisma/client.js';
 
-const adapter = new PrismaBetterSqlite3({ url: process.env.DATABASE_URL ?? 'file:./dev.db' });
+const adapter = new PrismaMssql(
+  process.env.DATABASE_URL ??
+    'sqlserver://localhost:1433;database=idp;user=sa;password=<SET-ME>;encrypt=false;trustServerCertificate=true',
+);
 const prisma = new PrismaClient({ adapter });
 
 /** Upsert a claim scope and bind it to its service namespaces (docs/06). */

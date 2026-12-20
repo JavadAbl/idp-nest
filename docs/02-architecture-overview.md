@@ -30,7 +30,7 @@
    └───────────────┘                                       │
 ```
 
-**Storage** — Prisma (SQLite dev / MSSQL prod, per the template) for durable data: canonical users, local credentials, OIDC clients, claims catalog, grants, sessions registry, audit log. **Redis** for `oidc-provider` runtime state (grants, codes, token material) and revocation deny-lists.
+**Storage** — Prisma on SQL Server (`@prisma/adapter-mssql`) for durable data: canonical users, local credentials, OIDC clients, claims catalog, grants, sessions registry, audit log. **Redis** for `oidc-provider` runtime state (grants, codes, token material) and revocation deny-lists.
 
 ## Login flow (the "Google" experience)
 
@@ -73,8 +73,8 @@ The IdP is the single source of truth for *who the user is* and *what they are a
 
 ## Deployment shape
 
-- `sso.corp.local` — the IdP (this repo), behind TLS; containers via the template's Docker setup (`compose.yml`, `Dockerfile.external-db`).
-- Redis and RabbitMQ as sidecar services; Prisma against MSSQL in prod (template's external-db path).
+- `sso.corp.local` — the IdP (this repo), behind TLS; the full stack runs via `docker-compose.yml` (edge nginx + IdP + admin console + Redis + RabbitMQ); dev infrastructure via `compose.dev.yml`.
+- Redis and RabbitMQ as sidecar services; Prisma against SQL Server via `@prisma/adapter-mssql`.
 - Each client service holds: its OIDC client credentials, the IdP JWKS URL, and the shared guard SDK.
 
 For local development, a **Samba AD DC container** can stand in for real AD (real LDAP + Kerberos behavior), so no production domain controller is touched while building.

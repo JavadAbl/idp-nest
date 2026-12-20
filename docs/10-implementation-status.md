@@ -6,7 +6,7 @@ Status as of 2026-11-29 (final). Branch `dev`. **Phase 4 COMPLETE incl. exit cri
 
 | Area | Files | State |
 | --- | --- | --- |
-| Prisma schema (users, credentials, catalog, grants, OIDC clients, sessions, broker events) | `prisma/schema.prisma` | ✅ pushed to SQLite dev db |
+| Prisma schema (users, credentials, catalog, grants, OIDC clients, sessions, broker events) | `prisma/schema.prisma` | ✅ pushed to SQL Server |
 | Configs (oidc, redis, ldap, broker) with Joi validation | `src/common/config/configs/*.config.ts` | ✅ |
 | oidc-provider 9.15.1 wiring: JWT access tokens (ES256), resource indicators, strict rotation, login-only interaction policy, PKCE required | `src/common/libs/oidc/` | ✅ |
 | Adapters: in-memory runtime adapter + Prisma-backed client adapter (clients from `OidcClient` table) | `src/common/libs/oidc/adapters/` | ✅ |
@@ -101,9 +101,9 @@ Every envelope: `{ event, service, emittedAt, payload, signature }` — HMAC-SHA
 `idp.admin` (full surface, what the seed grants) → `idp.admin.users` / `idp.admin.claims` / `idp.admin.sessions`. Matching is the same `hasClaim()` dot-boundary algorithm services use — the IdP eats its own dog food. Admin login: `POST /api/auth/admin-token` exchanges the env-defined credentials (IDP_ADMIN_USERNAME/_PASSWORD — no DB user) for a 30-minute admin JWT; the console's SSO login and the seeded admin user were removed 2026-12-07.
 
 Still unimplemented (planned, by design, later phases): horizontal packaging
-(the IdP process is now stateless — Redis holds all ephemeral state — but
-durable data is still SQLite, so N replicas also need the external-DB image
-plus the MSSQL adapter in `prisma.provider.ts`), admin UI polish, two real
+(the IdP process is stateless — Redis holds all ephemeral state and durable
+data is in SQL Server via `@prisma/adapter-mssql`, so N replicas can share
+the same database), admin UI polish, two real
 client services on the SDK (Phase 3 exit demo).
 
 ## How to run (dev)
@@ -113,7 +113,7 @@ npm install
 cp apps/idp-api/.env.example apps/idp-api/.env   # IDENTITY_DEV_MODE=true → fixture AD user jdoe
 cd apps/idp-api
 node scripts/generate-jwks.mjs                   # writes jwks.json (git-ignored)
-npx prisma db push --accept-data-loss            # creates dev.db (SQLite)
+npx prisma db push --accept-data-loss            # applies schema to SQL Server
 npx tsx prisma/seed.ts                           # admin/admin + demo client + catalog
 cd ../..
 npm run build && npm run start:prod -w @idp/idp-api   # or: npm run dev -w @idp/idp-api
@@ -141,7 +141,7 @@ Admin API: `http://localhost:3000/api` (Swagger UI in dev). Discovery: `http://l
 3. **Removing the consent prompt** means the login interaction must itself create and save the Grant with the requested scopes (`finishLogin`), or authorization fails with `access_denied — no scope was granted`.
 4. **vitest + package.json `imports` aliases**: Vite resolves `#modules/*` → `./dist/*` (compiled), while relative imports hit `./src` — two module graphs, DI token mismatches. Fix: explicit `resolve.alias` to `src` in `vitest.config.e2e.ts`. Production (`node dist/main`) is unaffected.
 5. **Interaction cookies are path-scoped** to the `interactions.url` destination — login routes must live at exactly `/interaction/:uid` (excluded from the global `api` prefix).
-6. SQLite (dev) has no scalar lists — `redirectUris`/`clientIds` are JSON-encoded strings; parse at the edges.
+6. List-like fields have no scalar list columns in the SQL schema — `redirectUris`/`clientIds` are JSON-encoded strings; parse at the edges.
 7. The provider is a **Koa app** in v9; mounting into Express goes through `provider.callback()` (a Node req/res handler) with the `/oidc` prefix stripped from `req.url` before it (see `main.ts`).
 8. **`offline_access` needs `prompt=consent`, and `prompt=consent` needs a registered consent prompt** — removing the consent prompt from the interaction policy silently disables refresh tokens. Keep a zero-checks consent prompt and resolve it via the `consent: { grantId }` interaction result (see factory + `finishLogin`).
 9. **Nest DI cannot resolve TypeScript interfaces** — `constructor(private driver: BrokerDriver)` compiles but fails at runtime with `Nest can't resolve dependencies of the BrokerService (…, ?)`. Always `@Inject(Token)` when the parameter type is an interface.
@@ -202,7 +202,7 @@ Every row of [08](./08-security-considerations.md) against the code as built:
 
 Two ⏳ rows are production-wiring items (shared Redis deny-list check in the guard; admin web UI), both explicitly scoped out of v1 core and listed in the docs/09 open decisions.
 
-17. **Test-suite files must match their vitest `include` exactly** — `demo.e2e-spec.ts` does NOT match `**/*.spec.ts` (tinyglobby is literal about the `.spec.ts` suffix). Use `**/*.e2e-spec.ts` for e2e suites, mirroring the root config. And suites sharing the dev SQLite db must reset shared rows (catalog statuses, grants) at the top — several 500s/`expected pending` failures were stale state from a previous suite's run, not code bugs.
+17. **Test-suite files must match their vitest `include` exactly** — `demo.e2e-spec.ts` does NOT match `**/*.spec.ts` (tinyglobby is literal about the `.spec.ts` suffix). Use `**/*.e2e-spec.ts` for e2e suites, mirroring the root config. And suites sharing the IdP SQL database must reset shared rows (catalog statuses, grants) at the top — several 500s/`expected pending` failures were stale state from a previous suite's run, not code bugs.
 
 ## Phase 3 verification (SDK)
 
@@ -405,10 +405,10 @@ v1 "Definition of Done" deployment side (docs/09) is packaged. See
 
 - **docker-compose.yml** — the whole stack: edge TLS nginx (sso.corp.local)
   → { idp, admin-web }, redis (oidc-provider runtime state), rabbitmq
-  (iam.* broker — production refuses the memory driver). Required
-  secrets are `:?`-guarded: compose refuses to boot with an unfilled
-  `.env.production`. SQLite stays the durable store (docs/06) — no
-  Postgres service, by design.
+  (iam.* broker — production refuses the memory driver). The IdP reads its
+  full configuration from `apps/idp-api/.env` via `env_file` — the only env
+  file. SQL Server is the durable store (docs/06) — no Postgres service, by
+  design.
 - **admin-web container** — first Dockerfile (repo-root context, npm
   workspace install, vite build → nginx:1.27-alpine) with SPA
   history-mode fallback, hashed-asset caching, and a same-origin /api

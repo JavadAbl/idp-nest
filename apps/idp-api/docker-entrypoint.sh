@@ -1,8 +1,8 @@
 #!/bin/sh
 set -e
 
-# Apply the Prisma schema to the SQLite database on startup.
-# Idempotent — it creates the DB if missing and adds missing tables/columns.
+# Apply the Prisma schema to the SQL Server database on startup.
+# Idempotent — adds missing tables/columns/constraints.
 npx prisma db push
 
 # Ensure a signing keyset exists (compose mounts the idp-jwks volume at

@@ -1,6 +1,6 @@
 # 06 — Data Model (Prisma)
 
-Planned Prisma schema, mapped onto this template's Prisma 7 setup (SQLite dev / MSSQL prod, generated client into `apps/idp-api/src/common/infrastructure/database/generated/prisma`). Field-level details may shift during implementation; the *entities and relations* are the design.
+Planned Prisma schema, mapped onto this template's Prisma 7 setup (SQL Server, generated client into `apps/idp-api/src/common/infrastructure/database/generated/prisma`). Field-level details may shift during implementation; the *entities and relations* are the design.
 
 ```prisma
 generator client {
@@ -10,7 +10,7 @@ generator client {
 }
 
 datasource db {
-  provider = "sqlite"   // template default; MSSQL via Dockerfile.external-db path in prod
+  provider = "sqlserver"
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -235,8 +235,8 @@ model AuditEvent {
 
 ## Notes
 
-- **Runtime state is not here.** Authorization codes, `oidc-provider` grants, rotated refresh-token families and the deny-list live in **Redis** (via an `oidc-provider` adapter); Postgres/SQLite holds only durable data. The existing `prisma.seed.ts` seeds an initial admin + a demo client.
+- **Runtime state is not here.** Authorization codes, `oidc-provider` grants, rotated refresh-token families and the deny-list live in **Redis** (via an `oidc-provider` adapter); SQL Server holds only durable data. The existing `prisma.seed.ts` seeds an initial admin + a demo client.
 - **`Grant.claimKey` vs catalog FK**: grants at `service` / `service.controller` level have no catalog leaf, so the FK is optional; full-key grants resolve to catalog rows. Validation: a grant must be either a known `service`, a known `service.controller` pair, or an **approved** full key.
 - **No groups table yet** — AD groups arrive via `memberOf` at login (cached on the user), local groups are a later addition. An AD-group→claim *mapping rule* table (`GroupClaimRule`) is a planned Phase 2 extension so bulk provisioning can reuse existing AD groups.
-- **SQLite dev / MSSQL prod** — the template's dual-adapter setup (`better-sqlite3` / `mssql`) is kept as-is; the schema above uses only portable types (MSSQL arrays map to JSON strings — same approach the template uses for list columns).
+- **SQL Server** — the schema targets `sqlserver` via `@prisma/adapter-mssql`; list-like fields (redirect URIs, client IDs, JSON blobs) are stored as `NVARCHAR` JSON strings, all string columns carry explicit `@db.NVarChar` lengths, and the `(source, externalId)` unique index is filtered to `externalId IS NOT NULL` so multiple local users (NULL `externalId`) coexist.
 - Migrations: `prisma migrate dev` for dev; prod migration strategy follows the template's `docker-entrypoint.sh` flow.

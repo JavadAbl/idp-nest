@@ -126,7 +126,7 @@ describe('Directory import + bulk grant (e2e)', () => {
    * Also restores `adEnabled` on AD users this suite does NOT own. A sync
    * treats every account missing from the directory it was given as vanished
    * and disables it — correct in production, but here the directory is a
-   * three-entry mock, so a run sweeps every real AD user in the shared dev.db
+   * three-entry mock, so a run sweeps every real AD user in the shared IdP database
    * (jdoe, live-DC leftovers). Without this, later suites that log in as jdoe
    * fail with "account disabled" purely because of collection order.
    */
@@ -239,7 +239,7 @@ describe('Directory import + bulk grant (e2e)', () => {
     expect(res.body.created).toBe(3);
     expect(res.body.totalInDirectory).toBe(3);
     // `disabled` counts every AD row the (fake, 3-entry) directory did not
-    // return — real AD users left in the shared dev.db by a live-DC run are
+    // return — real AD users left in the shared IdP database by a live-DC run are
     // legitimately swept. The per-user assertions below are the real check.
 
     const imported = await prisma.user.findMany({ where: { username: { startsWith: 'sync-' } } });

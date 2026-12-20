@@ -18,7 +18,7 @@ import { ensureFixtureNamespaces } from './support/fixture-namespaces.js';
  *   library discards the refresh token it was handed
  *
  * Uses a dedicated local user, not the seeded `admin`: the e2e suites share
- * one dev.db, and phase4's lockout test (deliberately) and ad-sync's directory
+ * one IdP database, and phase4's lockout test (deliberately) and ad-sync's directory
  * sweep both mutate `admin`/`jdoe`. Depending on either would make this suite
  * fail whenever a sibling ran first — which is a property of the fixture, not
  * of the OIDC contract under test.

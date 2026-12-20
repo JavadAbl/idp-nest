@@ -32,6 +32,6 @@ export default defineConfig({
     // Scoped to this package: the demo suite lives in its own workspace
     // package with its own config, so it is never collected from here.
     exclude: ['**/node_modules/**'],
-    fileParallelism: false, // suites share dev.db and real ports — run sequentially
+    fileParallelism: false, // suites share the IdP database and real ports — run sequentially
   },
 });

@@ -83,7 +83,7 @@ describe('Token settings (e2e)', () => {
 
   afterAll(async () => {
     // Leave the DB as found: overrides from THIS suite must not leak into
-    // sibling suites (shared dev.db).
+    // sibling suites (shared IdP database).
     await prisma?.appSetting.deleteMany({ where: { key: { startsWith: 'token.ttl.' } } });
     await app?.close();
   });

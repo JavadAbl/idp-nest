@@ -8,7 +8,7 @@ import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.
  * memberships — same as an admin assigning namespaces in the console.
  *
  * Idempotent upserts (never deletes): suites run sequentially against the
- * shared dev.db, so one suite's cleanup must not strip another's.
+ * shared IdP database, so one suite's cleanup must not strip another's.
  */
 export async function ensureFixtureNamespaces(
   prisma: PrismaProvider,

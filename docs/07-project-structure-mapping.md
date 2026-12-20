@@ -101,4 +101,4 @@ a version of code they cannot see. The two demo clients (`apps/hr-portal-next`,
 
 ## Dev environment
 
-`compose.yml` (template) stays for the app + DB. A dev-only `compose.dev.yml` adds: Redis, RabbitMQ, and a **Samba AD DC** container (real LDAP/Kerberos behavior, seeded test users) so the full login flow is testable without touching production AD.
+`docker-compose.yml` runs the whole stack (edge, IdP, admin console, Redis, RabbitMQ). A dev-only `compose.dev.yml` boots infrastructure only: Redis, RabbitMQ, and a **Samba AD DC** container (real LDAP/Kerberos behavior, seeded test users) so the full login flow is testable with the apps run locally via `npm run dev`, without touching production AD.

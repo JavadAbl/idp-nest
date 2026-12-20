@@ -21,8 +21,8 @@ Target shape (`docker-compose.yml`):
                 └─────────┘ └────────────┘
 ```
 
-Durable data (users, grants, session registry, audit) is SQLite on the
-`idp-data` volume (docs/06: the SQL layer holds only durable data; codes,
+Durable data (users, grants, session registry, audit) is in SQL Server
+(configured via `DATABASE_URL`; docs/06: the SQL layer holds only durable data; codes,
 grants and rotated refresh-token families live in Redis; the iam.* broker
 is RabbitMQ — production refuses the memory driver).
 
@@ -39,9 +39,8 @@ is RabbitMQ — production refuses the memory driver).
 ## 2. Configure
 
 ```bash
-cp .env.production .env
-# fill every <SET-ME> — compose refuses to boot while any required
-# secret is unset (the :? expansions in docker-compose.yml are the guard)
+cp apps/idp-api/.env.example apps/idp-api/.env    # IdP config; set production values
+# (loaded into the idp container via env_file — the only env file)
 mkdir -p deploy/certs
 # place sso.corp.local.crt + .key there
 ```
@@ -113,8 +112,8 @@ double-overlap and zero-key states by design.
 
 ### Backups
 
-- `idp-data` volume (SQLite) — that is the whole durable state. Stop the
-  idp service (or use `sqlite3 .backup`) before copying.
+- SQL Server database — that is the whole durable state. Back it up with the
+  SQL Server tooling (`BACKUP DATABASE`) before maintenance.
 - `idp-jwks` volume — losing it invalidates every outstanding token
   (acceptable disaster mode: all users re-login).
 
@@ -129,20 +128,18 @@ events are also queryable via the console (Security page) and
 Images are immutable; `docker compose up -d` with a previous image tag
 (the compose file builds `latest` — tag before deploying:
 `docker tag idp-idp <registry>/idp:$(git rev-parse --short HEAD)`).
-SQLite schema changes are additive-only in practice (`db push` never
+SQL Server schema changes are additive-only in practice (`db push` never
 drops tables), so an older image against a newer schema is safe.
 
 ## 7. Known limits (v1)
 
-- **The IdP process is stateless; the SQLite file is not.** All ephemeral
+- **The IdP process is stateless; the database is external.** All ephemeral
   state lives in Redis and is shared, so several replicas can serve any
   request: OIDC codes/grants/refresh tokens/sessions/interactions, the
   login-throttle counters, the revocation deny-list and the directory-sync
-  lock. Durable data still sits in SQLite on a volume, so a second replica
-  would see its own users/grants/sessions registry. Horizontal scaling
-  therefore needs the external-DB image (`Dockerfile.external-db`) —
-  `prisma.provider.ts` must also be switched to the MSSQL adapter, which is
-  already a dependency but currently commented out.
+  lock. Durable data sits in the shared SQL Server configured by
+  `DATABASE_URL`, so every replica sees the same users/grants/sessions
+  registry.
 - Replicas must share **`OIDC_COOKIE_KEYS` and the JWKS keyset** as well as
   Redis: cookies signed by one replica must verify on another, and tokens
   minted by one must verify against the keys of the other. Mount the same

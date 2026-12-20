@@ -18,7 +18,7 @@ import { BrokerDriverToken } from '#common/infrastructure/broker/broker.driver.j
 import { hashPassword } from '#common/utils/password.js';
 
 // The seeded admin credential (apps/idp-api/.env IDP_ADMIN_PASSWORD). These
-// suites run against the shared dev.db, so they must track the seed's default.
+// suites run against the shared IdP database, so they must track the seed's default.
 const ADMIN_PASSWORD = process.env.IDP_ADMIN_PASSWORD ?? 'admin';
 
 describe('IdP (e2e)', () => {
@@ -607,7 +607,7 @@ describe('IdP (e2e)', () => {
   });
 
   it('client admin: registers a client, returns the secret exactly once, then never again', async () => {
-    // idempotency across runs: the suite shares dev.db, sweep leftovers first
+    // idempotency across runs: the suite shares the IdP database, sweep leftovers first
     await prisma.oidcClient.deleteMany({ where: { clientId: { startsWith: 'e2e-' } } });
 
     // create → 201 with the generated secret (GitHub-PAT style)

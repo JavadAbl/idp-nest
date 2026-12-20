@@ -68,14 +68,15 @@ the original `/callback`).
 | `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` | `hr-portal` / `hr-secret` | seeded confidential client |
 | `OIDC_REDIRECT_URI` | `http://localhost:4100/api/auth/callback` | must be in the seeded `redirectUris` |
 
-## Run in Docker (dev stack)
+## Run in Docker
 
-The app ships a Dockerfile (repo-root build context, like the other apps)
-and is a service in `compose.dev.yml`:
+The app ships a Dockerfile (repo-root build context, like the other apps).
+`compose.dev.yml` is infra-only, so run the portal on the host alongside the
+IdP:
 
 ```bash
-docker compose -f compose.dev.yml up -d --build hr-portal   # portal on :4100
-npm run dev -w @idp/idp-api                                 # IdP on the HOST :3000
+npm run dev -w @idp/idp-api             # IdP on :3000
+npm run dev -w @idp/hr-portal-next      # portal on :4100
 ```
 
 Then `http://localhost:4100` → sign in as `jdoe` / `domain-password-123`.
@@ -84,13 +85,12 @@ The claims-sync script runs unchanged from the host:
 
 **The URL split** — why `IDP_INTERNAL_ISSUER` exists: the browser must keep
 seeing `localhost` (the seeded redirect URIs, resource indicator and the
-token `iss` are all `http://localhost:3000/…`), but inside the container
-`localhost` is the container's own loopback, not the host-run IdP. So
-compose sets `IDP_INTERNAL_ISSUER=http://host.docker.internal:3000`
-(`extra_hosts: host-gateway`) and only the server-side calls — code
+token `iss` are all `http://localhost:3000/…`), but if the portal runs inside
+a container, `localhost` is the container's own loopback, not the host-run
+IdP. In that case set `IDP_INTERNAL_ISSUER=http://host.docker.internal:3000`
+(and add `extra_hosts: host-gateway`), and only the server-side calls — code
 exchange, refresh, JWKS fetch — use it. `iss`/`aud` verification always
-uses the public `IDP_ISSUER`/`IDP_RESOURCE`. If the IdP ever moves into the
-same compose file, point `IDP_INTERNAL_ISSUER` at `http://idp:3000`.
+uses the public `IDP_ISSUER`/`IDP_RESOURCE`.
 
 The image is the standalone Next bundle (`output: 'standalone'` in
 `next.config.ts`, traced from the monorepo root) — `node server.js` on

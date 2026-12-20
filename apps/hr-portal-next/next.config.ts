@@ -3,7 +3,7 @@ import path from 'node:path';
 
 const nextConfig: NextConfig = {
   // Self-contained server bundle for the docker image (this app's
-  // Dockerfile, compose.dev.yml `hr-portal`): .next/standalone carries a
+  // Dockerfile): .next/standalone carries a
   // traced node_modules + server.js, so the runtime stage needs no install.
   // Monorepo: trace from the repo root (the workspace lockfile lives there).
   output: 'standalone',

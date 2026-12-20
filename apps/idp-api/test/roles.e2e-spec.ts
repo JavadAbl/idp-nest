@@ -144,7 +144,7 @@ describe('Roles (e2e)', () => {
     adminToken = res.body.token as string;
     expect(adminToken).toBeTruthy();
 
-    // Idempotency across shared-dev.db runs.
+    // Idempotency across shared-database runs.
     for (const name of ['e2e-hr-editor', 'e2e-hr-editor-v2', 'e2e-cross-ns']) {
       await prisma.roleClaim.deleteMany({ where: { role: { name } } });
       await prisma.role.deleteMany({ where: { name } });

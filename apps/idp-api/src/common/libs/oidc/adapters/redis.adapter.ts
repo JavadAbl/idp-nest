@@ -3,7 +3,7 @@ import type { RedisLike } from '#common/infrastructure/redis/redis.contract.js';
 
 /**
  * The oidc-provider adapter (docs/05: Redis holds ALL ephemeral protocol
- * state — codes, sessions, grants, tokens, interactions; Postgres/SQLite
+ * state — codes, sessions, grants, tokens, interactions; SQL Server
  * holds the durable registry). This is the only runtime adapter: the IdP
  * runs as several replicas and a code minted on one must be exchangeable on
  * another, so any process-local store would be wrong by construction.

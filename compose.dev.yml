@@ -1,21 +1,20 @@
-# Dev environment for idp-nest (docs/02, docs/09 Phase 0):
+# Development infrastructure for idp-nest (docs/02, docs/09 Phase 0):
 # Redis + RabbitMQ + a Samba AD DC that behaves like a real domain controller
 # (real LDAP + Kerberos), so the full login flow is testable without touching
-# production AD — plus the hr-portal-next and sales-portal dummy clients.
+# production AD.
 #
 #   docker compose -f compose.dev.yml up -d
 #
-# Then point .env at the containers:
+# Then run the apps on the HOST with `npm run dev` (IdP :3000, admin-web :5173,
+# hr-portal :4100, sales-portal :4200). This file boots INFRASTRUCTURE ONLY.
+# IdP application config lives in apps/idp-api/.env (e.g.
+# REDIS_URL=redis://localhost:6379, BROKER_URL=amqp://guest:guest@localhost:5672).
+#
+# To point LDAP at the dev Samba DC instead of a real AD, set in apps/idp-api/.env:
 #   LDAP_URL=ldaps://localhost:6360
 #   LDAP_USER_BASE=DC=corp,DC=local
 #   LDAP_UPN_DOMAIN=corp.local
 #   IDENTITY_DEV_MODE=false
-#   REDIS_URL=redis://localhost:6379
-#
-# The IdP itself still runs on the HOST in dev (npm run dev -w @idp/idp-api,
-# :3000 — docs/13). hr-portal reaches it from inside its container via
-# host.docker.internal; browser-facing URLs stay localhost so the seeded
-# redirect URIs / resource indicators keep matching.
 
 services:
   redis:
@@ -32,6 +31,9 @@ services:
   rabbitmq:
     image: rabbitmq:4-management-alpine
     restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: guest
+      RABBITMQ_DEFAULT_PASS: guest
     ports:
       - '5672:5672' # AMQP
       - '15672:15672' # management UI (guest/guest)
@@ -98,75 +100,3 @@ services:
     #   - /run
     #   - /var/cache/samba
     #   - /usr/local/samba/private
-
-  # Dummy Next.js client (apps/hr-portal-next) — the framework-agnostic OIDC
-  # proving ground, containerized. Needs the IdP on the HOST :3000 (dev mode,
-  # seeded):
-  #   npm run dev -w @idp/idp-api
-  # then http://localhost:4100 → "Sign in" → jdoe / domain-password-123.
-  #
-  # URL split (why IDP_INTERNAL_ISSUER exists):
-  #   - the BROWSER sees localhost everywhere — issuer, redirect_uri and the
-  #     resource indicator must match the seed exactly;
-  #   - the CONTAINER's server-side token/JWKS calls can't use localhost
-  #     (its own loopback) → host.docker.internal via the host-gateway below.
-  # If the IdP ever moves into this compose file, set
-  # IDP_INTERNAL_ISSUER=http://idp:3000 — nothing else changes.
-
-  # hr-portal:
-  #   build:
-  #     context: .
-  #     dockerfile: apps/hr-portal-next/Dockerfile
-  #   restart: unless-stopped
-  #   ports:
-  #     - '4100:4100'
-  #   environment:
-  #     PORT: '4100'
-  #     IDP_ISSUER: ${IDP_ISSUER:-http://localhost:3000}
-  #     IDP_INTERNAL_ISSUER: ${IDP_INTERNAL_ISSUER:-http://host.docker.internal:3000}
-  #     IDP_RESOURCE: ${IDP_RESOURCE:-http://localhost:3000/rs/hr}
-  #     OIDC_CLIENT_ID: ${HR_OIDC_CLIENT_ID:-hr-portal}
-  #     OIDC_CLIENT_SECRET: ${HR_CLIENT_SECRET:-hr-secret}
-  #     OIDC_REDIRECT_URI: ${HR_REDIRECT_URI:-http://localhost:4100/api/auth/callback}
-  #     # claim-catalog publishing (page button) — pairs with the seed's
-  #     # hr-portal brokerKey (HR_BROKER_KEY default 'hr-broker-key-123')
-  #     BROKER_URL: ${BROKER_URL:-amqp://localhost:5672}
-  #     HR_BROKER_KEY: ${HR_BROKER_KEY:-hr-broker-key-123}
-  #   extra_hosts:
-  #     - 'host.docker.internal:host-gateway'
-  #   healthcheck:
-  #     test: ['CMD', 'wget', '-qO-', 'http://localhost:4100/']
-  #     interval: 15s
-  #     timeout: 5s
-  #     retries: 5
-  #     start_period: 10s
-
-  # Second dummy Next.js client (apps/sales-portal) — an hr-portal clone
-  # against the sales namespace, so the IdP has two independent test clients
-  # running at once (sessions page shows both clients' badges). Same URL
-  # split as hr-portal above: browser sees localhost, server-side calls go
-
-  # through host.docker.internal.
-  # sales-portal:
-  #   build:
-  #     context: .
-  #     dockerfile: apps/sales-portal/Dockerfile
-  #   restart: unless-stopped
-  #   ports:
-  #     - '4200:4200'
-  #   environment:
-  #     PORT: '4200'
-  #     IDP_ISSUER: ${IDP_ISSUER:-http://localhost:3000}
-  #     IDP_INTERNAL_ISSUER: ${IDP_INTERNAL_ISSUER:-http://host.docker.internal:3000}
-  #     IDP_RESOURCE: ${IDP_RESOURCE:-http://localhost:3000/rs/sales}
-  #     OIDC_CLIENT_ID: ${SALES_OIDC_CLIENT_ID:-sales-portal}
-  #     OIDC_CLIENT_SECRET: ${SALES_CLIENT_SECRET:-sales-secret}
-  #     OIDC_REDIRECT_URI: ${SALES_REDIRECT_URI:-http://localhost:4200/api/auth/callback}
-  #   extra_hosts:
-  #     - 'host.docker.internal:host-gateway'
-  #   healthcheck:
-  #     test: ['CMD', 'wget', '-qO-', 'http://localhost:4200/']
-  #     interval: 15s
-  #     timeout: 5s
-  #     retries: 5
-  #     start_period: 10s

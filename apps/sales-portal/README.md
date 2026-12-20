@@ -71,12 +71,13 @@ Everything maps to seed data: OidcClient `sales-portal` (secret
 | `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` | `sales-portal` / `sales-secret` | seeded confidential client |
 | `OIDC_REDIRECT_URI` | `http://localhost:4200/api/auth/callback` | must be in the seeded `redirectUris` |
 
-## Run in Docker (dev stack)
+## Run in Docker
 
-The app ships a Dockerfile (repo-root build context, like the other apps)
-and is a service in `compose.dev.yml`:
+The app ships a Dockerfile (repo-root build context, like the other apps).
+`compose.dev.yml` is infra-only, so run the portal on the host alongside the
+IdP:
 
 ```bash
-docker compose -f compose.dev.yml up -d --build sales-portal  # portal on :4200
-npm run dev -w @idp/idp-api                                   # IdP on the HOST :3000
+npm run dev -w @idp/idp-api             # IdP on :3000
+npm run dev -w @idp/sales-portal        # portal on :4200
 ```
