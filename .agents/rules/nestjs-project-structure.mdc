@@ -14,14 +14,11 @@ apply; don't mix them up.
 |------|---------|
 | `apps/idp-api/` | The IdP service — everything below in "Project Structure" lives under this package |
 | `apps/admin-web/` | React admin console (Vite) |
-| `apps/inventory-demo/` | Demo client service consuming `@idp/iam-sdk` |
-| `libs/iam-sdk/` | Shared client-service SDK |
 | `scripts/` | Repo-level tooling only (admin client generation, smoke drivers) |
 
-- `apps/*` are deployables/executables; `libs/*` are shared packages. Don't put
-  an app under `libs/` or shared code under `apps/`.
-- Cross-package imports go through the workspace package name (`@idp/iam-sdk`,
-  `@idp/idp-api`), never through relative `../../dist/...` paths.
+- `apps/*` are deployables/executables. Don't put shared code under `apps/`.
+- Cross-package imports go through the workspace package name (`@idp/idp-api`),
+  never through relative `../../dist/...` paths.
 - Tasks are orchestrated by Turborepo (`turbo.json`). Add a task to
   `turbo.json` and the repo root scripts, not by hand-chaining package scripts.
 - Ops scripts that only the IdP needs (JWKS generation/rotation) live in

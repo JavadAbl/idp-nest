@@ -4,13 +4,14 @@ import type { INestApplication } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { createIdpTestApp } from './support/idp-test-app.js';
 import { ensureFixtureNamespaces } from './support/fixture-namespaces.js';
+import { ensureFixtureClients, HR_CLIENT, SALES_CLIENT } from './support/fixture-clients.js';
 import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.js';
 import { hashPassword } from '#common/utils/password.js';
 
 /**
  * Single sign-on across clients — the point of an IdP.
  *
- * Both demo portals send `prompt=consent` because oidc-provider silently drops
+ * Clients send `prompt=consent` because oidc-provider silently drops
  * `offline_access` otherwise. That makes the consent prompt pending on EVERY
  * authorization, and this IdP has no consent UI (the login interaction
  * resolves it). So the interaction endpoint must distinguish:
@@ -32,16 +33,16 @@ interface ClientSpec {
 }
 
 const HR: ClientSpec = {
-  clientId: 'hr-portal',
-  redirect: 'http://localhost:4100/api/auth/callback',
-  resource: 'http://localhost:3000/rs/hr',
-  postLogoutRedirect: 'http://localhost:4100/',
+  clientId: HR_CLIENT.clientId,
+  redirect: HR_CLIENT.redirect,
+  resource: HR_CLIENT.resource,
+  postLogoutRedirect: HR_CLIENT.postLogoutRedirect,
 };
 const SALES: ClientSpec = {
-  clientId: 'sales-portal',
-  redirect: 'http://localhost:4200/api/auth/callback',
-  resource: 'http://localhost:3000/rs/sales',
-  postLogoutRedirect: 'http://localhost:4200/',
+  clientId: SALES_CLIENT.clientId,
+  redirect: SALES_CLIENT.redirect,
+  resource: SALES_CLIENT.resource,
+  postLogoutRedirect: SALES_CLIENT.postLogoutRedirect,
 };
 
 const PROBE_USER = 'sso-probe';
@@ -78,13 +79,13 @@ describe('SSO across clients', () => {
       });
     }
 
-    // Namespace login gate (docs/06): this suite logs in against hr-portal
-    // AND sales-portal (SSO cross-client test).
-    await ensureFixtureNamespaces(prisma, PROBE_USER, ['hr', 'sales']);
+    // Namespace login gate (docs/06): this suite logs in against the HR
+    // AND sales fixture clients (SSO cross-client test).
+    await ensureFixtureClients(prisma);
+    await ensureFixtureNamespaces(prisma, PROBE_USER, [HR_CLIENT.namespace, SALES_CLIENT.namespace]);
 
     // The logout test sends post_logout_redirect_uri, which the provider
-    // requires to be registered. Existing database rows predate the seed's
-    // post-logout URIs, so apply them here — idempotent with seed.ts.
+    // requires to be registered; ensureFixtureClients already applies these.
     for (const client of [HR, SALES]) {
       await prisma.oidcClient.update({
         where: { clientId: client.clientId },

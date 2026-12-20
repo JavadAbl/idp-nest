@@ -12,8 +12,6 @@ COPY package.json package-lock.json .npmrc ./
 # stale path fails `npm ci` with a lockfile mismatch.
 COPY apps/idp-api/package.json ./apps/idp-api/package.json
 COPY apps/admin-web/package.json ./apps/admin-web/package.json
-COPY apps/hr-portal-next/package.json ./apps/hr-portal-next/package.json
-COPY apps/sales-portal/package.json ./apps/sales-portal/package.json
 # allowScripts is honored by npm when copying the package.json,
 # so native deps (argon2, prisma engines) build correctly
 RUN npm ci

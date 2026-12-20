@@ -63,7 +63,7 @@ describe('SessionRegistryService', () => {
     const findMany = vi.fn(
       async () =>
         [
-          { id: 's1', clientIds: '["demo-service","hr-portal"]' },
+          { id: 's1', clientIds: '["fixture-client-a","fixture-client-b"]' },
           { id: 's2', clientIds: '[]' },
           { id: 's3', clientIds: 'not-json' },
         ] as unknown[],
@@ -72,7 +72,7 @@ describe('SessionRegistryService', () => {
 
     const rows = await svc.sessionGetActive();
 
-    expect(rows[0]!.clientIds).toEqual(['demo-service', 'hr-portal']);
+    expect(rows[0]!.clientIds).toEqual(['fixture-client-a', 'fixture-client-b']);
     expect(rows[1]!.clientIds).toEqual([]);
     expect(rows[2]!.clientIds).toEqual([]); // malformed → [], not a throw
   });

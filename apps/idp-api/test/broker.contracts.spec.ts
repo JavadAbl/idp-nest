@@ -21,7 +21,7 @@ describe('broker envelope', () => {
   it('signs and verifies (round trip)', () => {
     const envelope: BrokerEnvelope = {
       event: 'iam.claims.catalog.sync',
-      client: 'demo-service',
+      client: 'example-service',
       emittedAt: new Date().toISOString(),
       payload: { claims: [{ claim: 'products/delete', title: 'Delete product' }] },
     };
@@ -33,12 +33,12 @@ describe('broker envelope', () => {
   it('signature covers every field (tamper ⇒ invalid)', () => {
     const envelope: BrokerEnvelope = {
       event: 'iam.claims.catalog.sync',
-      client: 'demo-service',
+      client: 'example-service',
       emittedAt: new Date().toISOString(),
       payload: { claims: [{ claim: 'products/create', title: 'Create product' }] },
     };
     envelope.signature = signEnvelope(envelope, 'k');
-    const tampered = { ...envelope, client: 'hr-portal' }; // spoof: another client
+    const tampered = { ...envelope, client: 'another-client' }; // spoof: another client
     expect(verifyEnvelopeSignature(tampered, 'k')).toBe(false);
     const tampered2 = {
       ...envelope,

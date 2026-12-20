@@ -25,7 +25,7 @@ Status as of 2026-11-29 (final). Branch `dev`. **Phase 4 COMPLETE incl. exit cri
 | ~~SDK broker client / catalog scanner / OIDC client / `IamSdkModule`~~ | `libs/iam-sdk` — **removed** | ❌ deleted |
 | **External client integration spec (OIDC settings + full RabbitMQ wire contract, language-agnostic)** | `docs/14-external-client-integration.md` | ✅ replaces the SDK |
 | **OIDC contract pinned by e2e: issuer-root discovery, https endpoints behind TLS proxy, scope/claims in id_token, `offline_access` in the granted scope** | `test/oidc-contract.e2e-spec.ts` | ✅ |
-| **Dummy clients (Next.js, plain fetch + jose — hr-portal + sales-portal)** | `apps/hr-portal-next/`, `apps/sales-portal/` | ✅ (replaced inventory-demo) |
+| ~~Dummy clients (Next.js, plain fetch + jose — hr-portal + sales-portal)~~ | removed — the OIDC/broker contract is docs/14; no in-repo client app | ❌ deleted |
 | **Login throttling + lockout (username@ip 5/5min → 15min lock; ip threshold 4×, NAT-friendly)** | `src/modules/security/services/login-throttle.service.ts` | ✅ Phase 4 |
 | **Security audit trail (login_failed/locked/succeeded, session_revoked, backchannel_logout, group_rules_applied) + admin reader** | `src/modules/security/`, GET `/api/security/events` | ✅ Phase 4 |
 | **AD group → claim mapping rules (applied at every AD login; stale auto-grants dropped; provenance 'group-rule')** | `src/modules/security/services/group-claim.service.ts`, `/api/security/group-rules` | ✅ Phase 4 |
@@ -37,7 +37,7 @@ Status as of 2026-11-29 (final). Branch `dev`. **Phase 4 COMPLETE incl. exit cri
 | **RedisLockService** (`SET NX PX` + compare-and-release/extend) — guards the directory sync so N replicas run one import | `src/common/infrastructure/redis/redis-lock.service.ts` + spec | ✅ |
 | **AlertDispatcher: lockouts + failed back-channel deliveries → structured warn log always, IAM_ALERT_WEBHOOK POST when set; SDK pages broker signature violations** | `src/modules/security/services/alert-dispatcher.service.ts`, SDK broker.service | ✅ Phase 4 |
 | **JWKS rotation runbook + executable script (add overlap → prune; guards refuse double-overlap and zero-key states)** | `docs/11-jwks-rotation-runbook.md`, `scripts/rotate-jwks.mjs` | ✅ Phase 4 |
-| **Second demo client seeded (hr-portal / namespace hr) + hr catalog entries; e2e proves the code flow AND claims-namespace isolation** | `prisma/seed.ts`, phase4 e2e | ✅ Phase 4 |
+| **Second fixture client (hr namespace) + hr catalog entries; e2e proves the code flow AND claims-namespace isolation** | `test/support/fixture-clients.ts`, phase4 e2e | ✅ Phase 4 |
 | **Refresh-token replay detection audited + alerted (provider grant.revoked hook → SecurityEvent; family revocation e2e-verified)** | session registry + phase4 e2e | ✅ Phase 4 |
 | **Session registry expiry reconciliation**: `sessionGetActive` filters `expiresAt > now()` and a 5-min idempotent sweep flips lapsed rows to `expired` (previously nothing wrote that state, so dead sessions stayed "active" forever) | `SessionRegistryService.sessionSweepExpired`, Sessions page "Last refresh" column | ✅ |
 | ~~Single-flight refresh in the SDK~~ | SDK deleted — **the guarantee is now the client's obligation**: rotation is strict and unconditional, and docs/14 §1.6 tells integrators to serialize refresh per token across replicas | ⚠️ contract-only |
@@ -48,7 +48,7 @@ Status as of 2026-11-29 (final). Branch `dev`. **Phase 4 COMPLETE incl. exit cri
 | **Dev Samba DC auto-seeds test users** (`deploy/samba-seed-users.sh` chained into the image's provision command; idempotent, configurable via `SEED_USERS`/`SEED_USER_PASSWORD`/`SEED_USER_GROUPS`) | `compose.dev.yml`, `deploy/samba-seed-users.sh` | ✅ |
 | Session registry (who's online, revoke) wired to provider session destruction + broker publish | `src/modules/session/` | ✅ |
 | Admin API: users CRUD, claims/grants, sessions — all behind AdminGuard (+ Swagger at `/api`) | controllers | ✅ |
-| Seed: bootstrap admin, demo-service client, inventory catalog, `inventory` + `idp.admin` grants | `prisma/seed.ts` | ✅ |
+| Seed: dev users (admin local, jdoe AD) only — no seeded OIDC clients or catalog | `prisma/seed.ts` | ✅ |
 | Dev compose (Redis, RabbitMQ, Samba AD DC) + JWKS generator | `compose.dev.yml`, `scripts/generate-jwks.mjs` | ✅ |
 | E2E driver (full OIDC round-trip in Node, no browser) | `scripts/e2e-login-flow.mjs` | ✅ |
 | Tests: IdP e2e (19 passing, incl. 2 real-SDK interop cases) + unit 28 + SDK suite 23 | `test/`, `libs/iam-sdk/test/` | ✅ |
@@ -114,7 +114,7 @@ cp apps/idp-api/.env.example apps/idp-api/.env   # IDENTITY_DEV_MODE=true → fi
 cd apps/idp-api
 node scripts/generate-jwks.mjs                   # writes jwks.json (git-ignored)
 npx prisma db push --accept-data-loss            # applies schema to SQL Server
-npx tsx prisma/seed.ts                           # admin/admin + demo client + catalog
+npx tsx prisma/seed.ts                           # dev users (admin/admin, jdoe)
 cd ../..
 npm run build && npm run start:prod -w @idp/idp-api   # or: npm run dev -w @idp/idp-api
 node scripts/e2e-login-flow.mjs                       # full OIDC round-trip check
@@ -128,9 +128,10 @@ Admin API: `http://localhost:3000/api` (Swagger UI in dev). Discovery: `http://l
 > refers to `apps/idp-api/scripts/` for the JWKS commands and to the repo-level
 > `scripts/` for the smoke drivers. Test commands also moved: run them from the
 > repo root (`npm test`, `npm run test:e2e`) or scoped with
-> `npm run test -w @idp/iam-sdk`. (The old inventory-demo package and its
-> e2e suite were removed; the client integration path is now exercised by
-> the hr-portal-next / sales-portal claims-sync scripts.)
+> `npm run test -w @idp/idp-api`. Both the old inventory-demo package and the
+> Next.js dummy clients were removed; the integration path is specified by
+> docs/14 and exercised by the IdP's e2e suites (which create their own
+> fixture clients via `test/support/fixture-clients.ts`).
 > Test counts quoted later in this document are the historical per-phase
 > results, not the current totals.
 
@@ -193,7 +194,7 @@ Every row of [08](./08-security-considerations.md) against the code as built:
 | `hasClaim` dot boundaries, one implementation | ✅ SDK | sdk utils |
 | Wildcard "covers future actions" hint / effective-permissions view | ⏳ API surface done; the admin UI (web) is not built — hints live in the API responses for now | claims controller |
 | `auth_source` audit-only | ✅ guards read `claims` only | SDK guard |
-| Per-service audience (`aud`), no cross-service claims | ✅ e2e-proven for hr-portal AND inventory | phase4 e2e |
+| Per-service audience (`aud`), no cross-service claims | ✅ e2e-proven for the HR and sales fixture clients | phase4 e2e |
 | Admin = claim-gated, password ops local-only, audited actions | ✅ | admin guard + SecurityEvent |
 | Swagger off in prod | ✅ template default | main.ts |
 | Dev AD never touches prod AD | ✅ fixture-user dev mode (equivalent to the Samba container plan) | `IDENTITY_DEV_MODE` |
@@ -219,9 +220,9 @@ SDK-signed catalog sync / revocation envelopes are accepted by the IdP's verifie
 ## Phase 3 exit demo: `apps/inventory-demo` (full-stack e2e, 9/9) — REMOVED 2026-12-06
 
 > **This app was removed from the repo** (2026-12-06): its SDK-integration
-> role is covered by `libs/iam-sdk`'s own suite + `scripts/sdk-idp-interop.mjs`,
-> and the live-client proving grounds are now `apps/hr-portal-next` and its
-> clone `apps/sales-portal`. The section below is the historical record of
+> role is covered by the e2e suites, and the client integration contract is
+> docs/14. The Next.js dummy clients (`apps/hr-portal-next`, `apps/sales-portal`)
+> were removed later as well. The section below is the historical record of
 > what the demo verified at Phase 3 exit.
 
 A real client service whose entire IAM surface is `src/app.config.ts` +

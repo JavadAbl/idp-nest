@@ -5,6 +5,7 @@ import { createIdpTestApp } from './support/idp-test-app.js';
 import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.js';
 import { ensureFixtureNamespaces } from './support/fixture-namespaces.js';
 import { ensureFixtureCatalog } from './support/fixture-catalog.js';
+import { ensureFixtureClients, HR_CLIENT, SALES_CLIENT } from './support/fixture-clients.js';
 
 /**
  * Trusted-client role management through the /svc API.
@@ -27,8 +28,8 @@ describe('Trusted clients + svc role API (e2e)', () => {
   const basic = (id: string, secret: string) =>
     `Basic ${Buffer.from(`${id}:${secret}`).toString('base64')}`;
 
-  const sales = () => basic('sales-portal', 'sales-secret');
-  const hr = () => basic('hr-portal', 'hr-secret');
+  const sales = () => basic(SALES_CLIENT.clientId, SALES_CLIENT.clientSecret);
+  const hr = () => basic(HR_CLIENT.clientId, HR_CLIENT.clientSecret);
 
   const cleanupRoles = async (names: string[]) => {
     await prisma.roleClaim.deleteMany({ where: { role: { name: { in: names } } } });
@@ -40,9 +41,10 @@ describe('Trusted clients + svc role API (e2e)', () => {
     await app.init();
     prisma = app.get(PrismaProvider);
     await ensureFixtureCatalog(prisma);
+    await ensureFixtureClients(prisma);
 
-    await prisma.oidcClient.update({ where: { clientId: 'sales-portal' }, data: { trusted: true } });
-    await prisma.oidcClient.update({ where: { clientId: 'hr-portal' }, data: { trusted: false } });
+    await prisma.oidcClient.update({ where: { clientId: SALES_CLIENT.clientId }, data: { trusted: true } });
+    await prisma.oidcClient.update({ where: { clientId: HR_CLIENT.clientId }, data: { trusted: false } });
 
     for (const [username, services] of [
       ['svc-role-sales-user', ['sales']],

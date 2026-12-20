@@ -235,7 +235,7 @@ model AuditEvent {
 
 ## Notes
 
-- **Runtime state is not here.** Authorization codes, `oidc-provider` grants, rotated refresh-token families and the deny-list live in **Redis** (via an `oidc-provider` adapter); SQL Server holds only durable data. The existing `prisma.seed.ts` seeds an initial admin + a demo client.
+- **Runtime state is not here.** Authorization codes, `oidc-provider` grants, rotated refresh-token families and the deny-list live in **Redis** (via an `oidc-provider` adapter); SQL Server holds only durable data. `prisma/seed.ts` seeds the two dev users (`admin`, `jdoe`) only — OIDC clients are registered through the admin console/API and are not seeded.
 - **`Grant.claimKey` vs catalog FK**: grants at `service` / `service.controller` level have no catalog leaf, so the FK is optional; full-key grants resolve to catalog rows. Validation: a grant must be either a known `service`, a known `service.controller` pair, or an **approved** full key.
 - **No groups table yet** — AD groups arrive via `memberOf` at login (cached on the user), local groups are a later addition. An AD-group→claim *mapping rule* table (`GroupClaimRule`) is a planned Phase 2 extension so bulk provisioning can reuse existing AD groups.
 - **SQL Server** — the schema targets `sqlserver` via `@prisma/adapter-mssql`; list-like fields (redirect URIs, client IDs, JSON blobs) are stored as `NVARCHAR` JSON strings, all string columns carry explicit `@db.NVarChar` lengths, and the `(source, externalId)` unique index is filtered to `externalId IS NOT NULL` so multiple local users (NULL `externalId`) coexist.

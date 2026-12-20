@@ -5,8 +5,8 @@
 #
 #   docker compose -f compose.dev.yml up -d
 #
-# Then run the apps on the HOST with `npm run dev` (IdP :3000, admin-web :5173,
-# hr-portal :4100, sales-portal :4200). This file boots INFRASTRUCTURE ONLY.
+# Then run the apps on the HOST with `npm run dev` (IdP :3000, admin-web :5173).
+# This file boots INFRASTRUCTURE ONLY.
 # IdP application config lives in apps/idp-api/.env (e.g.
 # REDIS_URL=redis://localhost:6379, BROKER_URL=amqp://guest:guest@localhost:5672).
 #

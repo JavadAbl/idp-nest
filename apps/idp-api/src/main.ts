@@ -48,7 +48,7 @@ async function bootstrap() {
           // 303s to the CLIENT's redirect_uri — a different origin. Browsers
           // block that last hop and silently leave the user on the login
           // page, while the IdP has already issued the code. This broke every
-          // browser-driven login (hr-portal, admin-web SSO) while curl/node
+          // browser-driven login (OIDC clients + admin-web SSO) while curl/node
           // clients — which ignore CSP — passed.
           //
           // Dropping the directive is safe here: the destinations a form

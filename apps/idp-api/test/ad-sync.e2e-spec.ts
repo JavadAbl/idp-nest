@@ -22,13 +22,14 @@ import { AppModule } from '../src/app.module.js';
 import { withTestRedis } from './support/idp-test-app.js';
 import { ensureFixtureNamespaces } from './support/fixture-namespaces.js';
 import { ensureFixtureCatalog } from './support/fixture-catalog.js';
+import { ensureFixtureClients, SALES_CLIENT } from './support/fixture-clients.js';
 import { OIDC_PROVIDER } from '#common/libs/oidc/oidc.module.js';
 import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.js';
 import { AdIdentitySource } from '#modules/identity/providers/ad-identity-source.provider.js';
 import type { AdDirectoryUser } from '#modules/identity/contracts/identity-source.contract.js';
 
-const REDIRECT = 'http://localhost:4200/api/auth/callback';
-const RESOURCE = 'http://localhost:3000/rs/sales';
+const REDIRECT = SALES_CLIENT.redirect;
+const RESOURCE = SALES_CLIENT.resource;
 const ADMIN_PASSWORD = process.env.IDP_ADMIN_PASSWORD ?? 'admin';
 
 /**
@@ -72,7 +73,7 @@ describe('Directory import + bulk grant (e2e)', () => {
     const { verifier, challenge } = pkcePair();
     const agent = request.agent(app.getHttpServer());
     const auth = await agent.get(
-      `/oidc/auth?client_id=sales-portal&response_type=code&scope=${encodeURIComponent('openid')}` +
+      `/oidc/auth?client_id=${SALES_CLIENT.clientId}&response_type=code&scope=${encodeURIComponent('openid')}` +
         `&redirect_uri=${encodeURIComponent(REDIRECT)}&resource=${encodeURIComponent(RESOURCE)}` +
         `&code_challenge=${challenge}&code_challenge_method=S256&state=ad-sync&nonce=ad-sync-nonce`,
     );
@@ -94,7 +95,7 @@ describe('Directory import + bulk grant (e2e)', () => {
 
     const token = await request(app.getHttpServer())
       .post('/oidc/token')
-      .set('authorization', `Basic ${Buffer.from('sales-portal:sales-secret').toString('base64')}`)
+      .set('authorization', `Basic ${Buffer.from(`${SALES_CLIENT.clientId}:${SALES_CLIENT.clientSecret}`).toString('base64')}`)
       .type('form')
       .send({
         grant_type: 'authorization_code',
@@ -203,10 +204,11 @@ describe('Directory import + bulk grant (e2e)', () => {
 
     prisma = app.get(PrismaProvider);
 
-    // The seed no longer writes catalog rows (clients publish their own
-    // catalogs over the broker) — the suites must ensure the demo keys
-    // exist before any grant/mint touches them.
+    // The seed no longer writes catalog rows or test clients (services
+    // declare their own catalogs over the broker) — the suites must ensure
+    // the keys and fixture clients exist before any grant/mint touches them.
     await ensureFixtureCatalog(prisma);
+    await ensureFixtureClients(prisma);
 
     const tokenRes = await request(app.getHttpServer())
       .post('/api/auth/admin-token')

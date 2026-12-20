@@ -18,32 +18,32 @@ import type { OidcClientView } from '../api/client.js';
 
 const CLIENT: OidcClientView = {
   id: 'client-1',
-  clientId: 'hr-portal',
-  clientName: 'HR Portal',
+  clientId: 'acme-portal',
+  clientName: 'Acme Portal',
   redirectUris: ['http://localhost:4100/callback'],
   postLogoutRedirectUris: [],
   backchannelLogoutUris: [],
-  serviceNamespace: 'hr',
+  serviceNamespace: 'acme',
   trusted: false,
   scopeIds: ['scope-1'],
-  scopeNames: ['hr'],
+  scopeNames: ['acme'],
   createdAt: '2026-12-01T00:00:00Z',
 };
 
 const SCOPES = [
   {
     id: 'scope-1',
-    name: 'hr',
-    description: 'HR portal claims (hr.* only)',
-    services: ['hr'],
-    clientIds: ['hr-portal'],
+    name: 'acme',
+    description: 'Acme portal claims (acme.* only)',
+    services: ['acme'],
+    clientIds: ['acme-portal'],
     createdAt: '2026-12-01T00:00:00Z',
   },
   {
     id: 'scope-2',
-    name: 'hr-sales',
+    name: 'acme-billing',
     description: 'Widening bundle',
-    services: ['hr', 'sales'],
+    services: ['acme', 'billing'],
     clientIds: [],
     createdAt: '2026-12-02T00:00:00Z',
   },
@@ -67,8 +67,8 @@ describe('ClientsPage', () => {
   it('lists registered clients with namespace and redirect URIs, no secret anywhere', async () => {
     renderPage();
 
-    expect(await screen.findByText('hr-portal')).toBeInTheDocument();
-    expect(screen.getByText('HR Portal')).toBeInTheDocument();
+    expect(await screen.findByText('acme-portal')).toBeInTheDocument();
+    expect(screen.getByText('Acme Portal')).toBeInTheDocument();
     expect(screen.getByText('http://localhost:4100/callback')).toBeInTheDocument();
     expect(screen.getByText(/1 registered/)).toBeInTheDocument();
     // the list view must never render a secret
@@ -116,8 +116,8 @@ describe('ClientsPage', () => {
     await userEvent.type(screen.getByLabelText(/Service namespace/), 'billing');
     await userEvent.type(screen.getByLabelText(/Redirect URIs/), 'http://localhost:5000/callback');
     // assign both scopes via the checkbox card list
-    await userEvent.click(screen.getByRole('checkbox', { name: 'assign scope hr' }));
-    await userEvent.click(screen.getByRole('checkbox', { name: 'assign scope hr-sales' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'assign scope acme' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'assign scope acme-billing' }));
     await userEvent.click(screen.getByRole('button', { name: 'Register client' }));
 
     await waitFor(() =>
@@ -146,13 +146,13 @@ describe('ClientsPage', () => {
   });
 
   it('surfaces the API error (duplicate clientId) in the alert region', async () => {
-    apiMock.createClient.mockRejectedValue(new Error("clientId with value hr-portal already exists"));
+    apiMock.createClient.mockRejectedValue(new Error("clientId with value acme-portal already exists"));
     renderPage();
 
     await userEvent.click(await screen.findByRole('button', { name: '+ Register client' }));
-    await userEvent.type(screen.getByLabelText(/Client id/), 'hr-portal');
-    await userEvent.type(screen.getByLabelText(/Display name \*/), 'HR Portal');
-    await userEvent.type(screen.getByLabelText(/Service namespace/), 'hr');
+    await userEvent.type(screen.getByLabelText(/Client id/), 'acme-portal');
+    await userEvent.type(screen.getByLabelText(/Display name \*/), 'Acme Portal');
+    await userEvent.type(screen.getByLabelText(/Service namespace/), 'acme');
     await userEvent.type(screen.getByLabelText(/Redirect URIs/), 'http://localhost:4100/callback');
     await userEvent.click(screen.getByRole('button', { name: 'Register client' }));
 
@@ -162,7 +162,7 @@ describe('ClientsPage', () => {
   it('rotates a secret after confirmation and shows the new one-time value', async () => {
     apiMock.rotateClientSecret.mockResolvedValue({
       id: 'client-1',
-      clientId: 'hr-portal',
+      clientId: 'acme-portal',
       clientSecret: 'rotated-secret-value',
     });
     renderPage();
@@ -189,18 +189,18 @@ describe('ClientsPage', () => {
     renderPage();
 
     await userEvent.click(await screen.findByRole('button', { name: 'edit' }));
-    const nameInput = screen.getByDisplayValue('HR Portal');
+    const nameInput = screen.getByDisplayValue('Acme Portal');
     await userEvent.clear(nameInput);
-    await userEvent.type(nameInput, 'HR Portal v2');
+    await userEvent.type(nameInput, 'Acme Portal v2');
     const uriBox = screen.getByDisplayValue('http://localhost:4100/callback');
     await userEvent.type(uriBox, '\nhttp://localhost:4101/callback');
     // add a second scope to the assignment (M:N)
-    await userEvent.click(screen.getByRole('checkbox', { name: 'assign scope hr-sales' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'assign scope acme-billing' }));
     await userEvent.click(screen.getByRole('button', { name: 'Save changes' }));
 
     await waitFor(() =>
       expect(apiMock.updateClient).toHaveBeenCalledWith('client-1', {
-        clientName: 'HR Portal v2',
+        clientName: 'Acme Portal v2',
         redirectUris: ['http://localhost:4100/callback', 'http://localhost:4101/callback'],
         postLogoutRedirectUris: [],
         backchannelLogoutUris: [],
@@ -208,7 +208,7 @@ describe('ClientsPage', () => {
         trusted: false, // untouched toggle travels as-is (fixture trusted: false)
       }),
     );
-    expect(await screen.findByRole('status')).toHaveTextContent("client 'hr-portal' updated");
+    expect(await screen.findByRole('status')).toHaveTextContent("client 'acme-portal' updated");
   });
 
   it('flips trust through the edit drawer: PATCH carries trusted: true, and the badge shows on the row', async () => {
@@ -231,7 +231,7 @@ describe('ClientsPage', () => {
   it('rotates the broker key after confirmation and shows the one-time value', async () => {
     apiMock.rotateBrokerKey.mockResolvedValue({
       id: 'client-1',
-      clientId: 'hr-portal',
+      clientId: 'acme-portal',
       brokerKey: 'rotated-broker-key',
     });
     renderPage();
@@ -288,12 +288,12 @@ describe('ClientsPage', () => {
 
     await userEvent.click(await screen.findByRole('button', { name: 'edit' }));
     // the client's own assignment is pre-checked — uncheck it (own namespace only)
-    await userEvent.click(screen.getByRole('checkbox', { name: 'assign scope hr' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'assign scope acme' }));
     await userEvent.click(screen.getByRole('button', { name: 'Save changes' }));
 
     await waitFor(() =>
       expect(apiMock.updateClient).toHaveBeenCalledWith('client-1', {
-        clientName: 'HR Portal',
+        clientName: 'Acme Portal',
         redirectUris: ['http://localhost:4100/callback'],
         postLogoutRedirectUris: [],
         backchannelLogoutUris: [],

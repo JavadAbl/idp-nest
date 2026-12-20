@@ -81,14 +81,14 @@ Run through this in order — each step proves one docs/09 exit criterion:
 3. **JWKS**: `curl -k https://sso.corp.local/oidc/jwks` → JSON with an ES256 key
 4. **Console OIDC login**: browser → `https://sso.corp.local/` → "Sign in
    with SSO" → admin credentials land you on Users.
-5. **SSO moment**: log into the demo client, then the second client
-   (hr-portal) — no second password prompt.
-6. **Claims enforcement**: grant `inventory` to a user in the console →
-   their next demo-client token carries it; revoke → gone.
+5. **SSO moment**: register two clients in the console, log into one, then
+   the other — no second password prompt.
+6. **Claims enforcement**: grant a claim to a user in the console →
+   their next client token carries it; revoke → gone.
 7. **Revocation latency**: revoke a live session in the console → the
-   demo client rejects the SID within seconds (back-channel logout).
-8. **Broker**: the demo client publishes its BARE catalog (`products/list`) at
-   startup; the IdP prefixes it with the service name from the verified client
+   client rejects the SID within seconds (back-channel logout).
+8. **Broker**: a client publishes its BARE catalog (`products/list`);
+   the IdP prefixes it with the service name from the verified client
    row, so `inventory.products.list` appears in the catalog already grantable.
    Granting it to a user is a console action. If the client later stops
    declaring a claim, the next sync retires it.
@@ -147,5 +147,6 @@ drops tables), so an older image against a newer schema is safe.
 - RabbitMQ is a single node; for staging durability use a
   durable quorum queue setup — the iam.* envelopes are signed, so a
   lost message is a missed sync, not a security hole.
-- The seed's demo clients (`demo-service`, `hr-portal`) exist for the
-  verification checklist — remove their rows before real production use.
+- No test or demo clients are seeded — register only the real services you
+  integrate. Remove any leftover development clients from the Clients page
+  before production use.

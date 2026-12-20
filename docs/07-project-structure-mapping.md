@@ -94,10 +94,10 @@ strict rotation) and the full RabbitMQ wire contract (exchange, queues,
 canonical JSON, HMAC, payloads). Anything implementable with a standard OIDC
 library and an AMQP client is in scope.
 
-There is deliberately no in-repo client SDK: services outside this repo are
-the consumers, they are not all TypeScript/Nest, and each would otherwise pin
-a version of code they cannot see. The two demo clients (`apps/hr-portal-next`,
-`apps/sales-portal`) are hand-rolled against the same spec for the same reason.
+There is deliberately no in-repo client SDK and no in-repo client app:
+services outside this repo are the consumers, they are not all TypeScript/Nest,
+and each would otherwise pin a version of code they cannot see. External
+services are hand-rolled against that contract.
 
 ## Dev environment
 

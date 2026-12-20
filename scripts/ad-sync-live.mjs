@@ -13,6 +13,8 @@
  * Env: IDP (default http://localhost:3000), IDP_ADMIN_USERNAME/PASSWORD,
  *      TEST_USERNAMES (comma list), TEST_PASSWORD, TEST_CLAIM,
  *      RESOURCE (default <IDP>/rs/hr), CLIENT_ID/SECRET, REDIRECT_URI.
+ *      CLIENT_ID/SECRET must be a client registered in the IdP whose
+ *      serviceNamespace matches RESOURCE (create one in the console first).
  */
 import { createHash } from 'node:crypto';
 import process from 'node:process';
@@ -24,8 +26,8 @@ const TEST_USERS = (process.env.TEST_USERNAMES ?? 'user1,user2,user3').split(','
 const TEST_PASS = process.env.TEST_PASSWORD ?? 'domain-password-123';
 const CLAIM = process.env.TEST_CLAIM ?? 'hr';
 const RESOURCE = process.env.RESOURCE ?? `${IDP}/rs/hr`;
-const CLIENT_ID = process.env.CLIENT_ID ?? 'hr-portal';
-const CLIENT_SECRET = process.env.CLIENT_SECRET ?? 'hr-secret';
+const CLIENT_ID = process.env.CLIENT_ID ?? 'ad-sync-client';
+const CLIENT_SECRET = process.env.CLIENT_SECRET ?? 'ad-sync-secret';
 const REDIRECT_URI = process.env.REDIRECT_URI ?? 'http://localhost:4100/api/auth/callback';
 
 let failures = 0;

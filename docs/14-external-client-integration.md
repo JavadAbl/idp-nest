@@ -249,10 +249,8 @@ Prefer the `id_token` for login-time identity and this endpoint for a
 server-side refresh of profile data; do not poll it per request — `claims[]`
 in the access token is what authorization should read.
 
-Both demo portals implement the call (`src/oidc.ts` → `userinfo`) and expose
-it on their home page as **fetch GET /oidc/me**, which prints the IdP's status
-and JSON body verbatim — handy for confirming what your own client should
-receive.
+The endpoint returns the IdP's status and JSON body verbatim — handy for
+confirming what your own client should receive.
 
 ### 1.5 Claims in the token
 The `claims` array carries what this user was granted, **already filtered to
@@ -762,23 +760,23 @@ the integration is correct.
 
 ## 5. Working examples
 
-There is no client SDK to install. Two complete implementations ship in this
-repo as fixtures — read them for patterns:
+There is no client SDK or in-repo fixture app. The IdP itself is the
+reference: read the integration-relevant pieces here.
 
 | Spec section | Example |
 | --- | --- |
-| §1.2–1.3 authorization + code exchange | `apps/sales-portal/src/oidc.ts`, `apps/hr-portal-next/src/oidc.ts` |
-| §1.4–1.5 token verification + claim matching | `src/session.ts` (`verifyAccessToken`, `hasClaim`) in either portal |
-| §1.4.1 UserInfo | `src/oidc.ts` (`userinfo`) and `src/app/api/auth/userinfo/route.ts` — "fetch GET /oidc/me" on either portal's home page |
-| §1.6 refresh (and its serialization caveat) | `src/app/api/auth/refresh/route.ts` |
-| §1.6 deny-cache | not implemented in the demo portals — see §2.3 |
-| §1.8 back-channel logout | not implemented in the demo portals — IdP side is `backchannel-logout.service.ts` |
-| §2.4 catalog publish | `scripts/claims-sync.mjs`; the IdP side is `broker.contracts.ts` |
+| §1.2–1.3 authorization + code exchange | `apps/idp-api/test/oidc-contract.e2e-spec.ts`, `apps/idp-api/test/support/fixture-clients.ts` |
+| §1.4–1.5 token verification + claim matching | `apps/idp-api/src/common/utils/claims.ts` (`hasClaim`) |
+| §1.4.1 UserInfo | `apps/idp-api/src/modules/identity/services/oidc-userinfo.service.ts` |
+| §1.6 refresh | `apps/idp-api/test/phase4.e2e-spec.ts` (`refresh_token` rotation/replay) |
+| §1.6 deny-cache | see §2.3 |
+| §1.8 back-channel logout | IdP side is `backchannel-logout.service.ts` |
+| §2.4 catalog publish | the IdP side is `broker.contracts.ts` |
 | §3 Service API | `skills/idp-svc-api/SKILL.md` (served at `GET /api/skills`), public Swagger at `/docs` |
 
-These are **fixtures, not a library** — deliberately hand-rolled with plain
-`fetch` + `jose` so they exercise the same surface an external team does. Copy
-the patterns, not the code: this document is authoritative, and where an
+These specs are **contracts, not a library** — deliberately hand-rolled with
+plain `fetch` + `jose` so they exercise the same surface an external team does.
+Copy the patterns, not the code: this document is authoritative, and where an
 example disagrees with it, the document is correct.
 
 For the signing half of the integration, use the fixture in

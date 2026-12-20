@@ -7,10 +7,10 @@
 import { createHash, randomBytes } from 'node:crypto';
 
 const IDP = process.env.IDP_URL ?? 'http://localhost:3000';
-const CLIENT = process.env.OIDC_CLIENT_ID ?? 'hr-portal';
-const SECRET = process.env.OIDC_CLIENT_SECRET ?? 'hr-secret';
-const REDIRECT = process.env.OIDC_REDIRECT_URI ?? 'http://localhost:4100/api/auth/callback';
-const RESOURCE = process.env.IDP_RESOURCE ?? 'http://localhost:3000/rs/hr';
+const CLIENT = process.env.OIDC_CLIENT_ID ?? 'admin-console';
+const SECRET = process.env.OIDC_CLIENT_SECRET ?? 'admin-console-secret';
+const REDIRECT = process.env.OIDC_REDIRECT_URI ?? 'http://localhost:5173/callback';
+const RESOURCE = process.env.IDP_RESOURCE ?? 'http://localhost:3000/rs/admin';
 const USER = process.argv[2] ?? 'admin';
 const PASS = process.argv[3] ?? 'admin';
 

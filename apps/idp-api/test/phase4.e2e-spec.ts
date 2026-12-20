@@ -6,8 +6,8 @@
  *   4. session views: enriched list + who's-online grouping
  *   5. login rate limiting + lockout (LAST — it locks the admin login)
  *
- * Back-channel logout delivery is covered in the demo suite (needs a live
- * client service to receive the POST — apps/sales-portal).
+ * Back-channel logout delivery is covered by the IdP-side suites; this file
+ * covers the IdP session/security surface.
  */
 import request from 'supertest';
 import { INestApplication } from '@nestjs/common';
@@ -19,13 +19,14 @@ import 'reflect-metadata';
 import { createIdpTestApp } from './support/idp-test-app.js';
 import { ensureFixtureNamespaces } from './support/fixture-namespaces.js';
 import { ensureFixtureCatalog } from './support/fixture-catalog.js';
+import { ensureFixtureClients, SALES_CLIENT, HR_CLIENT } from './support/fixture-clients.js';
 import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.js';
 
 // Only a base for resolving the provider's relative Location headers —
 // requests themselves go through supertest against the in-process app.
 const IDP = 'http://localhost:3000';
-const REDIRECT = 'http://localhost:4200/api/auth/callback';
-const RESOURCE = 'http://localhost:3000/rs/sales';
+const REDIRECT = SALES_CLIENT.redirect;
+const RESOURCE = SALES_CLIENT.resource;
 
 // The env-defined IdP admin (IDP_ADMIN_PASSWORD). The admin has no DB row —
 // /api/auth/admin-token validates env credentials directly — so tests that
@@ -60,7 +61,7 @@ describe('IdP Phase 4 (e2e)', () => {
     const prompt = opts.offline ? '&prompt=consent' : '';
     const agent = request.agent(app.getHttpServer());
     const auth = await agent.get(
-      `/oidc/auth?client_id=sales-portal&response_type=code&scope=${encodeURIComponent(scope)}` +
+      `/oidc/auth?client_id=${SALES_CLIENT.clientId}&response_type=code&scope=${encodeURIComponent(scope)}` +
         `${prompt}&redirect_uri=${encodeURIComponent(REDIRECT)}&resource=${encodeURIComponent(RESOURCE)}` +
         `&code_challenge=${challenge}&code_challenge_method=S256` +
         `&state=phase4&nonce=phase4-nonce`,
@@ -87,7 +88,7 @@ describe('IdP Phase 4 (e2e)', () => {
     const code = callback.searchParams.get('code');
     if (!code) return { status: 500 };
 
-    const basic = Buffer.from('sales-portal:sales-secret').toString('base64');
+    const basic = Buffer.from(`${SALES_CLIENT.clientId}:${SALES_CLIENT.clientSecret}`).toString('base64');
     // Through supertest against THIS app — never fetch(`http://localhost:3000`):
     // the code was issued by the in-process provider, so a live dev server on
     // :3000 would see an unknown grant and answer invalid_grant (docs/10 "the
@@ -123,10 +124,11 @@ describe('IdP Phase 4 (e2e)', () => {
 
     prisma = app.get(PrismaProvider);
 
-    // The seed no longer writes catalog rows (clients publish their own
-    // catalogs over the broker) — the suites must ensure the demo keys
-    // exist before any grant/mint touches them.
+    // The seed no longer writes catalog rows or test clients (services
+    // declare their own catalogs over the broker) — the suites must ensure
+    // the keys and fixture clients exist before any grant/mint touches them.
     await ensureFixtureCatalog(prisma);
+    await ensureFixtureClients(prisma);
 
     // The env admin has no User row (env-only identity) — tests reference
     // sessions by the local login user instead.
@@ -143,10 +145,27 @@ describe('IdP Phase 4 (e2e)', () => {
         localCredential: { create: { passwordHash: await hashPassword(LOGIN_PASS) } },
       },
     });
-    // Namespace login gate (docs/06): this suite logs in against
-    // sales-portal (and jdoe comes pre-assigned by the seed).
-    await ensureFixtureNamespaces(prisma, LOGIN_USER, ['sales', 'hr']);
+    // Namespace login gate (docs/06): this suite logs in against the sales
+    // fixture client (and jdoe's membership is ensured explicitly below).
+    await ensureFixtureNamespaces(prisma, LOGIN_USER, [SALES_CLIENT.namespace, HR_CLIENT.namespace]);
     loginUserId = (await prisma.user.findUniqueOrThrow({ where: { username: LOGIN_USER } })).id;
+
+    // jdoe is the dev AD fixture user — make sure the row exists and holds
+    // the sales namespace (the login gate) before the boot login below.
+    await prisma.user.upsert({
+      where: { username: 'jdoe' },
+      update: { status: 'active', adEnabled: true },
+      create: {
+        source: 'ad',
+        externalId: 'S-1-5-21-3623811015-3361044348-30300820-1013',
+        username: 'jdoe',
+        email: 'jdoe@corp.local',
+        displayName: 'Jane Doe (dev AD)',
+        status: 'active',
+        adEnabled: true,
+      },
+    });
+    await ensureFixtureNamespaces(prisma, 'jdoe', [SALES_CLIENT.namespace]);
 
     // jdoe is the dev AD fixture user — created on first AD login, so
     // trigger it here (also proves the resolver path works before tests).
@@ -257,7 +276,7 @@ describe('IdP Phase 4 (e2e)', () => {
     expect(login.tokens?.refresh_token).toBeTruthy();
     const refreshToken = login.tokens!.refresh_token!;
 
-    const basic = Buffer.from('sales-portal:sales-secret').toString('base64');
+    const basic = Buffer.from(`${SALES_CLIENT.clientId}:${SALES_CLIENT.clientSecret}`).toString('base64');
     const refresh = (rt: string) =>
       request(app.getHttpServer())
         .post('/oidc/token')
@@ -296,7 +315,7 @@ describe('IdP Phase 4 (e2e)', () => {
     expect(login.status).toBe(200);
     const original = login.tokens!.refresh_token!;
 
-    const basic = Buffer.from('sales-portal:sales-secret').toString('base64');
+    const basic = Buffer.from(`${SALES_CLIENT.clientId}:${SALES_CLIENT.clientSecret}`).toString('base64');
     const refresh = (rt: string) =>
       request(app.getHttpServer())
         .post('/oidc/token')
@@ -382,15 +401,15 @@ describe('IdP Phase 4 (e2e)', () => {
     expect(adminRow?.sessionCount).toBeGreaterThan(0);
   });
 
-  // ── 4b) Second demo client (hr-portal) — docs/09 DoD ──────
+  // ── 4b) Second fixture client (HR) — docs/09 DoD ──────────
 
-  it('hr-portal completes the same code flow and receives hr-namespaced claims', async () => {
+  it('the HR fixture client completes the same code flow and receives hr-namespaced claims', async () => {
     const { challenge } = pkcePair();
     const agent = request.agent(app.getHttpServer());
     const auth = await agent.get(
-      `/oidc/auth?client_id=hr-portal&response_type=code&scope=openid` +
-        `&redirect_uri=${encodeURIComponent('http://localhost:4100/callback')}` +
-        `&resource=${encodeURIComponent('http://localhost:3000/rs/hr')}` +
+      `/oidc/auth?client_id=${HR_CLIENT.clientId}&response_type=code&scope=openid` +
+        `&redirect_uri=${encodeURIComponent(HR_CLIENT.callback)}` +
+        `&resource=${encodeURIComponent(HR_CLIENT.resource)}` +
         `&code_challenge=${challenge}&code_challenge_method=S256`,
     );
     expect(auth.status).toBe(303);
@@ -407,7 +426,7 @@ describe('IdP Phase 4 (e2e)', () => {
     const code = callback.searchParams.get('code');
     expect(code).toBeTruthy();
 
-    const basic = Buffer.from('hr-portal:hr-secret').toString('base64');
+    const basic = Buffer.from(`${HR_CLIENT.clientId}:${HR_CLIENT.clientSecret}`).toString('base64');
     const token = await request(app.getHttpServer())
       .post('/oidc/token')
       .set('authorization', `Basic ${basic}`)
@@ -415,19 +434,19 @@ describe('IdP Phase 4 (e2e)', () => {
       .send({
         grant_type: 'authorization_code',
         code: code!,
-        redirect_uri: 'http://localhost:4100/callback',
+        redirect_uri: HR_CLIENT.callback,
         code_verifier: pkcePair().verifier,
-        resource: 'http://localhost:3000/rs/hr',
+        resource: HR_CLIENT.resource,
       });
     expect(token.status).toBe(200);
     const tokens = token.body as { access_token?: string };
     expect(tokens.access_token, JSON.stringify(Object.keys(tokens)).slice(0, 200)).toBeTruthy();
-    // Audience is the hr resource; admin's sales grant must NOT leak in.
+    // Audience is the hr resource; sales grants must NOT leak in.
     if (!tokens.access_token!.includes('.')) {
       throw new Error(`AT not a JWT: '${tokens.access_token!.slice(0, 40)}' keys=${Object.keys(tokens).join(',')}`);
     }
     const payload = decodeJwt(tokens.access_token!) as { aud: string; claims?: string[]; preferred_username?: string };
-    expect(payload.aud).toBe('http://localhost:3000/rs/hr');
+    expect(payload.aud).toBe(HR_CLIENT.resource);
     expect((payload.claims ?? []).every((c) => c.startsWith('hr.'))).toBe(true);
     // The human-readable login name rides in the AT itself (docs/04 §payload).
     expect(payload.preferred_username).toBe(LOGIN_USER);

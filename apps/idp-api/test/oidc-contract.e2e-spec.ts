@@ -7,6 +7,7 @@ import { createIdpTestApp } from './support/idp-test-app.js';
 import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.js';
 import { hashPassword } from '#common/utils/password.js';
 import { ensureFixtureNamespaces } from './support/fixture-namespaces.js';
+import { ensureFixtureClients, HR_CLIENT } from './support/fixture-clients.js';
 
 /**
  * The OIDC surface external clients build against (docs/14). Everything here
@@ -24,9 +25,9 @@ import { ensureFixtureNamespaces } from './support/fixture-namespaces.js';
  * of the OIDC contract under test.
  */
 const IDP = 'http://localhost:3000';
-const REDIRECT = 'http://localhost:4100/api/auth/callback';
-const RESOURCE = 'http://localhost:3000/rs/hr';
-const BASIC = Buffer.from('hr-portal:hr-secret').toString('base64');
+const REDIRECT = HR_CLIENT.redirect;
+const RESOURCE = HR_CLIENT.resource;
+const BASIC = Buffer.from(`${HR_CLIENT.clientId}:${HR_CLIENT.clientSecret}`).toString('base64');
 
 const PROBE_USER = 'oidc-contract-probe';
 const PROBE_PASSWORD = 'contract-probe-password';
@@ -68,8 +69,10 @@ describe('OIDC client contract (docs/14)', () => {
         },
       });
     }
-    // Namespace login gate (docs/06): this suite logs in against hr-portal.
-    await ensureFixtureNamespaces(prisma, PROBE_USER, ['hr']);
+    // Namespace login gate (docs/06): this suite logs in against the HR
+    // fixture client.
+    await ensureFixtureClients(prisma);
+    await ensureFixtureNamespaces(prisma, PROBE_USER, [HR_CLIENT.namespace]);
   }, 90_000);
 
   afterAll(async () => {
@@ -81,7 +84,7 @@ describe('OIDC client contract (docs/14)', () => {
     const agent = request.agent(app.getHttpServer());
 
     const auth = await agent.get(
-      `/oidc/auth?client_id=hr-portal&response_type=code&scope=${encodeURIComponent(scope)}` +
+      `/oidc/auth?client_id=${HR_CLIENT.clientId}&response_type=code&scope=${encodeURIComponent(scope)}` +
         `&prompt=consent&redirect_uri=${encodeURIComponent(REDIRECT)}&resource=${encodeURIComponent(RESOURCE)}` +
         `&code_challenge=${challenge}&code_challenge_method=S256&state=c&nonce=c-nonce`,
     );

@@ -240,8 +240,8 @@ export function createOidcProvider(deps: ProviderDeps): Provider {
       if (at.sessionUid) extra.sid = at.sessionUid;
 
       // preferred_username — the human-readable login name, in the ACCESS
-      // token itself (docs/04 §example payload): resource services and the
-      // demo portals read "signed in as jdoe" straight from the AT, no
+      // token itself (docs/04 §example payload): resource services and
+      // relying clients read "signed in as jdoe" straight from the AT, no
       // /userinfo round-trip. Same value findAccount serves for id_token /
       // userinfo (user.username) — one source, both surfaces.
       const user = await usersService.userGetById(at.accountId);

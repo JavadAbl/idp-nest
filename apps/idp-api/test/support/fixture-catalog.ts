@@ -4,15 +4,14 @@ import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.
  * Ensure the demo claim keys exist in the catalog for e2e suites.
  *
  * The seed no longer writes catalog entries (clients declare their own
- * catalogs over the broker now — see apps/hr-portal-next's publish button).
- * But the suites log in through hr-portal/sales-portal and assert on
- * hr.employees.* / sales.deals.* / reports.dashboard.* claims end-to-end:
- * mint-time catalog validation would reject those grants as
- * 'not in the catalog' without these rows.
+ * catalogs over the broker now). But the suites log in through their fixture
+ * clients and assert on hr.employees.* / sales.deals.* / reports.dashboard.*
+ * claims end-to-end: mint-time catalog validation would reject those grants
+ * as 'not in the catalog' without these rows.
  *
  * Mirrors what a real client's catalog sync produces (source 'admin' here —
  * same as the console's manual registration — so a later broker sync from a
- * demo client can never retire these rows out from under a running suite).
+ * client can never retire these rows out from under a running suite).
  *
  * Idempotent upserts (never deletes): suites run sequentially against the
  * shared IdP database, so one suite's cleanup must not strip another's.

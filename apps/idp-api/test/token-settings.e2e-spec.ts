@@ -22,13 +22,14 @@ import { beforeAll, afterAll, describe, expect, it } from 'vitest';
 import 'reflect-metadata';
 import { createIdpTestApp } from './support/idp-test-app.js';
 import { ensureFixtureNamespaces } from './support/fixture-namespaces.js';
+import { ensureFixtureClients, SALES_CLIENT } from './support/fixture-clients.js';
 import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.js';
 import { TokenSettingsService } from '#modules/security/services/token-settings.service.js';
 import { hashPassword } from '#common/utils/password.js';
 import RedisMock from 'ioredis-mock';
 
-const REDIRECT = 'http://localhost:4200/api/auth/callback';
-const RESOURCE = 'http://localhost:3000/rs/sales';
+const REDIRECT = SALES_CLIENT.redirect;
+const RESOURCE = SALES_CLIENT.resource;
 const ADMIN_PASSWORD = process.env.IDP_ADMIN_PASSWORD ?? 'admin';
 const LOGIN_USER = 'token-settings-e2e';
 const LOGIN_PASS = 'token-settings-pass-123';
@@ -77,8 +78,10 @@ describe('Token settings (e2e)', () => {
         localCredential: { create: { passwordHash: await hashPassword(LOGIN_PASS) } },
       },
     });
-    // Namespace login gate (docs/06): logins here are against sales-portal.
-    await ensureFixtureNamespaces(prisma, LOGIN_USER, ['sales']);
+    // Namespace login gate (docs/06): logins here are against the sales
+    // fixture client.
+    await ensureFixtureClients(prisma);
+    await ensureFixtureNamespaces(prisma, LOGIN_USER, [SALES_CLIENT.namespace]);
   }, 90_000);
 
   afterAll(async () => {
@@ -94,7 +97,7 @@ describe('Token settings (e2e)', () => {
     const { challenge, verifier } = pkcePair();
     const agent = request.agent(app.getHttpServer());
     const auth = await agent.get(
-      `/oidc/auth?client_id=sales-portal&response_type=code&scope=${encodeURIComponent('openid offline_access')}` +
+      `/oidc/auth?client_id=${SALES_CLIENT.clientId}&response_type=code&scope=${encodeURIComponent('openid offline_access')}` +
         `&prompt=consent&redirect_uri=${encodeURIComponent(REDIRECT)}&resource=${encodeURIComponent(RESOURCE)}` +
         `&code_challenge=${challenge}&code_challenge_method=S256&state=t&nonce=tn`,
     );
@@ -111,7 +114,7 @@ describe('Token settings (e2e)', () => {
     const code = new URL(resume.headers.location!, REDIRECT).searchParams.get('code');
     expect(code).toBeTruthy();
 
-    const basic = Buffer.from('sales-portal:sales-secret').toString('base64');
+    const basic = Buffer.from(`${SALES_CLIENT.clientId}:${SALES_CLIENT.clientSecret}`).toString('base64');
     const token = await request(app.getHttpServer())
       .post('/oidc/token')
       .set('authorization', `Basic ${basic}`)

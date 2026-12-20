@@ -36,12 +36,13 @@ import 'reflect-metadata';
 import { createIdpTestApp } from './support/idp-test-app.js';
 import { ensureFixtureNamespaces } from './support/fixture-namespaces.js';
 import { ensureFixtureCatalog } from './support/fixture-catalog.js';
+import { ensureFixtureClients, HR_CLIENT, SALES_CLIENT } from './support/fixture-clients.js';
 import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.js';
 import { hashPassword } from '#common/utils/password.js';
 
 const IDP = 'http://localhost:3000';
-const REDIRECT = 'http://localhost:4100/callback';
-const RESOURCE = 'http://localhost:3000/rs/hr';
+const REDIRECT = HR_CLIENT.callback;
+const RESOURCE = HR_CLIENT.resource;
 const ADMIN_PASSWORD = process.env.IDP_ADMIN_PASSWORD ?? 'admin';
 
 const LOGIN_USER = 'role-e2e-user';
@@ -61,8 +62,8 @@ describe('Roles (e2e)', () => {
   let adminToken: string;
 
   /**
-   * Audience-aware login. Defaults to hr-portal; `sales` logs in through
-   * the sales client (redirect + secret + rs/sales audience differ).
+   * Audience-aware login. Defaults to the HR fixture client; `sales` logs in
+   * through the sales fixture client (redirect + secret + rs/sales differ).
    */
   async function login(
     username: string,
@@ -73,16 +74,16 @@ describe('Roles (e2e)', () => {
     const cfg =
       audience === 'sales'
         ? {
-            clientId: 'sales-portal',
-            redirect: 'http://localhost:4200/api/auth/callback',
-            resource: 'http://localhost:3000/rs/sales',
-            basic: Buffer.from('sales-portal:sales-secret').toString('base64'),
+            clientId: SALES_CLIENT.clientId,
+            redirect: SALES_CLIENT.redirect,
+            resource: SALES_CLIENT.resource,
+            basic: Buffer.from(`${SALES_CLIENT.clientId}:${SALES_CLIENT.clientSecret}`).toString('base64'),
           }
         : {
-            clientId: 'hr-portal',
+            clientId: HR_CLIENT.clientId,
             redirect: REDIRECT,
             resource: RESOURCE,
-            basic: Buffer.from('hr-portal:hr-secret').toString('base64'),
+            basic: Buffer.from(`${HR_CLIENT.clientId}:${HR_CLIENT.clientSecret}`).toString('base64'),
           };
     const agent = request.agent(app.getHttpServer());
     const auth = await agent.get(
@@ -133,10 +134,11 @@ describe('Roles (e2e)', () => {
     await app.init();
     prisma = app.get(PrismaProvider);
 
-    // The seed no longer writes catalog rows (clients publish their own
-    // catalogs over the broker) — the suites must ensure the demo keys
-    // exist before any grant/mint touches them.
+    // The seed no longer writes catalog rows or test clients (services
+    // declare their own catalogs over the broker) — the suites must ensure
+    // the keys and fixture clients exist before any grant/mint touches them.
     await ensureFixtureCatalog(prisma);
+    await ensureFixtureClients(prisma);
 
     const res = await request(app.getHttpServer())
       .post('/api/auth/admin-token')
@@ -167,7 +169,7 @@ describe('Roles (e2e)', () => {
           localCredential: { create: { passwordHash: await hashPassword(pass) } },
         },
       });
-      await ensureFixtureNamespaces(prisma, username, ['hr']);
+      await ensureFixtureNamespaces(prisma, username, [HR_CLIENT.namespace]);
     }
     const u1 = await prisma.user.findUniqueOrThrow({ where: { username: LOGIN_USER } });
     await prisma.grant.upsert({
@@ -339,7 +341,7 @@ describe('Roles (e2e)', () => {
     await admin('post', `/api/roles/${role.id}/assign`, { userIds: [u1.id] });
 
     // svc auth: Basic clientId:clientSecret of an hr-namespace client
-    const basic = Buffer.from('hr-portal:hr-secret').toString('base64');
+    const basic = Buffer.from(`${HR_CLIENT.clientId}:${HR_CLIENT.clientSecret}`).toString('base64');
     const svc = await request(app.getHttpServer())
       .get(`/api/svc/me/users/${u1.id}/claims`)
       .set('authorization', `Basic ${basic}`);
@@ -400,7 +402,7 @@ describe('Roles (e2e)', () => {
     // u2 gets sales membership first, then the assignment goes through —
     // and the SAME user may hold roles from several namespaces at once
     // (hr via e2e-hr-editor above if still assigned, sales here).
-    await ensureFixtureNamespaces(prisma, LOGIN_USER2, ['sales']);
+    await ensureFixtureNamespaces(prisma, LOGIN_USER2, [SALES_CLIENT.namespace]);
     const res2 = await admin('post', `/api/roles/${role.id}/assign`, { userIds: [u2.id] });
     expect(res2.status).toBe(200);
     expect((res2.body as { assigned: number }).assigned).toBe(1);

@@ -147,7 +147,7 @@ its service namespace — the IdP owns that:
 ```jsonc
 {
   "event": "iam.claims.catalog.sync",
-  "client": "demo-service",          // the registered client_id, NOT a namespace
+  "client": "example-service",       // the registered client_id, NOT a namespace
   "emittedAt": "2026-11-28T09:00:00Z",
   "claims": [
     { "claim": "products/list",   "title": "View products" },
@@ -157,7 +157,7 @@ its service namespace — the IdP owns that:
 }
 ```
 
-The IdP looks up the `OidcClient` row for `demo-service`, verifies the HMAC
+The IdP looks up the `OidcClient` row for `example-service`, verifies the HMAC
 with **that row's** `brokerKey`, reads its `serviceNamespace` (`inventory`),
 and composes the qualified key itself:
 
@@ -287,7 +287,7 @@ models `Scope` / `ScopeService` / `ClientScope` — assignments are **M:N**)
 can only WIDEN that set, and only when the client exercises them
 (implemented 2026-12-08):
 
-1. **Default (own namespace)**: an hr-portal token for `/rs/hr` carries
+1. **Default (own namespace)**: a client token for `/rs/hr` carries
    `['hr', …hr.* grants]` — every client gets this for free.
 2. **Widening (assigned + requested)**: the admin assigns zero or many
    scopes to the client (e.g. `hr-sales` → services `['hr','sales']` and
@@ -304,19 +304,19 @@ can only WIDEN that set, and only when the client exercises them
    for (a hard error in standards-based libraries).
 
 Worked example — an admin defines scopes `hr-sales` (services `hr`,
-`sales`) and `reports` (services `reports`), and assigns BOTH to client
-`hr-portal`; user `jdoe` holds grants `hr`, `sales`, `reports`:
+`sales`) and `reports` (services `reports`), and assigns BOTH to an HR
+client; user `jdoe` holds grants `hr`, `sales`, `reports`:
 
-- `hr-portal`, `scope=openid`, resource `/rs/hr` → claims `['hr', …]` (own
+- HR client, `scope=openid`, resource `/rs/hr` → claims `['hr', …]` (own
   namespace — the default; assignments alone add nothing).
-- `hr-portal`, `scope=openid hr-sales`, resource `/rs/hr` → claims
+- HR client, `scope=openid hr-sales`, resource `/rs/hr` → claims
   `['hr', 'sales', …]` (widened; the token is still aud-bound to `/rs/hr`).
-- `hr-portal`, `scope=openid hr-sales reports`, resource `/rs/hr` → claims
+- HR client, `scope=openid hr-sales reports`, resource `/rs/hr` → claims
   `['hr', 'sales', 'reports', …]` (UNION across both requested scopes).
-- `hr-portal`, `scope=openid hr-sales sales` (`sales` is not a scope name,
+- HR client, `scope=openid hr-sales sales` (`sales` is not a scope name,
   and `hr-sales` alone does not cover it) → `400 invalid_scope` unless a
   scope with that exact name is assigned.
-- `sales-portal`, `scope=openid sales` (assigned, own namespace) → claims
+- A `sales` client, `scope=openid sales` (assigned, own namespace) → claims
   `['sales', …]` — an own-namespace scope is a no-op by construction.
 
 Unassigning a scope (or removing a service from it) applies to the NEXT

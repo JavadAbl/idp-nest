@@ -5,11 +5,12 @@ import { createHash } from 'node:crypto';
 import { createIdpTestApp } from './support/idp-test-app.js';
 import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.js';
 import { ensureFixtureNamespaces } from './support/fixture-namespaces.js';
+import { ensureFixtureClients, HR_CLIENT, SALES_CLIENT } from './support/fixture-clients.js';
 import { hashPassword } from '#common/utils/password.js';
 
 const IDP = 'http://localhost:3000';
-const REDIRECT = 'http://localhost:4200/api/auth/callback';
-const RESOURCE = 'http://localhost:3000/rs/sales';
+const REDIRECT = SALES_CLIENT.redirect;
+const RESOURCE = SALES_CLIENT.resource;
 
 function pkcePair(): { verifier: string; challenge: string } {
   const verifier = 'svc-users-e2e-verifier-0123456789abcdefghijklmnopqrstuvwxyz012345';
@@ -34,10 +35,10 @@ describe('Trusted clients: user creation + password change (e2e)', () => {
   const basic = (id: string, secret: string) =>
     `Basic ${Buffer.from(`${id}:${secret}`).toString('base64')}`;
 
-  const sales = () => basic('sales-portal', 'sales-secret');
-  const hr = () => basic('hr-portal', 'hr-secret');
+  const sales = () => basic(SALES_CLIENT.clientId, SALES_CLIENT.clientSecret);
+  const hr = () => basic(HR_CLIENT.clientId, HR_CLIENT.clientSecret);
 
-  /** Full OIDC login through the interaction form for sales-portal. */
+  /** Full OIDC login through the interaction form for the sales fixture client. */
   async function interactionLogin(
     username: string,
     password: string,
@@ -45,7 +46,7 @@ describe('Trusted clients: user creation + password change (e2e)', () => {
     const { verifier, challenge } = pkcePair();
     const agent = request.agent(app.getHttpServer());
     const auth = await agent.get(
-      `/oidc/auth?client_id=sales-portal&response_type=code&scope=${encodeURIComponent('openid')}` +
+      `/oidc/auth?client_id=${SALES_CLIENT.clientId}&response_type=code&scope=${encodeURIComponent('openid')}` +
         `&redirect_uri=${encodeURIComponent(REDIRECT)}&resource=${encodeURIComponent(RESOURCE)}` +
         `&code_challenge=${challenge}&code_challenge_method=S256&state=su&nonce=su-nonce`,
     );
@@ -117,8 +118,9 @@ describe('Trusted clients: user creation + password change (e2e)', () => {
       });
     adminToken = res.body.token as string;
 
-    await prisma.oidcClient.update({ where: { clientId: 'sales-portal' }, data: { trusted: true } });
-    await prisma.oidcClient.update({ where: { clientId: 'hr-portal' }, data: { trusted: false } });
+    await ensureFixtureClients(prisma);
+    await prisma.oidcClient.update({ where: { clientId: SALES_CLIENT.clientId }, data: { trusted: true } });
+    await prisma.oidcClient.update({ where: { clientId: HR_CLIENT.clientId }, data: { trusted: false } });
 
     // Cleanup any rows from a previous run so usernames are free.
     await cleanupUsers();
@@ -166,9 +168,9 @@ describe('Trusted clients: user creation + password change (e2e)', () => {
       where: { username: 'svc-created-sales' },
       include: { namespaces: true, localCredential: true },
     });
-    expect(row.createdBy).toBe('svc:sales-portal');
-    expect(row.namespaces.map((n) => n.service)).toEqual(['sales']);
-    expect(row.namespaces[0].assignedBy).toBe('svc:sales-portal');
+    expect(row.createdBy).toBe(`svc:${SALES_CLIENT.clientId}`);
+    expect(row.namespaces.map((n) => n.service)).toEqual([SALES_CLIENT.namespace]);
+    expect(row.namespaces[0].assignedBy).toBe(`svc:${SALES_CLIENT.clientId}`);
     expect(row.localCredential).not.toBeNull();
   });
 
@@ -209,7 +211,7 @@ describe('Trusted clients: user creation + password change (e2e)', () => {
         localCredential: { create: { passwordHash: await hashPassword('old-password-123') } },
       },
     });
-    await ensureFixtureNamespaces(prisma, 'svc-shared-user', ['sales', 'hr']);
+    await ensureFixtureNamespaces(prisma, 'svc-shared-user', [SALES_CLIENT.namespace, HR_CLIENT.namespace]);
     const shared = await prisma.user.findUniqueOrThrow({ where: { username: 'svc-shared-user' } });
 
     await request(app.getHttpServer())
@@ -218,22 +220,22 @@ describe('Trusted clients: user creation + password change (e2e)', () => {
       .send({ password: 'new-password-123' })
       .expect(200);
 
-    // hr-portal is untrusted in this fixture: trust gate comes first (403).
+    // the HR fixture client is untrusted in this fixture: trust gate comes first (403).
     await request(app.getHttpServer())
       .patch(`/api/svc/me/users/${shared.id}/password`)
       .set('authorization', hr())
       .send({ password: 'nope-password-123' })
       .expect(403);
 
-    // Once trusted, hr-portal may change it too — the user belongs to hr.
-    await prisma.oidcClient.update({ where: { clientId: 'hr-portal' }, data: { trusted: true } });
+    // Once trusted, the HR client may change it too — the user belongs to hr.
+    await prisma.oidcClient.update({ where: { clientId: HR_CLIENT.clientId }, data: { trusted: true } });
     await request(app.getHttpServer())
       .patch(`/api/svc/me/users/${shared.id}/password`)
       .set('authorization', hr())
       .send({ password: 'newer-password-123' })
       .expect(200);
 
-    // A trusted hr-portal cannot touch a sales-only user (404, same as unknown).
+    // A trusted HR client cannot touch a sales-only user (404, same as unknown).
     const salesOnly = await prisma.user.findUniqueOrThrow({ where: { username: 'svc-created-sales' } });
     const cross = await request(app.getHttpServer())
       .patch(`/api/svc/me/users/${salesOnly.id}/password`)
@@ -248,7 +250,7 @@ describe('Trusted clients: user creation + password change (e2e)', () => {
     expect(unknown.status).toBe(404);
     expect(cross.body.message).toBe(unknown.body.message);
 
-    await prisma.oidcClient.update({ where: { clientId: 'hr-portal' }, data: { trusted: false } });
+    await prisma.oidcClient.update({ where: { clientId: HR_CLIENT.clientId }, data: { trusted: false } });
   });
 
   it('trusted client cannot change an AD user password (409)', async () => {
@@ -262,7 +264,7 @@ describe('Trusted clients: user creation + password change (e2e)', () => {
         status: 'active',
       },
     });
-    await ensureFixtureNamespaces(prisma, 'svc-ad-user', ['sales']);
+    await ensureFixtureNamespaces(prisma, 'svc-ad-user', [SALES_CLIENT.namespace]);
     await request(app.getHttpServer())
       .patch(`/api/svc/me/users/${ad.id}/password`)
       .set('authorization', sales())
@@ -338,9 +340,9 @@ describe('Trusted clients: user creation + password change (e2e)', () => {
   });
 
   it('AD login is refused when the admin status is disabled (even with AD active)', async () => {
-    // jdoe is the dev-mode AD fixture user; make sure it holds sales (seed)
-    // and is active in both dimensions to start.
-    await ensureFixtureNamespaces(prisma, 'jdoe', ['sales']);
+    // jdoe is the dev-mode AD fixture user; make sure it holds the sales
+    // namespace (the login gate) and is active in both dimensions to start.
+    await ensureFixtureNamespaces(prisma, 'jdoe', [SALES_CLIENT.namespace]);
     await prisma.user.updateMany({
       where: { username: 'jdoe' },
       data: { status: 'active', adEnabled: true },

@@ -5,6 +5,7 @@ import { createIdpTestApp } from './support/idp-test-app.js';
 import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.js';
 import { ensureFixtureNamespaces } from './support/fixture-namespaces.js';
 import { ensureFixtureCatalog } from './support/fixture-catalog.js';
+import { ensureFixtureClients, HR_CLIENT, SALES_CLIENT } from './support/fixture-clients.js';
 
 /**
  * Trusted-client claim writes through the /svc API (docs/06) + the two
@@ -37,13 +38,14 @@ describe('Trusted clients + svc write API (e2e)', () => {
     // catalogs over the broker) — the suites must ensure the demo keys
     // exist before any grant/mint touches them.
     await ensureFixtureCatalog(prisma);
+    await ensureFixtureClients(prisma);
 
     const res = await request(app.getHttpServer())
       .post('/api/auth/admin-token')
       .send({ username: process.env.IDP_ADMIN_USERNAME ?? 'admin', password: process.env.IDP_ADMIN_PASSWORD ?? 'admin-password-123' });
     adminToken = res.body.token as string;
 
-    // A related user for sales-portal: member of 'sales'.
+    // A related user for the sales fixture client: member of 'sales'.
     await prisma.user.upsert({
       where: { username: 'svc-trust-user' },
       update: { status: 'active' },
@@ -54,13 +56,13 @@ describe('Trusted clients + svc write API (e2e)', () => {
         status: 'active',
       },
     });
-    await ensureFixtureNamespaces(prisma, 'svc-trust-user', ['sales']);
+    await ensureFixtureNamespaces(prisma, 'svc-trust-user', [SALES_CLIENT.namespace]);
     const user = await prisma.user.findUniqueOrThrow({ where: { username: 'svc-trust-user' } });
     hrId = user.id;
 
-    // Known demo state: sales-portal trusted (seed), hr-portal not.
-    await prisma.oidcClient.update({ where: { clientId: 'sales-portal' }, data: { trusted: true } });
-    await prisma.oidcClient.update({ where: { clientId: 'hr-portal' }, data: { trusted: false } });
+    // Known fixture state: the sales client is trusted, the HR client is not.
+    await prisma.oidcClient.update({ where: { clientId: SALES_CLIENT.clientId }, data: { trusted: true } });
+    await prisma.oidcClient.update({ where: { clientId: HR_CLIENT.clientId }, data: { trusted: false } });
   }, 90_000);
 
   afterAll(async () => {
@@ -72,7 +74,7 @@ describe('Trusted clients + svc write API (e2e)', () => {
   it('lists related users through the svc API (Basic client auth)', async () => {
     const res = await request(app.getHttpServer())
       .get('/api/svc/me/users')
-      .set('authorization', basic('sales-portal', 'sales-secret'))
+      .set('authorization', basic(SALES_CLIENT.clientId, SALES_CLIENT.clientSecret))
       .expect(200);
     expect(res.body.totalCount).toBeGreaterThan(0);
     expect(res.body.items.some((u: { username: string }) => u.username === 'svc-trust-user')).toBe(true);
@@ -87,30 +89,30 @@ describe('Trusted clients + svc write API (e2e)', () => {
   it('rejects the svc API with a wrong secret', async () => {
     await request(app.getHttpServer())
       .get('/api/svc/me/users')
-      .set('authorization', basic('sales-portal', 'wrong-secret'))
+      .set('authorization', basic(SALES_CLIENT.clientId, 'wrong-secret'))
       .expect(401);
   });
 
   // ── the write route: trust lifecycle ──────────────────────
 
   it('untrusted client: write is 403 (and the error is identical for member and non-member users — no oracle)', async () => {
-    // hr-portal is untrusted; hrId IS related to it? No — hrId holds 'sales'.
+    // the HR client is untrusted; hrId IS related to it? No — hrId holds 'sales'.
     // The no-oracle property: 403 for a member AND for a random uuid.
     const asMember = await request(app.getHttpServer())
       .post(`/api/svc/me/users/${hrId}/claims`)
-      .set('authorization', basic('hr-portal', 'hr-secret'))
+      .set('authorization', basic(HR_CLIENT.clientId, HR_CLIENT.clientSecret))
       .send({ claims: ['hr.employees.list'] });
     const asGhost = await request(app.getHttpServer())
       .post(`/api/svc/me/users/00000000-0000-0000-0000-000000000000/claims`)
-      .set('authorization', basic('hr-portal', 'hr-secret'))
+      .set('authorization', basic(HR_CLIENT.clientId, HR_CLIENT.clientSecret))
       .send({ claims: ['hr.employees.list'] });
     expect(asMember.status).toBe(403);
     expect(asGhost.status).toBe(403);
     expect(asMember.body.message).toBe(asGhost.body.message);
   });
 
-  it('untrusts sales-portal → the write route is 403 again (admin can revoke trust)', async () => {
-    const client = await prisma.oidcClient.findUniqueOrThrow({ where: { clientId: 'sales-portal' } });
+  it('untrusts the sales client → the write route is 403 again (admin can revoke trust)', async () => {
+    const client = await prisma.oidcClient.findUniqueOrThrow({ where: { clientId: SALES_CLIENT.clientId } });
     await request(app.getHttpServer())
       .patch(`/api/Clients/${client.id}`)
       .set('authorization', `Bearer ${adminToken}`)
@@ -119,19 +121,26 @@ describe('Trusted clients + svc write API (e2e)', () => {
 
     const write = await request(app.getHttpServer())
       .post(`/api/svc/me/users/${hrId}/claims`)
-      .set('authorization', basic('sales-portal', 'sales-secret'))
+      .set('authorization', basic(SALES_CLIENT.clientId, SALES_CLIENT.clientSecret))
       .send({ claims: ['sales.deals.list'] })
       .expect(403);
     expect(String(write.body.message)).toContain('not trusted');
   });
 
   it('trusted client: replace-exact write lands, is visible in the read route, and revokes by omission', async () => {
-    const client = await prisma.oidcClient.findUniqueOrThrow({ where: { clientId: 'sales-portal' } });
+    const client = await prisma.oidcClient.findUniqueOrThrow({ where: { clientId: SALES_CLIENT.clientId } });
     await request(app.getHttpServer())
       .patch(`/api/Clients/${client.id}`)
       .set('authorization', `Bearer ${adminToken}`)
       .send({ trusted: true })
       .expect(200);
+
+    // Idempotency: drop any sales grant a previous run may have left behind
+    // so the first write below reliably reports sales.deals.list as kept and
+    // sales.deals.close as added.
+    await prisma.grant.deleteMany({
+      where: { userId: hrId, claimKey: { in: ['sales.deals.list', 'sales.deals.close'] } },
+    });
 
     // Seed some pre-existing state: one sales grant + one OTHER-namespace
     // grant that must survive untouched.
@@ -147,12 +156,12 @@ describe('Trusted clients + svc write API (e2e)', () => {
     });
     // 'hr' membership so the hr grant is a legit member grant (mint-path
     // would keep it alive anyway; here it proves the svc write ignores it).
-    await ensureFixtureNamespaces(prisma, 'svc-trust-user', ['sales', 'hr']);
+    await ensureFixtureNamespaces(prisma, 'svc-trust-user', [SALES_CLIENT.namespace, HR_CLIENT.namespace]);
 
     // First write: add a second claim.
     const r1 = await request(app.getHttpServer())
       .post(`/api/svc/me/users/${hrId}/claims`)
-      .set('authorization', basic('sales-portal', 'sales-secret'))
+      .set('authorization', basic(SALES_CLIENT.clientId, SALES_CLIENT.clientSecret))
       .send({ claims: ['sales.deals.list', 'sales.deals.close'] })
       .expect(200);
     expect(r1.body.added).toContain('sales.deals.close');
@@ -161,7 +170,7 @@ describe('Trusted clients + svc write API (e2e)', () => {
     // Read route shows only sales claims.
     const read = await request(app.getHttpServer())
       .get(`/api/svc/me/users/${hrId}/claims`)
-      .set('authorization', basic('sales-portal', 'sales-secret'))
+      .set('authorization', basic(SALES_CLIENT.clientId, SALES_CLIENT.clientSecret))
       .expect(200);
     expect(read.body.claims.map((c: { claimKey: string }) => c.claimKey).sort()).toEqual([
       'sales.deals.close',
@@ -171,7 +180,7 @@ describe('Trusted clients + svc write API (e2e)', () => {
     // Second write: drop both by omission — replace-exact means revoke.
     const r2 = await request(app.getHttpServer())
       .post(`/api/svc/me/users/${hrId}/claims`)
-      .set('authorization', basic('sales-portal', 'sales-secret'))
+      .set('authorization', basic(SALES_CLIENT.clientId, SALES_CLIENT.clientSecret))
       .send({ claims: [] })
       .expect(200);
     expect(r2.body.removed.sort()).toEqual(['sales.deals.close', 'sales.deals.list']);
@@ -183,14 +192,14 @@ describe('Trusted clients + svc write API (e2e)', () => {
     // Provenance is svc:<clientId>.
     const rows = await prisma.grant.findMany({ where: { userId: hrId } });
     for (const r of rows.filter((x) => x.grantedBy.startsWith('svc:'))) {
-      expect(r.grantedBy).toBe('svc:sales-portal');
+      expect(r.grantedBy).toBe(`svc:${SALES_CLIENT.clientId}`);
     }
   });
 
   it('trusted client: cross-namespace keys are rejected with 400', async () => {
     const res = await request(app.getHttpServer())
       .post(`/api/svc/me/users/${hrId}/claims`)
-      .set('authorization', basic('sales-portal', 'sales-secret'))
+      .set('authorization', basic(SALES_CLIENT.clientId, SALES_CLIENT.clientSecret))
       .send({ claims: ['hr.employees.list'] }) // hr key through the sales client
       .expect(400);
     expect(String(res.body.message)).toContain("outside the 'sales' namespace");
@@ -199,7 +208,7 @@ describe('Trusted clients + svc write API (e2e)', () => {
   it('trusted client: unknown catalog keys are rejected with 400', async () => {
     const res = await request(app.getHttpServer())
       .post(`/api/svc/me/users/${hrId}/claims`)
-      .set('authorization', basic('sales-portal', 'sales-secret'))
+      .set('authorization', basic(SALES_CLIENT.clientId, SALES_CLIENT.clientSecret))
       .send({ claims: ['sales.deals.teleport'] })
       .expect(400);
     expect(String(res.body.message)).toContain('not in the approved catalog');
@@ -215,7 +224,7 @@ describe('Trusted clients + svc write API (e2e)', () => {
     const stranger = await prisma.user.findUniqueOrThrow({ where: { username: 'svc-stranger' } });
     const res = await request(app.getHttpServer())
       .post(`/api/svc/me/users/${stranger.id}/claims`)
-      .set('authorization', basic('sales-portal', 'sales-secret'))
+      .set('authorization', basic(SALES_CLIENT.clientId, SALES_CLIENT.clientSecret))
       .send({ claims: ['sales.deals.list'] })
       .expect(404);
     expect(String(res.body.message)).toContain('not related');

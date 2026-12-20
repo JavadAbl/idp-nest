@@ -6,6 +6,7 @@ import { AppModule } from '../src/app.module.js';
 import { withTestRedis } from './support/idp-test-app.js';
 import { ensureFixtureNamespaces } from './support/fixture-namespaces.js';
 import { ensureFixtureCatalog } from './support/fixture-catalog.js';
+import { ensureFixtureClients, SALES_CLIENT } from './support/fixture-clients.js';
 import { hasClaim, isValidBareClaim, isValidClaimKey, parseClaimKey, qualifyClaim } from '#common/utils/claims.js';
 import { BrokerService } from '#common/infrastructure/broker/broker.service.js';
 import {
@@ -60,10 +61,11 @@ describe('IdP (e2e)', () => {
 
     prisma = app.get(PrismaProvider);
 
-    // The seed no longer writes catalog rows (clients publish their own
-    // catalogs over the broker) — the suites must ensure the demo keys
-    // exist before any grant/mint touches them.
+    // The seed no longer writes catalog rows or test clients (services
+    // declare their own catalogs over the broker) — the suites must ensure
+    // the keys and fixture clients exist before any grant/mint touches them.
     await ensureFixtureCatalog(prisma);
+    await ensureFixtureClients(prisma);
     broker = app.get(BrokerService);
     memoryDriver = app.get(BrokerDriverToken) as MemoryBrokerDriver;
     published = [];
@@ -91,11 +93,11 @@ describe('IdP (e2e)', () => {
     });
     adminId = subject.id;
 
-    // Give the demo client a broker key so the REJECTION tests can present a
-    // correctly-signed envelope (an unknown/unkeyed client would fail earlier,
-    // masking the format/policy check each of those tests targets).
+    // Give the fixture client a broker key so the REJECTION tests can present
+    // a correctly-signed envelope (an unknown/unkeyed client would fail
+    // earlier, masking the format/policy check each of those tests targets).
     await prisma.oidcClient.update({
-      where: { clientId: 'sales-portal' },
+      where: { clientId: SALES_CLIENT.clientId },
       data: { brokerKey: 'sales-broker-key-456' },
     });
   });
@@ -179,7 +181,7 @@ describe('IdP (e2e)', () => {
   // test that performs a SUCCESSFUL sync therefore runs under a dedicated
   // client + namespace — otherwise it would retire the other suites' entries
   // in the shared 'sales' namespace. Tests that only assert REJECTION can
-  // use the demo client, because nothing is written.
+  // use the fixture client, because nothing is written.
 
   const SYNC_CLIENT = 'e2e-sync-client';
   const SYNC_NS = 'e2e-sync';
@@ -240,7 +242,7 @@ describe('IdP (e2e)', () => {
   it('catalog sync: a namespace-prefixed claim is rejected (clients do not own the prefix)', async () => {
     const envelope: BrokerEnvelope = {
       event: 'iam.claims.catalog.sync',
-      client: 'sales-portal',
+      client: SALES_CLIENT.clientId,
       emittedAt: new Date().toISOString(),
       payload: { claims: [{ claim: 'sales.evil.claim' }] }, // old format / smuggling attempt
     } as BrokerEnvelope;
@@ -259,7 +261,7 @@ describe('IdP (e2e)', () => {
   it('catalog sync: cross-namespace smuggling under another service prefix is rejected', async () => {
     const envelope: BrokerEnvelope = {
       event: 'iam.claims.catalog.sync',
-      client: 'sales-portal',
+      client: SALES_CLIENT.clientId,
       emittedAt: new Date().toISOString(),
       payload: { claims: [{ claim: 'billing/invoices/pay' }] }, // two slashes
     } as BrokerEnvelope;
@@ -288,7 +290,7 @@ describe('IdP (e2e)', () => {
   it('catalog sync: bad signature is rejected with an audit row', async () => {
     const envelope: BrokerEnvelope = {
       event: 'iam.claims.catalog.sync',
-      client: 'sales-portal',
+      client: SALES_CLIENT.clientId,
       emittedAt: new Date().toISOString(),
       payload: { claims: [{ claim: 'products/evil' }] },
       signature: 'deadbeef'.repeat(8),
@@ -305,7 +307,7 @@ describe('IdP (e2e)', () => {
   it('catalog sync: stale envelopes are rejected', async () => {
     const envelope: BrokerEnvelope = {
       event: 'iam.claims.catalog.sync',
-      client: 'sales-portal',
+      client: SALES_CLIENT.clientId,
       emittedAt: new Date(Date.now() - 10 * 60 * 1000).toISOString(),
       payload: { claims: [{ claim: 'stale/claim' }] },
     };
@@ -462,7 +464,7 @@ describe('IdP (e2e)', () => {
     // (not ownership) is what forbids it.
     const envelope = {
       event: 'iam.user.claims.granted',
-      client: 'sales-portal',
+      client: SALES_CLIENT.clientId,
       emittedAt: new Date().toISOString(),
       payload: {
         user: { sub: adminId },
@@ -485,7 +487,7 @@ describe('IdP (e2e)', () => {
   it('runtime binding: a signed grant from a client is rejected and audited', async () => {
     const envelope: BrokerEnvelope = {
       event: 'iam.user.claims.granted',
-      client: 'sales-portal',
+      client: SALES_CLIENT.clientId,
       emittedAt: new Date().toISOString(),
       payload: {
         user: { sub: adminId },
@@ -513,7 +515,7 @@ describe('IdP (e2e)', () => {
   it('runtime binding: cross-namespace grant is rejected', async () => {
     const envelope: BrokerEnvelope = {
       event: 'iam.user.claims.granted',
-      client: 'sales-portal',
+      client: SALES_CLIENT.clientId,
       emittedAt: new Date().toISOString(),
       payload: { user: { sub: adminId }, claims: ['billing.invoices.pay'], grantedBy: 'jdoe' } as never,
     };

@@ -15,10 +15,10 @@
 import * as crypto from 'node:crypto';
 
 const BASE = process.argv[2] ?? 'http://localhost:3000';
-const CLIENT_ID = 'demo-service';
-const CLIENT_SECRET = 'demo-secret';
-const REDIRECT_URI = 'http://localhost:4000/callback';
-const RESOURCE = 'http://localhost:3000/rs/inventory';
+const CLIENT_ID = process.env.CLIENT_ID ?? 'e2e-login-client';
+const CLIENT_SECRET = process.env.CLIENT_SECRET ?? 'e2e-login-secret';
+const REDIRECT_URI = process.env.REDIRECT_URI ?? 'http://localhost:4000/callback';
+const RESOURCE = process.env.RESOURCE ?? 'http://localhost:3000/rs/inventory';
 const USERNAME = 'admin';
 const PASSWORD = process.env.IDP_ADMIN_PASSWORD ?? 'admin';
 
