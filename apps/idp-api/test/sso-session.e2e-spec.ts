@@ -261,4 +261,50 @@ describe('SSO across clients', () => {
     expect(form.status).toBe(200);
     expect(form.text).toMatch(/name="password"/);
   }, 120_000);
+
+  it('end-session reconciles the registry + audit trail (provider calls no hook, so we hook session.destroyed)', async () => {
+    const agent = await loginThroughForm(HR);
+    const prisma = app.get(PrismaProvider);
+    const user = await prisma.user.findUnique({ where: { username: PROBE_USER } });
+
+    // The session row the login created — it must leave the active listing
+    // and land as revoked in the durable registry.
+    const activeBefore = await prisma.session.findMany({
+      where: { userId: user!.id, status: 'active' },
+    });
+    expect(activeBefore.length).toBeGreaterThan(0);
+
+    const end = await agent
+      .get('/oidc/session/end')
+      .query({ client_id: HR.clientId, post_logout_redirect_uri: HR.postLogoutRedirect });
+    const xsrf = /name="xsrf" value="([^"]+)"/.exec(end.text)?.[1];
+    expect(xsrf).toBeTruthy();
+    const confirm = await agent
+      .post('/oidc/session/end/confirm')
+      .type('form')
+      .send({ xsrf, logout: 'yes' });
+    expect(confirm.status).toBe(303);
+
+    // session.destroyed fires asynchronously — poll briefly for the hook.
+    let revoked: { id: string; revokedBy: string | null; status: string } | null = null;
+    for (let i = 0; i < 30 && !revoked; i++) {
+      revoked = await prisma.session.findFirst({
+        where: { userId: user!.id, status: 'revoked' },
+      });
+      if (!revoked) await new Promise((r) => setTimeout(r, 100));
+    }
+    expect(revoked).toBeTruthy();
+    expect(revoked!.status).toBe('revoked');
+    expect(revoked!.revokedBy).toBe('end-session');
+
+    // Audit: session_revoked with the end-session provenance + a backchannel
+    // delivery attempt (fixture client has no backchannel URI, so the audit
+    // row only exists when one is registered — both suites share this client,
+    // so assert the session_revoked row which is unconditional).
+    const event = await prisma.securityEvent.findFirst({
+      where: { type: 'session_revoked', userId: user!.id, detail: { contains: '"revokedBy":"end-session"' } },
+      orderBy: { createdAt: 'desc' },
+    });
+    expect(event).toBeTruthy();
+  }, 120_000);
 });

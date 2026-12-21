@@ -227,6 +227,51 @@ export class SessionRegistryService extends SessionRegistryContract implements O
     return [sessionId];
   }
 
+  /**
+   * RP-initiated logout ("yes, sign out"): oidc-provider has already revoked
+   * every grant in the session and destroyed the Redis session, but it calls
+   * no IdP hook — so without this the registry row stays `active`, no audit
+   * event is written, the deny paths are not primed, and services get no
+   * iam.session.revoked. Reconcile the durable registry the same way an admin
+   * revoke does so the console + services observe the sign-out immediately.
+   *
+   * Idempotent: an admin revoke (`sessionRevoke`) flips the row to `revoked`
+   * BEFORE destroying the provider session (whose destroy fires this hook), so
+   * that path's own hooks win and this is a no-op for it.
+   */
+  async sessionEnded(sessionId: string, userId: string): Promise<void> {
+    const session = await this.prisma.session.findUnique({ where: { id: sessionId } });
+    if (!session || session.status !== 'active') return;
+
+    await this.prisma.session.update({
+      where: { id: sessionId },
+      data: { status: 'revoked', revokedBy: 'end-session', revokedAt: new Date() },
+    });
+
+    // Back-channel logout to every registered URI (all of them — the IdP's own
+    // fan-out, not the provider's single-URI path).
+    await this.backchannel.notifySessionRevoked(session).catch((err) =>
+      this.logger.warn(`back-channel logout delivery failed: ${err}`),
+    );
+
+    // Shared deny-list (docs/05 hard guarantee): visible to every replica's
+    // opt-in guard check the moment this lands — no broker-lag window.
+    await this.sharedDenyList.addSid(sessionId);
+
+    // Notify services' deny-caches (they key on sid).
+    await this.broker
+      .publish('iam.session.revoked', { sid: sessionId, sub: userId }, this.brokerIdpKey)
+      .catch((err) => this.logger.error(`iam.session.revoked publish failed: ${err}`));
+
+    await this.securityEvents.record({
+      type: 'session_revoked',
+      userId,
+      detail: { sessionId, revokedBy: 'end-session', ip: session.ip },
+    });
+
+    this.logger.log(`session ${sessionId} ended at the IdP (RP-initiated logout)`);
+  }
+
   /** Audit hook for provider-driven grant-family revocations (replay etc.). */
   async recordGrantRevoked(grantId: string, accountId?: string): Promise<void> {
     await this.securityEvents.record({

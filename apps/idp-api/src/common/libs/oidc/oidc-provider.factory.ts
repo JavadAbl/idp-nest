@@ -346,6 +346,7 @@ export function registerSessionRegistryHook(
   sessionRegistry: {
     sessionUpsert: (s: { id: string; userId: string; expiresAt: Date }) => Promise<void>;
     sessionTouch: (sessionId: string, clientId: string) => Promise<void>;
+    sessionEnded: (sessionId: string, userId: string) => Promise<void>;
     recordGrantRevoked: (grantId: string, accountId?: string) => Promise<void>;
   },
 ): void {
@@ -381,5 +382,19 @@ export function registerSessionRegistryHook(
   provider.on('grant.revoked', (ctx, grantId) => {
     const accountId = (ctx as { oidc?: { account?: { accountId?: string } } }).oidc?.account?.accountId;
     void sessionRegistry.recordGrantRevoked(String(grantId), accountId);
+  });
+  // RP-initiated logout ("yes, sign out"): oidc-provider revokes every grant
+  // in the session and destroys the Redis session (end_session.js) but calls
+  // NO IdP hook — so without this the registry row stays `active`, no audit
+  // event is written, the shared deny-list is not primed, and services get no
+  // iam.session.revoked until the access token expires. BaseModel.emit fires
+  // `<snake_case(kind)>.<event>` — session.destroyed — with the model.
+  provider.on('session.destroyed', (session) => {
+    const s = session as unknown as { uid?: string; accountId?: string };
+    // No accountId ⇒ an anonymous/pre-login session; nothing to revoke.
+    if (!s.uid || !s.accountId) return;
+    void sessionRegistry
+      .sessionEnded(s.uid, s.accountId)
+      .catch((err) => logger.warn(`session registry end-session hook failed: ${err}`));
   });
 }
