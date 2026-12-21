@@ -483,19 +483,41 @@ export function renderLogoutConfirmPage(opts: {
 }
 
 /**
- * The post-logout success page (postLogoutSuccessSource) — a farewell
- * panel on the same scene, shown when no post_logout_redirect_uri took
- * the user back to a client.
+ * The post-logout page (postLogoutSuccessSource) — shown when no registered
+ * post_logout_redirect_uri took the user back to a client.
+ *
+ * The provider lands BOTH confirm buttons on this route; the branches are
+ * told apart by the query string it builds (end_session.js redirectUri):
+ * the STAY branch ("no") forwards client_id (forwardClientId is true only
+ * when the form posted without logout=yes), the full sign-out branch does
+ * not. So `canceled` is exactly "client_id is present on the success page"
+ * — see the factory's postLogoutSuccessSource hook.
  */
-export function renderLogoutDonePage(opts: { clientName: string | null }): string {
-  const { clientName } = opts;
+export function renderLogoutDonePage(opts: {
+  clientName: string | null;
+  canceled: boolean;
+}): string {
+  const { clientName, canceled } = opts;
   const label = 'خروج';
-  const heading = 'خروج با موفقیت انجام شد';
-  const fromLine = clientName
-    ? `نشست شما در <span class="client-name">${esc(clientName)}</span> با موفقیت پایان یافت.`
-    : 'نشست شما با موفقیت پایان یافت.';
-  const aside =
-    'برای بازگشت به هر سامانه‌ای، کافی است دوباره وارد شوید — همهٔ سامانه‌ها شما را با همان حساب پیشین می‌شناسند.';
+
+  // The stay branch keeps the IdP session alive and only drops the
+  // requesting client's grant — a "nothing happened" reassurance, not a
+  // farewell. The full sign-out branch ends the whole IdP session.
+  const heading = canceled ? 'از خروج منصرف شدید' : 'خروج با موفقیت انجام شد';
+  const fromLine = canceled
+    ? clientName
+      ? `نشست شما در <span class="client-name">${esc(clientName)}</span> دست نخورده باقی مانده است.`
+      : 'نشست شما دست نخورده باقی مانده است.'
+    : clientName
+      ? `نشست شما در <span class="client-name">${esc(clientName)}</span> با موفقیت پایان یافت.`
+      : 'نشست شما با موفقیت پایان یافت.';
+  const bodyLine = canceled
+    ? 'شما همچنان وارد حساب خود هستید و می‌توانید بدون ورود مجدد به سامانه‌ها برگردید.'
+    : 'با خیال راحت بروید — نشست شما بسته شد و مرورگر شما دیگر به هیچ سامانه‌ای اعتبار ندارد.';
+  const aside = canceled
+    ? 'اگر بعداً خواستید خارج شوید، از منوی سامانهٔ موردنظر گزینهٔ خروج را انتخاب کنید.'
+    : 'برای بازگشت به هر سامانه‌ای، کافی است دوباره وارد شوید — همهٔ سامانه‌ها شما را با همان حساب پیشین می‌شناسند.';
+  const backLabel = canceled ? 'بازگشت به سامانه‌ها' : 'بازگشت به صفحهٔ ورود';
 
   const body = `<main class="band">
     <div class="vault-stage" aria-hidden="true">
@@ -521,9 +543,9 @@ export function renderLogoutDonePage(opts: { clientName: string | null }): strin
 
       <div class="panel">
         <p>${fromLine}</p>
-        <p>با خیال راحت بروید — نشست شما بسته شد و مرورگر شما دیگر به هیچ سامانه‌ای اعتبار ندارد.</p>
+        <p>${bodyLine}</p>
         <div class="actions">
-          <a class="btn btn-yes" href="/">بازگشت به صفحهٔ ورود</a>
+          <a class="btn btn-yes" href="/">${esc(backLabel)}</a>
         </div>
       </div>
 
@@ -533,5 +555,5 @@ export function renderLogoutDonePage(opts: { clientName: string | null }): strin
 
   <p class="foot">سامانه احراز هویت متمرکز سازمان — آتیه‌سازان امید نسل امروز</p>`;
 
-  return renderShell({ title: 'خروج انجام شد', body });
+  return renderShell({ title: canceled ? 'خروج لغو شد' : 'خروج انجام شد', body });
 }

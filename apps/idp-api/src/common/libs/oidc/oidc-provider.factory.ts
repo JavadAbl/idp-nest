@@ -205,12 +205,18 @@ export function createOidcProvider(deps: ProviderDeps): Provider {
             formHtml,
           });
         },
-        // shown only when no registered post_logout_redirect_uri took the
-        // user back to a client — a farewell panel on the same scene.
+        // The provider lands BOTH confirm buttons on this route; the STAY
+        // branch ("no") forwards client_id to it (end_session.js
+        // forwardClientId: !usePostLogoutUri && !params.logout), the full
+        // sign-out branch does not. client_id present ⇒ the user CANCELED:
+        // the IdP session survives and the page must not claim a sign-out.
+        // (The success action resolves the forwarded client via
+        // Client.find before this hook runs, so ctx.oidc.client carries it.)
         postLogoutSuccessSource: async (ctx) => {
           ctx.type = 'html';
           ctx.body = renderLogoutDonePage({
             clientName: ctx.oidc.client?.clientName ?? ctx.oidc.client?.clientId ?? null,
+            canceled: ctx.oidc.params?.client_id !== undefined,
           });
         },
       },

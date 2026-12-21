@@ -75,25 +75,35 @@ describe('logout confirm page (logoutSource view)', () => {
 });
 
 describe('logout done page (postLogoutSuccessSource view)', () => {
-  it('renders the farewell panel without any form', () => {
-    const html = renderLogoutDonePage({ clientName: 'HR Portal' });
+  it('renders the farewell panel without any form (full sign-out)', () => {
+    const html = renderLogoutDonePage({ clientName: 'HR Portal', canceled: false });
     // no provider form MARKUP — the shell's #op.logoutForm style rule may
     // exist, but there is nothing to submit on a farewell page.
     expect(html).not.toMatch(/<form[^>]*id="op\.logoutForm"/);
     expect(html).not.toMatch(/<form /);
     expect(html).toMatch(/خروج با موفقیت انجام شد/);
     expect(html).toContain('HR Portal');
+    expect(html).not.toMatch(/منصرف شدید/);
+    expect(html).toMatch(/بازگشت به صفحهٔ ورود/);
+  });
+
+  it('renders the stay-signed-in variant when the user canceled', () => {
+    const html = renderLogoutDonePage({ clientName: 'HR Portal', canceled: true });
+    expect(html).toMatch(/از خروج منصرف شدید/);
+    expect(html).toMatch(/نشست شما در .*HR Portal.* دست نخورده باقی مانده است/);
+    expect(html).not.toMatch(/خروج با موفقیت انجام شد/);
+    expect(html).toMatch(/بازگشت به سامانه‌ها/);
   });
 
   it('carries the same scene and links back to the root page', () => {
-    const html = renderLogoutDonePage({ clientName: null });
+    const html = renderLogoutDonePage({ clientName: null, canceled: false });
     expect(html).toMatch(/class="vault-stage"/);
     expect(html).toMatch(/class="motes"/);
     expect(html).toMatch(/<a class="btn btn-yes" href="\/">/);
   });
 
   it('escapes hostile client names on the done page too', () => {
-    const html = renderLogoutDonePage({ clientName: '<img src=x onerror=alert(1)>' });
+    const html = renderLogoutDonePage({ clientName: '<img src=x onerror=alert(1)>', canceled: false });
     expect(html).not.toContain('<img src=x');
     expect(html).toContain('&lt;img src=x');
   });
