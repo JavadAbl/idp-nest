@@ -10,6 +10,10 @@ import { OidcConfigs } from '#common/config/configs/oidc.config.js';
 import { ClaimsServiceContract } from '#modules/claims/contracts/claims-service.contract.js';
 import { UsersServiceContract } from '#modules/user/contracts/user-service.contract.js';
 import type { TokenSettingsService } from '#modules/security/services/token-settings.service.js';
+import {
+  renderLogoutConfirmPage,
+  renderLogoutDonePage,
+} from '#modules/identity/views/logout-page.js';
 
 export interface ProviderDeps {
   config: OidcConfigs;
@@ -178,6 +182,37 @@ export function createOidcProvider(deps: ProviderDeps): Provider {
       },
       backchannelLogout: {
         enabled: true,
+      },
+      // RP-initiated logout (/oidc/session/end): oidc-provider's default
+      // dialog is an unstyled Roboto card that looks nothing like the
+      // brand. Both render hooks are replaced with the branded v4 views
+      // (identity/views/logout-page.ts) so the sign-out flow happens in
+      // the same animated scene as the login — vault, motes, teal panel.
+      //
+      // Contract (provider v9 end_session.js): logoutSource receives the
+      // ready-made xsrf form, which the view embeds VERBATIM (the e2e
+      // suite greps the xsrf value from the page and posts it back).
+      // The "yes" button submits name="logout" value="yes" for a full
+      // IdP sign-out; the other button submits without it (stay signed
+      // in — only the requesting client's grant is dropped).
+      rpInitiatedLogout: {
+        enabled: true,
+        logoutSource: async (ctx, formHtml) => {
+          ctx.type = 'html';
+          ctx.body = renderLogoutConfirmPage({
+            host: ctx.host,
+            clientName: ctx.oidc.client?.clientName ?? ctx.oidc.client?.clientId ?? null,
+            formHtml,
+          });
+        },
+        // shown only when no registered post_logout_redirect_uri took the
+        // user back to a client — a farewell panel on the same scene.
+        postLogoutSuccessSource: async (ctx) => {
+          ctx.type = 'html';
+          ctx.body = renderLogoutDonePage({
+            clientName: ctx.oidc.client?.clientName ?? ctx.oidc.client?.clientId ?? null,
+          });
+        },
       },
     },
 
