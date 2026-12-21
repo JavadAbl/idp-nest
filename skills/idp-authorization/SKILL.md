@@ -76,7 +76,13 @@ then (optionally) local rules on top.
 ## Deny-cache (closing the revocation window)
 
 A revoked user's access token stays cryptographically valid until `exp` (10
-min). To close that window to seconds:
+min). **This is optional**: a client may skip the deny-cache (and any
+real-time notification to its own frontend) and rely on the access-token TTL
+— the token dies by itself at `exp`, and refresh already fails with
+`invalid_grant`. The deny-cache only shortens the window from minutes to
+seconds; the IdP does not require it.
+
+If you do wire it:
 
 - Consume `iam.session.revoked` events (`idp-broker` skill), add `sid` to
   a deny-cache with TTL ≥ access-token TTL (15 min safe).

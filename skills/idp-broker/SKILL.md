@@ -78,6 +78,17 @@ key, (2) `emittedAt` within 5 minutes of now, (3) the event is one you bound.
 On failure: drop, do NOT requeue — it will never become valid. Acknowledge
 only after applying. Be idempotent (duplicates are possible).
 
+**This whole section is OPTIONAL.** A client may ignore broker events
+entirely (and skip the deny-cache and any real-time push to its own frontend)
+and simply rely on the access-token TTL: a revoked session's already-issued
+access token stays cryptographically valid until its `exp` (10 min by
+default), and the next refresh fails with `invalid_grant`. Consuming the
+events only closes that window from minutes to seconds — it is a latency
+optimisation, not a correctness requirement. Nothing in the IdP depends on a
+client reacting. (The same applies to the optional frontend notification:
+pushing the revocation to the user's browser in real time is the client's
+own choice — a client can ignore it and let the TTL run out.)
+
 | Event | Payload | Action |
 | --- | --- | --- |
 | `iam.session.revoked` | `{ "sid": "…", "sub": "…" }` | deny-cache the `sid` (TTL ≥ AT TTL, 15 min safe); reject tokens carrying it |

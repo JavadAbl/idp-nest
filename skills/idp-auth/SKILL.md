@@ -222,6 +222,14 @@ revoke; a missed push is covered by `iam.session.revoked` and access-token
 expiry. Treat the `logout_token` as untrusted until every check passes; an
 invalid token should get `400` and no state change.
 
+**Back-channel logout is optional.** A client may not register a URI at all,
+and may ignore these notifications (and the broker's `iam.session.revoked`)
+without losing correctness: the revoked session's access token simply remains
+valid until its own `exp` (10 min by default), and the next refresh fails with
+`invalid_grant`. Relying on the access-token TTL alone — do nothing on
+revocation, and let the token die by expiry (or refresh, if it comes first) —
+is a valid integration choice.
+
 **No single-token revocation exists** (RFC 7009 disabled). "This user is
 signed out" = end-session or admin console action; sub-second revocation of
 live access tokens is the broker's `iam.session.revoked` event
