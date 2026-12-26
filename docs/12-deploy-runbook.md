@@ -10,6 +10,7 @@ Target shape (`docker-compose.yml`):
             │  edge nginx :80 (plain HTTP)                    │
             │  /.well-known/*          → idp:3000             │
             │  /api/* /oidc/*          → idp:3000             │
+            │  /interaction/* /branding/* → idp:3000          │
             │  /*                      → admin-web:80 (SPA)   │
             └──────────────┬───────────────────┬──────────────┘
                      ┌─────┴─────┐      ┌──────┴──────┐
