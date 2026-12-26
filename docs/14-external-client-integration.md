@@ -412,9 +412,13 @@ you just won't be in the catalog and won't get sub-second revocation.
 ### 2.1 Topology
 
 The IdP owns exactly one durable **topic** exchange and one inbound queue.
+The broker is a shared RabbitMQ instance, so each service owns its own
+exchange — the IdP's is `idp` (asserted automatically on connect). Existing
+clients previously pointing at an `iam` exchange must bind their queue to
+`idp`; routing keys are unchanged.
 
 ```
-Exchange:  iam        type=topic    durable=true
+Exchange:  idp        type=topic    durable=true
 
 IdP inbound:
   queue  idp.iam      durable=true

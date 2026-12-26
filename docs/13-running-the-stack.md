@@ -28,15 +28,17 @@ env file). A missing `apps/idp-api/.env` fails config validation with
 `APP_PORT: "APP_PORT" is required`, and a missing keyset with
 `OIDC_JWKS is required` (see failure-modes table at the end). The full-stack
 `docker-compose.yml` loads the same file via `env_file` and only overrides
-the container-specific values (production mode, in-container paths, and
-compose-network hostnames for Redis/RabbitMQ).
+the container-specific values (production mode, in-container paths, and the
+compose-network hostname for Redis). RabbitMQ is an external shared broker —
+not bundled in the prod stack; `BROKER_URL`/`BROKER_IDP_KEY` come from
+`apps/idp-api/.env`, and the IdP owns exchange `idp`.
 
 Two compose files:
 
 | File | Purpose |
 | --- | --- |
 | `compose.dev.yml` | **Infrastructure only** (Redis, RabbitMQ, Samba AD DC) for running the apps locally with `npm run dev` |
-| `docker-compose.yml` | **Whole stack** (edge nginx, IdP, admin console, Redis, RabbitMQ) |
+| `docker-compose.yml` | **Whole stack** (edge nginx, IdP, admin console, Redis) against the external shared RabbitMQ |
 
 ## The runnables
 
@@ -271,7 +273,8 @@ Both Dockerfiles use the **repo root as build context** (`context: .`,
 build from the root, not from inside the app dirs.
 
 Shape: outer TLS gateway → edge nginx (plain HTTP, :80) →
-`{ idp:3000 (isolated), admin-web:80 (static) }` + redis + rabbitmq.
+`{ idp:3000 (isolated), admin-web:80 (static) }` + redis; RabbitMQ is an
+external shared broker (exchange `idp`).
 Durable data: SQL Server (`DATABASE_URL`); the JWKS
 keyset is supplied in the `OIDC_JWKS` environment variable (no volume; rotation
 per [`11-jwks-rotation-runbook.md`](./11-jwks-rotation-runbook.md)).
@@ -281,7 +284,7 @@ Prod differences from dev, in one table:
 | Concern | Dev | Prod |
 | --- | --- | --- |
 | Identity | fixture `jdoe` (IDENTITY_DEV_MODE) | real LDAP (`LDAP_*` env; console admin is always the env-defined IDP_ADMIN_* identity) |
-| Broker | in-memory driver (transport only) | RabbitMQ (BROKER_URL required — boot fails without it) |
+| Broker | in-memory driver (transport only) | shared external RabbitMQ (BROKER_URL required — boot fails without it; IdP exchange `idp`) |
 | OIDC runtime state | Redis (`REDIS_URL`) | Redis (`REDIS_URL` — required, shared by replicas) |
 | Console auth | env admin (`/api/auth/admin-token`) | env admin (`/api/auth/admin-token`) |
 | Issuer | http://localhost:3000 | https://sso.corp.local (outer TLS gateway) |

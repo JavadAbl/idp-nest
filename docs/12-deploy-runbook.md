@@ -18,11 +18,11 @@ Target shape (`docker-compose.yml`):
                      │  oidc-    │      │  vite dist) │
                      │  provider)│      └─────────────┘
                      └──┬─────┬──┘
-                ┌──────┴──┐ ┌─┴──────────┐
-                │  redis  │ │  rabbitmq  │
-                │ runtime │ │ iam.* bus  │
-                │  state  │ │            │
-                └─────────┘ └────────────┘
+                ┌──────┴──┐ ┌─┴──────────────┐
+                │  redis  │ │ shared RabbitMQ │
+                │ runtime │ │ (external,      │
+                │  state  │ │ exchange `idp`) │
+                └─────────┘ └─────────────────┘
 ```
 
 TLS terminates at the outer gateway; edge nginx speaks plain HTTP. The outside
@@ -31,8 +31,10 @@ IdP (which trusts proxy headers) advertises `https://` endpoints in discovery.
 
 Durable data (users, grants, session registry, audit) is in SQL Server
 (configured via `DATABASE_URL`; docs/06: the SQL layer holds only durable data; codes,
-grants and rotated refresh-token families live in Redis; the iam.* broker
-is RabbitMQ — production refuses the memory driver).
+grants and rotated refresh-token families live in Redis; the broker is an
+external shared RabbitMQ — production refuses the memory driver; the IdP owns
+exchange `idp`, and `BROKER_URL`/`BROKER_IDP_KEY` must be set in
+`apps/idp-api/.env`).
 
 ## 1. Prerequisites
 
@@ -157,9 +159,10 @@ drops tables), so an older image against a newer schema is safe.
   Redis: cookies signed by one replica must verify on another, and tokens
   minted by one must verify against the keys of the other. Give every replica
   the same `OIDC_JWKS` environment value.
-- RabbitMQ is a single node; for staging durability use a
-  durable quorum queue setup — the iam.* envelopes are signed, so a
-  lost message is a missed sync, not a security hole.
+- RabbitMQ is external and shared across services (not part of this compose
+  stack); each service owns its own exchange (the IdP's is `idp`). For staging
+  durability use a durable quorum queue setup — the iam.* envelopes are signed,
+  so a lost message is a missed sync, not a security hole.
 - No test or demo clients are seeded — register only the real services you
   integrate. Remove any leftover development clients from the Clients page
   before production use.

@@ -8,14 +8,16 @@ import type { ConsumeMessage } from 'amqplib';
 import { BrokerEnvelope } from './broker.contracts.js';
 import { BrokerDriver } from './broker.driver.js';
 
-const EXCHANGE = 'iam';
+const EXCHANGE = 'idp';
 const QUEUE = 'idp.iam';
 /** Max wait for a publish to be confirmed by the broker; bounds a request
  *  when RabbitMQ is down (the wrapper would otherwise buffer indefinitely). */
 const PUBLISH_TIMEOUT_MS = 5_000;
 
 /**
- * Production driver: RabbitMQ topic exchange `iam` (docs/07).
+ * Production driver: RabbitMQ topic exchange `idp` (docs/07). The broker is a
+ * shared instance across services, so the exchange is IdP-owned (named `idp`)
+ * to avoid colliding with other services' exchanges.
  *   outbound routing key: iam.<event-suffix>   e.g. iam.session.revoked
  *   inbound  queue: idp.iam, bound to iam.claims.# and iam.user.claims.granted
  *

@@ -67,14 +67,14 @@ The IdP is the single source of truth for *who the user is* and *what they are a
 | `oidc-provider` (panva) | Certified OIDC implementation. We never hand-roll the protocol — that path produces token-revocation, clock-skew, SLO and MFA bugs. We customize via its interaction/config API. |
 | `ldapts` | Modern maintained LDAP client for the AD bind; LDAPS with cert validation. |
 | Redis | **Required, no in-memory fallback.** `oidc-provider` adapter for grants/codes/tokens/sessions/interactions, login-throttle counters, the revocation deny-list shared with services, and the directory-sync lock. Because all of it is shared, any IdP replica can serve any request. |
-| RabbitMQ as broker | Battle-tested, easy routing (`iam.#` topic exchange), matches team ops skills. (Kafka acceptable if we standardize on it later — event schemas stay identical.) |
+| RabbitMQ as broker | Battle-tested, easy routing (topic exchange `idp`), matches team ops skills. (Kafka acceptable if we standardize on it later — event schemas stay identical.) |
 | argon2id | Current standard for local password hashing. |
 | JWT access tokens (self-contained) | Services validate offline via JWKS; per-resource audience keeps tokens small and private to each service. |
 
 ## Deployment shape
 
-- `sso.corp.local` — the IdP (this repo), behind TLS; the full stack runs via `docker-compose.yml` (edge nginx + IdP + admin console + Redis + RabbitMQ); dev infrastructure via `compose.dev.yml`.
-- Redis and RabbitMQ as sidecar services; Prisma against SQL Server via `@prisma/adapter-mssql`.
+- `sso.corp.local` — the IdP (this repo), behind TLS; the full stack runs via `docker-compose.yml` (edge nginx + IdP + admin console + Redis); dev infrastructure via `compose.dev.yml`.
+- Redis runs as a sidecar service; RabbitMQ is an external shared broker (the IdP owns exchange `idp`); Prisma against SQL Server via `@prisma/adapter-mssql`.
 - Each client service holds: its OIDC client credentials, the IdP JWKS URL, and the shared guard SDK.
 
 For local development, a **Samba AD DC container** can stand in for real AD (real LDAP + Kerberos behavior), so no production domain controller is touched while building.

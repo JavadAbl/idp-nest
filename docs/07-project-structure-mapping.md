@@ -58,7 +58,7 @@ src/modules/
 | --- | --- | --- |
 | oidc-provider wiring | `src/common/libs/oidc/` | "Libs wrap/configure an external package" — provider instance, Redis adapter, JWKS config, interaction routes mounted under `/oidc` |
 | Redis client | `src/common/infrastructure/redis/` | `prisma.provider.ts` pattern: `redis.module.ts` + provider |
-| Broker (RabbitMQ) | `src/common/infrastructure/broker/` | connection, topic exchange `iam`, publisher helper |
+| Broker (RabbitMQ) | `src/common/infrastructure/broker/` | connection, IdP-owned topic exchange `idp`, publisher helper |
 | LDAP client factory | `src/common/infrastructure/ldap/` | pooled `ldapts` client, LDAPS + CA validation |
 | argon2 hashing | `src/common/utils/password.ts` | `hashPassword` / `verifyPassword` |
 | `hasClaim()` | `src/common/utils/claims.ts` | mirror of the SDK's matcher, used by grants validation + admin effective-permission view |
@@ -71,7 +71,7 @@ Following the template's `registerAs` + Joi pattern, each with its validation sc
 | --- | --- |
 | `ldap.config.ts` | `LDAP_URL`, `LDAP_BIND_DN`, `LDAP_BIND_PASSWORD` (service account for searches), `LDAP_USER_BASE`, `LDAP_UPN_DOMAIN`, `LDAP_CA_CERT` |
 | `redis.config.ts` | `REDIS_URL` |
-| `broker.config.ts` | `BROKER_URL`, `BROKER_EXCHANGE` (default `iam`) |
+| `broker.config.ts` | `BROKER_URL`, `BROKER_IDP_KEY` (exchange is the fixed constant `idp`) |
 | `oidc.config.ts` | `OIDC_ISSUER` (e.g. `https://sso.corp.local`), `OIDC_COOKIE_KEYS`, `OIDC_TTL_ACCESS`, `OIDC_TTL_REFRESH`, `OIDC_JWKS` (JWKS JSON) |
 
 `.env.example` gains the same keys with commented descriptions.
@@ -101,4 +101,4 @@ services are hand-rolled against that contract.
 
 ## Dev environment
 
-`docker-compose.yml` runs the whole stack (edge, IdP, admin console, Redis, RabbitMQ). A dev-only `compose.dev.yml` boots infrastructure only: Redis, RabbitMQ, and a **Samba AD DC** container (real LDAP/Kerberos behavior, seeded test users) so the full login flow is testable with the apps run locally via `npm run dev`, without touching production AD.
+`docker-compose.yml` runs the whole stack (edge, IdP, admin console, Redis) against an external shared RabbitMQ broker (not bundled). A dev-only `compose.dev.yml` boots infrastructure only: Redis, RabbitMQ, and a **Samba AD DC** container (real LDAP/Kerberos behavior, seeded test users) so the full login flow is testable with the apps run locally via `npm run dev`, without touching production AD.

@@ -83,7 +83,9 @@ Dev config lives with the app package (`apps/idp-api/.env`) so package-local
 paths (logs/) resolve inside it. Durable data lives in SQL Server, configured
 through `DATABASE_URL` in that file. The same `apps/idp-api/.env` is the only
 env file: `docker-compose.yml` loads it via `env_file` for the full stack,
-and `compose.dev.yml` boots infrastructure only for `npm run dev`.
+and `compose.dev.yml` boots infrastructure only for `npm run dev`. Production
+uses an external shared RabbitMQ (not bundled in the compose stack); the IdP
+owns exchange `idp`, and `BROKER_URL`/`BROKER_IDP_KEY` are set in the env file.
 
 Production (docker-compose): [docs/12-deploy-runbook.md](./docs/12-deploy-runbook.md).
 
