@@ -50,6 +50,47 @@ Load a sub-skill with the routes above. When the task spans several — e.g.
 wiring a full client (login + claims + broker) — fetch them all; each is
 self-contained.
 
+## End-to-end flow — auth + catalog + grants
+
+A client that wants the IdP for **both** authentication and authorization
+follows the steps in this order. The order matters: a later step fails until
+the earlier one is done. The long-form version of this flow is
+`docs/14-external-client-integration.md` (authoritative; the skills are its
+condensed normative form).
+
+1. **Register the client** (IdP admin — cannot be self-served). You supply
+   `clientId`, `redirectUris` (exact), `serviceNamespace`; you are issued
+   `clientSecret` and (if you use the broker) `brokerKey`. Get an admin to
+   assign your users **namespace membership** — the login page refuses users
+   who lack it, and only the console can assign it. Details: `idp-auth`.
+2. **Log users in** with the OIDC code + PKCE S256 flow and validate the
+   access token (iss, aud, `typ: at+jwt`, ES256 via discovery JWKS). The
+   `claims[]` array in the token is the authorization source of truth.
+   Details: `idp-auth`.
+3. **Publish your claim catalog** over the broker (`iam.claims.catalog.sync`,
+   bare `controller/action` keys, full declaration at startup and hourly).
+   This only declares what claims **exist** — it grants nothing. Details:
+   `idp-broker`.
+4. **Grant claims to a user** — either an admin in the console, or your
+   client via the Service API (`POST /api/svc/me/users/:userId/claims`,
+   replace-exact), or roles (`POST /api/svc/me/roles` + `/assign`). Service
+   API writes require the **trusted** flag on your client (admin-set). The
+   claim key must already be in your published catalog (step 3). Details:
+   `idp-svc-api`.
+5. **Enforce on every request** — verify the token, read `claims[]`, match
+   with the dot-boundary `hasClaim` algorithm, then apply your local rules.
+   Details: `idp-authorization`.
+6. **Optional polish** — consume `iam.user.claims.updated` to refresh a local
+   grant cache, and `iam.session.revoked` / back-channel logout into a `sid`
+   deny-cache. Skipping these is correct; the access-token TTL covers it.
+   Details: `idp-broker`, `idp-auth`.
+
+Failures along the way map back to a step: `403` on a grant write → client is
+not trusted (step 4 prerequisite); `400` "key not in approved catalog" → step 3
+not (re)published; user cannot log in despite valid credentials → namespace
+membership missing (step 1); token has no `claims[]` → `resource` missing
+(cross-cutting rule 1).
+
 ## The two surfaces in one paragraph each
 
 **Authentication** (→ `idp-auth`): authorization-code flow with mandatory
