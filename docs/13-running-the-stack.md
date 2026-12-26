@@ -116,7 +116,7 @@ Smoke checks:
 
 ```bash
 curl http://localhost:3000/api/health    # {"status":"ok",...}
-curl http://localhost:3000/jwks.json     # ES256 public key
+curl http://localhost:3000/oidc/jwks     # ES256 public key
 ```
 
 Admin API bootstrap in dev (no browser needed — 30-min admin JWT):
