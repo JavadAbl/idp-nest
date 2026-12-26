@@ -43,7 +43,7 @@ Two compose files:
 | Process | Port | Dev (from repo root) | Prod |
 | --- | --- | --- | --- |
 | **IdP backend** (`apps/idp-api`) | 3000 | `npm run dev -w @idp/idp-api` | docker-compose `idp` service |
-| **admin-web** (`apps/admin-web`) | 5173 | `npm run dev -w admin-web` | docker-compose `admin-web` (nginx, behind edge :443) |
+| **admin-web** (`apps/admin-web`) | 5173 | `npm run dev -w admin-web` | docker-compose `admin-web` (nginx, behind edge nginx :80) |
 
 One command to start everything at once (turbo, parallel):
 
@@ -262,17 +262,17 @@ version:
 ```bash
 cp apps/idp-api/.env.example apps/idp-api/.env
 # set the production values in apps/idp-api/.env (loaded by docker compose)
-mkdir -p deploy/certs                                 # sso.corp.local.crt + .key (internal CA)
 docker compose up -d --build
-docker compose exec idp npx prisma db seed
+# point the outer TLS gateway at this host's port 80 (plain HTTP)
 ```
 
 Both Dockerfiles use the **repo root as build context** (`context: .`,
 `dockerfile: apps/idp-api/Dockerfile` / `apps/admin-web/Dockerfile`) —
 build from the root, not from inside the app dirs.
 
-Shape: edge nginx (TLS, :443) → `{ idp:3000 (isolated), admin-web:80 (static) }`
-+ redis + rabbitmq. Durable data: SQL Server (`DATABASE_URL`); the JWKS
+Shape: outer TLS gateway → edge nginx (plain HTTP, :80) →
+`{ idp:3000 (isolated), admin-web:80 (static) }` + redis + rabbitmq.
+Durable data: SQL Server (`DATABASE_URL`); the JWKS
 keyset is supplied in the `OIDC_JWKS` environment variable (no volume; rotation
 per [`11-jwks-rotation-runbook.md`](./11-jwks-rotation-runbook.md)).
 
@@ -284,7 +284,7 @@ Prod differences from dev, in one table:
 | Broker | in-memory driver (transport only) | RabbitMQ (BROKER_URL required — boot fails without it) |
 | OIDC runtime state | Redis (`REDIS_URL`) | Redis (`REDIS_URL` — required, shared by replicas) |
 | Console auth | env admin (`/api/auth/admin-token`) | env admin (`/api/auth/admin-token`) |
-| Issuer | http://localhost:3000 | https://sso.corp.local (edge TLS) |
+| Issuer | http://localhost:3000 | https://sso.corp.local (outer TLS gateway) |
 | SPA API base | vite proxy :3000 | same-origin `/api` via edge |
 
 Verification checklist after deploy: runbook §4 (health, JWKS, console

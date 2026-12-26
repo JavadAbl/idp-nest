@@ -1,6 +1,7 @@
 # Full-stack deployment for sso.corp.local (docs/12 deploy runbook).
 #
-# Stack: edge TLS nginx → { admin-web (static SPA), idp (API + OIDC) }
+# Stack: outer TLS gateway → edge nginx (plain HTTP) →
+#        { admin-web (static SPA), idp (API + OIDC) }
 #        + redis (oidc-provider runtime state) + rabbitmq (iam.* broker)
 #
 # ALL IdP configuration — issuer, SQL Server, OIDC keys, LDAP, admin
@@ -11,9 +12,9 @@
 #
 # First run:
 #   cp apps/idp-api/.env.example apps/idp-api/.env  # then set production values
-#   mkdir -p deploy/certs                           # sso.corp.local.crt/.key
 #   npm run db:push && npm run db:seed              # schema + bootstrap data (host, not container)
 #   docker compose up -d --build
+# Point the outer TLS gateway at this host's port 80 (plain HTTP).
 
 name: idp
 
@@ -23,10 +24,8 @@ services:
     restart: unless-stopped
     ports:
       - "80:80"
-      - "443:443"
     volumes:
       - ./deploy/edge.nginx.conf:/etc/nginx/conf.d/default.conf:ro
-      - ./deploy/certs:/etc/nginx/certs:ro
     depends_on:
       - idp
       - admin-web

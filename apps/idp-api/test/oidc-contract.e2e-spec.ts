@@ -155,10 +155,10 @@ describe('OIDC client contract (docs/14)', () => {
   }, 60_000);
 
   /**
-   * Behind the edge, TLS terminates at nginx. Endpoint URLs are derived from
-   * the request, so the forwarded scheme must be honoured — otherwise the
-   * document advertises http:// endpoints under an https:// issuer, which
-   * standards-based clients reject.
+   * Behind the outer TLS gateway, TLS terminates before the edge nginx.
+   * Endpoint URLs are derived from the request, so the forwarded scheme must
+   * be honoured — otherwise the document advertises http:// endpoints under
+   * an https:// issuer, which standards-based clients reject.
    */
   it('advertises HTTPS endpoints when the request arrives through a TLS proxy', async () => {
     const res = await request(app.getHttpServer())

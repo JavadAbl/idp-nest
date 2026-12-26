@@ -77,10 +77,11 @@ The same document is also served at `/oidc/.well-known/openid-configuration`.
 Both return identical content.
 
 > **Deployment dependency.** The issuer-root alias must be routed by whatever
-> proxy terminates TLS in front of the IdP (nginx routes `/oidc/` and
-> `/.well-known/` separately). If discovery returns `404` or an HTML page,
-> that route is missing — see [docs/12](./12-deploy-runbook.md). The bundled
-> `deploy/edge.nginx.conf` includes it.
+> proxy terminates TLS in front of the IdP, and that proxy must forward plain
+> HTTP to the edge nginx (which routes `/oidc/` and `/.well-known/` separately,
+> preserving the `X-Forwarded-Proto: https` header). If discovery returns `404`
+> or an HTML page, that route is missing — see [docs/12](./12-deploy-runbook.md).
+> The bundled `deploy/edge.nginx.conf` includes it.
 
 Endpoint URLs in the document are HTTPS and match the table below. Prefer
 discovery; the table is a summary and the document wins if they disagree.

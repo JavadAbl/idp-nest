@@ -3,11 +3,15 @@
 Target shape (`docker-compose.yml`):
 
 ```
-            ┌──────────── edge nginx :443 (TLS) ────────────┐
-            │  /.well-known/*          → idp:3000            │
-            │  /api/* /oidc/*          → idp:3000            │
-            │  /*                      → admin-web:80 (SPA)  │
-            └──────────────┬───────────────────┬─────────────┘
+        ┌──── outer TLS gateway (https://sso.corp.local) ────┐
+        │   forwards plain HTTP to edge nginx :80            │
+        └───────────────────────┬─────────────────────────────┘
+            ┌───────────────────┴─────────────────────────────┐
+            │  edge nginx :80 (plain HTTP)                    │
+            │  /.well-known/*          → idp:3000             │
+            │  /api/* /oidc/*          → idp:3000             │
+            │  /*                      → admin-web:80 (SPA)   │
+            └──────────────┬───────────────────┬──────────────┘
                      ┌─────┴─────┐      ┌──────┴──────┐
                      │    idp    │      │  admin-web  │
                      │ (Nest +   │      │ (nginx +    │
@@ -21,6 +25,10 @@ Target shape (`docker-compose.yml`):
                 └─────────┘ └────────────┘
 ```
 
+TLS terminates at the outer gateway; edge nginx speaks plain HTTP. The outside
+gateway must forward the original `Host` and `X-Forwarded-Proto: https` so the
+IdP (which trusts proxy headers) advertises `https://` endpoints in discovery.
+
 Durable data (users, grants, session registry, audit) is in SQL Server
 (configured via `DATABASE_URL`; docs/06: the SQL layer holds only durable data; codes,
 grants and rotated refresh-token families live in Redis; the iam.* broker
@@ -30,8 +38,9 @@ is RabbitMQ — production refuses the memory driver).
 
 - Docker Engine 24+ with the compose plugin, on a host reachable as
   `sso.corp.local` (DNS or /etc/hosts on the clients).
-- A TLS certificate for `sso.corp.local` from the internal CA (staging:
-  the self-signed one-liner in `deploy/edge.nginx.conf`).
+- An outer TLS gateway terminating the certificate for `sso.corp.local` and
+  proxying plain HTTP to this host's port 80, preserving `Host` and setting
+  `X-Forwarded-Proto: https`.
 - Run every command below **from the repo root** — compose builds the IdP from
   `apps/idp-api/Dockerfile` with the root as build context (the workspace
   lockfile lives there).
@@ -41,8 +50,6 @@ is RabbitMQ — production refuses the memory driver).
 ```bash
 cp apps/idp-api/.env.example apps/idp-api/.env    # IdP config; set production values
 # (loaded into the idp container via env_file — the only env file)
-mkdir -p deploy/certs
-# place sso.corp.local.crt + .key there
 ```
 
 ## 3. First boot
@@ -73,15 +80,15 @@ The keyset is read from the environment at boot; no file or volume is mounted.
 
 Run through this in order — each step proves one docs/09 exit criterion:
 
-1. **Health**: `curl -k https://sso.corp.local/api/health` → `{"status":"ok"…}`
-2. **Discovery at the issuer root**: `curl -k https://sso.corp.local/.well-known/openid-configuration`
+1. **Health**: `curl https://sso.corp.local/api/health` → `{"status":"ok"…}`
+2. **Discovery at the issuer root**: `curl https://sso.corp.local/.well-known/openid-configuration`
    → 200 JSON whose `issuer` is `https://sso.corp.local` and whose
    `authorization_endpoint` / `token_endpoint` / `jwks_uri` are **https** under
    `/oidc/`. This is what standard OIDC clients call first; if it 404s or
    returns HTML, the edge is missing the `/.well-known/` route and no
    standards-based client will work. (`/oidc/.well-known/…` serves the same
    document.)
-3. **JWKS**: `curl -k https://sso.corp.local/oidc/jwks` → JSON with an ES256 key
+3. **JWKS**: `curl https://sso.corp.local/oidc/jwks` → JSON with an ES256 key
 4. **Console OIDC login**: browser → `https://sso.corp.local/` → "Sign in
    with SSO" → admin credentials land you on Users.
 5. **SSO moment**: register two clients in the console, log into one, then
@@ -106,7 +113,7 @@ Run through this in order — each step proves one docs/09 exit criterion:
 | `OIDC_JWKS` | rotate via [11-jwks-rotation-runbook.md](./11-jwks-rotation-runbook.md); update the secret/env value and restart all replicas |
 | `IDP_ADMIN_USERNAME` / `IDP_ADMIN_PASSWORD` | the env-admin identity (no DB row) — restart the IdP after changing |
 | `BROKER_IDP_KEY` | coordinate with every service's SDK config (docs/04 rule 2) — bump and deploy together |
-| TLS cert | drop new files in `deploy/certs`, `docker compose restart edge` |
+| TLS cert | managed on the outer gateway (not in this stack) |
 
 ### JWKS rotation
 

@@ -404,9 +404,10 @@ unit 54/54, SDK 28/28, demo 10/10.
 v1 "Definition of Done" deployment side (docs/09) is packaged. See
 [12-deploy-runbook.md](./12-deploy-runbook.md) for the full runbook.
 
-- **docker-compose.yml** — the whole stack: edge TLS nginx (sso.corp.local)
-  → { idp, admin-web }, redis (oidc-provider runtime state), rabbitmq
-  (iam.* broker — production refuses the memory driver). The IdP reads its
+- **docker-compose.yml** — the whole stack: edge nginx (plain HTTP, behind an
+  outer TLS gateway for sso.corp.local) → { idp, admin-web }, redis
+  (oidc-provider runtime state), rabbitmq (iam.* broker — production refuses
+  the memory driver). The IdP reads its
   full configuration from `apps/idp-api/.env` via `env_file` — the only env
   file. SQL Server is the durable store (docs/06) — no Postgres service, by
   design.
