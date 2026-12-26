@@ -16,6 +16,11 @@ const adapter = new PrismaMssql(
 const prisma = new PrismaClient({ adapter });
 
 async function seedDemoUsers() {
+  const adminPassword = process.env.IDP_ADMIN_PASSWORD;
+  if (!adminPassword) {
+    throw new Error('IDP_ADMIN_PASSWORD must be set to seed the admin user');
+  }
+
   // Upsert-only: an admin's later edits (password reset, status) are never
   // clobbered by a re-seed.
   await prisma.user.upsert({
@@ -24,25 +29,13 @@ async function seedDemoUsers() {
     create: {
       source: 'local',
       username: 'admin',
-      displayName: 'Seed Admin',
+      displayName: 'Super Admin',
       status: 'active',
-      localCredential: { create: { passwordHash: await hashSeedPassword('admin-password-123') } },
+      localCredential: { create: { passwordHash: await hashSeedPassword(adminPassword) } },
     },
   });
-  await prisma.user.upsert({
-    where: { username: 'jdoe' },
-    update: {},
-    create: {
-      source: 'ad',
-      externalId: 'S-1-5-21-3623811015-3361044348-30300820-1013',
-      username: 'jdoe',
-      email: 'jdoe@corp.local',
-      displayName: 'Jane Doe (dev AD)',
-      status: 'active',
-      adEnabled: true,
-    },
-  });
-  console.log('✅ demo users: admin (local), jdoe (ad)');
+
+  console.log('✅ demo users: admin (local)');
 }
 
 async function main() {

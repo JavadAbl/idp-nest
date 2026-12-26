@@ -47,14 +47,14 @@ services:
       APP_PORT: "3000"
       OIDC_JWKS_PATH: /app/jwks/jwks.json
       REDIS_URL: redis://redis:6379
-      BROKER_URL: amqp://guest:guest@rabbitmq:5672
+      BROKER_URL: amqp://admin:xs%40gh46%23%40fg%23cs@rabbitmq:5672
     volumes:
       - idp-jwks:/app/jwks
     depends_on:
       - redis
       - rabbitmq
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://localhost:3000/api/health"]
+      test: [ "CMD", "wget", "-qO-", "http://localhost:3000/api/health" ]
       interval: 15s
       timeout: 5s
       retries: 5
@@ -74,11 +74,11 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes"]
+    command: [ "redis-server", "--appendonly", "yes" ]
     volumes:
       - redis-data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: [ "CMD", "redis-cli", "ping" ]
       interval: 10s
       timeout: 3s
       retries: 5
@@ -88,12 +88,14 @@ services:
     restart: unless-stopped
     environment:
       # Must match the credentials embedded in the idp BROKER_URL above.
-      RABBITMQ_DEFAULT_USER: guest
-      RABBITMQ_DEFAULT_PASS: guest
+      RABBITMQ_DEFAULT_USER: admin
+      RABBITMQ_DEFAULT_PASS: xs@gh46#@fg#cs
+    ports:
+      - "15672:15672" # Management UI (http://localhost:15672)
     volumes:
       - rabbitmq-data:/var/lib/rabbitmq
     healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      test: [ "CMD", "rabbitmq-diagnostics", "-q", "ping" ]
       interval: 15s
       timeout: 10s
       retries: 5
