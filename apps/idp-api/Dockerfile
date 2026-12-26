@@ -14,7 +14,7 @@ COPY apps/idp-api/package.json ./apps/idp-api/package.json
 COPY apps/admin-web/package.json ./apps/admin-web/package.json
 # allowScripts is honored by npm when copying the package.json,
 # so native deps (argon2, prisma engines) build correctly
-RUN npm ci
+RUN npm i
 
 COPY . .
 

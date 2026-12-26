@@ -8,12 +8,12 @@ WORKDIR /app
 
 # Root manifest + lockfile first (workspace resolution needs both), then a
 # minimal workspace set: the root package.json plus only admin-web.
-COPY package.json package-lock.json ./
+COPY package.json .npmrc ./
 RUN mkdir -p libs apps
 COPY apps/admin-web/package.json ./apps/admin-web/
 
 # Workspace-aware install of just admin-web's dependency tree.
-RUN npm ci --workspace apps/admin-web --include-workspace-root
+RUN npm i
 
 COPY apps/admin-web ./apps/admin-web
 
