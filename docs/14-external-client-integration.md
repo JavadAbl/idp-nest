@@ -338,7 +338,13 @@ after the session is gone fails regardless of the refresh token's own expiry.
   end-session.
 - The provider shows a confirmation page and then needs `POST
   /oidc/session/end/confirm` with its `xsrf` token, so do not try to call this
-  with an API client — the redirect chain expects a browser.
+  with an API client — the redirect chain expects a browser. The IdP admin
+  console's **Logout** setting picks the page: `all-apps` (default —
+  unconditional sign-out; with a valid `id_token_hint` the page auto-submits,
+  so the user only sees a brief "please wait" hop) or `choice` ("sign out of
+  everything" or "stay signed in", where staying drops only your grant and
+  keeps the IdP session). Send `id_token_hint` on logout so the `all-apps`
+  flow can skip the click.
 - **Revoking a single token** is not available: the RFC 7009 revocation
   endpoint is disabled on this IdP. If you need "this user is signed out,"
   that is end-session (self-service) or an admin action in the IdP console.

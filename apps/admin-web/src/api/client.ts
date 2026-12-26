@@ -337,6 +337,20 @@ export interface TokenSettingsView {
   updatedBy: string | null;
 }
 
+/** Logout flow (GET/PUT /logout/settings):
+ *  - 'choice'   — confirmation page offers "sign out of everything" and
+ *                 "stay signed in" (drops only the requesting client's grant)
+ *  - 'all-apps' — sign-out is unconditional; a valid id_token_hint skips the
+ *                 click and the user just sees a brief "please wait" hop */
+export type LogoutMode = 'choice' | 'all-apps';
+
+export interface LogoutSettingsView {
+  mode: LogoutMode;
+  source: 'env' | 'db';
+  updatedAt: string | null;
+  updatedBy: string | null;
+}
+
 // ── API surface — maps 1:1 to the IdP controllers ──
 
 export const api = {
@@ -459,6 +473,13 @@ export const api = {
   updateTokenSettings: (payload: { accessTtl?: number; refreshTtl?: number; sessionTtl?: number }) =>
     request<TokenSettingsView>('PUT', '/tokens/settings', payload),
   resetTokenSettings: () => request<void>('POST', '/tokens/settings/reset'),
+
+  // logout flow (idp.admin — full-admin token, like token settings) —
+  // runtime-editable RP-initiated logout behaviour; applies to the next
+  // /oidc/session/end render without a restart
+  logoutSettings: () => request<LogoutSettingsView>('GET', '/logout/settings'),
+  updateLogoutSettings: (payload: { mode: LogoutMode }) =>
+    request<LogoutSettingsView>('PUT', '/logout/settings', payload),
 };
 
 /** The IdP's claim-key grammar: 2–3 dot-separated lowercase segments. */

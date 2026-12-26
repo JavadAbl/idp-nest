@@ -13,7 +13,8 @@ export type SecurityEventType =
   | 'ad_sync_completed'
   | 'ad_sync_failed'
   | 'token_settings_updated'
-  | 'token_settings_reset';
+  | 'token_settings_reset'
+  | 'logout_settings_updated';
 
 export interface RecordSecurityEventInput {
   type: SecurityEventType;

@@ -14,6 +14,7 @@ import { SessionsPage } from './pages/Sessions.js';
 import { CatalogPage } from './pages/catalog/Catalog.js';
 import { SecurityPage } from './pages/Security.js';
 import { TokensPage } from './pages/Tokens.js';
+import { LogoutPage } from './pages/Logout.js';
 import { Sidebar } from './components/Sidebar.js';
 import { ThemeToggle } from './components/ThemeToggle.js';
 import { Menu as MenuIcon } from 'lucide-react';
@@ -140,6 +141,7 @@ function Console({ sub, claims, logout }: { sub: string; claims: string[]; logou
           <Route path="/catalog" element={<CatalogPage />} />
           <Route path="/security" element={<SecurityPage />} />
           <Route path="/tokens" element={<TokensPage />} />
+          <Route path="/logout" element={<LogoutPage />} />
           {/* Unknown routes land on the dashboard, not a user table. */}
           <Route path="*" element={<DashboardPage has={has} />} />
         </Routes>

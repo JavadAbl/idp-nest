@@ -10,6 +10,7 @@ import {
   ListTree,
   ShieldAlert,
   Fingerprint,
+  LogOut,
 } from 'lucide-react';
 import { List, ListItem, ListItemButton, ListItemIcon, ListItemText } from '@mui/material';
 
@@ -51,6 +52,7 @@ const GROUPS: NavGroup[] = [
     items: [
       { to: '/security', label: 'Security audit', icon: ShieldAlert },
       { to: '/tokens', label: 'Tokens', icon: Fingerprint },
+      { to: '/logout', label: 'Logout', icon: LogOut },
     ],
   },
 ];

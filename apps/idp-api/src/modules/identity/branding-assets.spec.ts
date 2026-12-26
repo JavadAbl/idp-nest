@@ -11,6 +11,7 @@ describe('branding asset registry', () => {
     expect(existsSync(join(BRANDING_ASSET_DIR, 'atie-logo.png'))).toBe(true);
     expect(existsSync(join(BRANDING_ASSET_DIR, 'Vazirmatn-Regular.woff2'))).toBe(true);
     expect(existsSync(join(BRANDING_ASSET_DIR, 'login-page.js'))).toBe(true);
+    expect(existsSync(join(BRANDING_ASSET_DIR, 'logout-page.js'))).toBe(true);
   });
 
   it('derives a short content hash used as the cache-busting token', () => {
@@ -22,6 +23,7 @@ describe('branding asset registry', () => {
     expect(brandingUrl('vazirRegular')).toBe(`/branding/Vazirmatn-Regular.woff2?v=${BRANDING_ASSET_VERSION}`);
     expect(brandingUrl('vazirBold')).toBe(`/branding/Vazirmatn-Bold.woff2?v=${BRANDING_ASSET_VERSION}`);
     expect(brandingUrl('loginPageScript')).toBe(`/branding/login-page.js?v=${BRANDING_ASSET_VERSION}`);
+    expect(brandingUrl('logoutPageScript')).toBe(`/branding/logout-page.js?v=${BRANDING_ASSET_VERSION}`);
   });
 
   it('keeps the public route aligned with the route the controller serves', () => {

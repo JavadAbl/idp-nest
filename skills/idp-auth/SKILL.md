@@ -186,6 +186,21 @@ Ending the session kills every refresh family and triggers back-channel
 logout. `id_token_hint` is accepted instead of `client_id`, but must be a
 valid (unexpired) id_token.
 
+The IdP admin console's **Logout** section selects how the confirmation page
+behaves for every client (takes effect on the next render, no restart):
+
+- **`all-apps`** (default) — sign-out is unconditional: one action, and when
+  the request carries a valid `id_token_hint` the page auto-submits so the
+  user only sees a brief "please wait" hop. A request with only `client_id`
+  shows a single sign-out button (never auto-submits — that would be logout
+  CSRF).
+- **`choice`** — standard confirmation with "sign out of everything" and
+  "stay signed in". The stay branch drops only the requesting client's grant
+  (its refresh family); the IdP session and other clients stay signed in.
+
+Sending `id_token_hint` on logout is therefore recommended: it lets the IdP
+verify the requester and skip the interstitial in `all-apps` mode.
+
 Logout route handler (Next.js route handler shown; the redirect is the important part):
 ```ts
 const res = NextResponse.redirect(endSessionUrl(cfg), 303);  // 303, not 307

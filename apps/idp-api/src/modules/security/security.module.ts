@@ -9,8 +9,10 @@ import { BackchannelLogoutService } from './services/backchannel-logout.service.
 import { AlertDispatcherService } from './services/alert-dispatcher.service.js';
 import { SharedDenyListService } from './services/shared-deny-list.service.js';
 import { TokenSettingsService } from './services/token-settings.service.js';
+import { LogoutSettingsService } from './services/logout-settings.service.js';
 import { SecurityController } from './controllers/security.controller.js';
 import { TokenSettingsController } from './controllers/token-settings.controller.js';
+import { LogoutSettingsController } from './controllers/logout-settings.controller.js';
 
 /**
  * Security module (docs/09 Phase 4): login throttling, the security audit
@@ -22,7 +24,7 @@ import { TokenSettingsController } from './controllers/token-settings.controller
  */
 @Global()
 @Module({
-  controllers: [SecurityController, TokenSettingsController],
+  controllers: [SecurityController, TokenSettingsController, LogoutSettingsController],
   providers: [
     AlertDispatcherService,
     SecurityEventService,
@@ -39,7 +41,8 @@ import { TokenSettingsController } from './controllers/token-settings.controller
     },
     LoginThrottleService,
     TokenSettingsService,
+    LogoutSettingsService,
   ],
-  exports: [SecurityEventService, LoginThrottleService, GroupClaimService, BackchannelLogoutService, SharedDenyListService, TokenSettingsService],
+  exports: [SecurityEventService, LoginThrottleService, GroupClaimService, BackchannelLogoutService, SharedDenyListService, TokenSettingsService, LogoutSettingsService],
 })
 export class SecurityModule {}

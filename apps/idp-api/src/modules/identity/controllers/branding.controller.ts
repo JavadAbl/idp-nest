@@ -69,4 +69,10 @@ export class BrandingController {
   loginPageScript(@Res({ passthrough: true }) res: Response): Promise<StreamableFile> {
     return this.asset('loginPageScript', res);
   }
+
+  /** Progressive enhancement for the all-apps logout page (auto-submit). */
+  @Get('logout-page.js')
+  logoutPageScript(@Res({ passthrough: true }) res: Response): Promise<StreamableFile> {
+    return this.asset('logoutPageScript', res);
+  }
 }

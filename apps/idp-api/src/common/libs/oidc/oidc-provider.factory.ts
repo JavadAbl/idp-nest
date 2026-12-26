@@ -27,6 +27,9 @@ export interface ProviderDeps {
    *  Optional only so non-DI callers (none today) keep compiling; the
    *  OidcModule always passes the real service. */
   tokenSettings?: Pick<TokenSettingsService, 'ttlFor'>;
+  /** Runtime-editable logout flow (admin console → Logout). Read live by
+   *  the provider's logoutSource hook; absent ⇒ 'all-apps' (the default). */
+  logoutSettings?: { get: () => Promise<{ mode: 'choice' | 'all-apps' }> };
 }
 
 /** OIDC protocol scopes the provider itself manages (discovery,
@@ -57,7 +60,7 @@ async function assignedScopeNames(prisma: PrismaProvider, clientId: string): Pro
  * - Clients come from Prisma (OidcClient table) via the adapter's Client model
  */
 export function createOidcProvider(deps: ProviderDeps): Provider {
-  const { config, prisma, claimsService, usersService, tokenSettings } = deps;
+  const { config, prisma, claimsService, usersService, tokenSettings, logoutSettings } = deps;
 
   const jwks = JSON.parse(fs.readFileSync(config.jwksPath, 'utf-8'));
 
@@ -198,11 +201,22 @@ export function createOidcProvider(deps: ProviderDeps): Provider {
       rpInitiatedLogout: {
         enabled: true,
         logoutSource: async (ctx, formHtml) => {
+          // Live admin-console setting (5s cache): 'all-apps' (the default)
+          // removes the stay-signed-in branch and auto-submits when the
+          // request carried a valid id_token_hint (the branch that can safely
+          // skip the click — without one, a bare GET with client_id must
+          // still wait for user confirmation); 'choice' shows the standard
+          // yes/no confirmation.
+          const mode = logoutSettings ? (await logoutSettings.get()).mode : 'all-apps';
+          const hasIdTokenHint =
+            typeof ctx.oidc.params?.id_token_hint === 'string' && ctx.oidc.params.id_token_hint.length > 0;
           ctx.type = 'html';
           ctx.body = renderLogoutConfirmPage({
             host: ctx.host,
             clientName: ctx.oidc.client?.clientName ?? ctx.oidc.client?.clientId ?? null,
             formHtml,
+            mode,
+            autoSubmit: mode === 'all-apps' && hasIdTokenHint,
           });
         },
         // The provider lands BOTH confirm buttons on this route; the STAY

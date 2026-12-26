@@ -18,7 +18,10 @@
  *   xsrf value out of our page and posts it back to /session/end/confirm.
  * - The two buttons submit that form: "yes" carries name="logout"
  *   value="yes" (full IdP sign-out), the other submits without it
- *   (stay signed in — only that client's grant is dropped).
+ *   (stay signed in — only that client's grant is dropped). The stay
+ *   button only exists in the 'choice' logout mode; the default 'all-apps'
+ *   mode renders a single unconditional action (auto-submitted when a
+ *   valid id_token_hint is present).
  * - postLogoutSuccessSource(ctx): rendered only when no
  *   post_logout_redirect_uri was registered/approved; a farewell panel
  *   on the same scene. With a registered post-logout URI the user is
@@ -422,20 +425,57 @@ function renderShell(opts: {
  * The sign-out confirmation dialog (logoutSource). `formHtml` is the
  * provider's xsrf form — embedded verbatim; the buttons submit it via
  * form="op.logoutForm".
+ *
+ * Two layouts, selected by the admin console's `logout.mode` setting:
+ * - 'all-apps' (default) — sign-out is unconditional, so the dialog offers
+ *   only "yes". When the request carried a valid id_token_hint (autoSubmit),
+ *   the same-origin logout-page.js auto-submits the form and the user only
+ *   sees a brief "please wait" panel. Without id_token_hint (logout CSRF
+ *   risk) the single button is shown and waits for a click.
+ * - 'choice' — both buttons: "yes" (logout=yes, full sign-out) and "no"
+ *   (stay signed in; the provider drops only this client's grant). This is
+ *   oidc-provider's standard RP-initiated logout confirmation.
  */
 export function renderLogoutConfirmPage(opts: {
   host: string;
   clientName: string | null;
   formHtml: string;
+  mode?: 'choice' | 'all-apps';
+  autoSubmit?: boolean;
 }): string {
-  const { host, clientName, formHtml } = opts;
+  const { host, clientName, formHtml, mode = 'all-apps', autoSubmit = false } = opts;
   const label = 'خروج';
   const heading = 'خروج از حساب کاربری';
   const fromLine = clientName
     ? `برای پایان نشست خود در <span class="client-name">${esc(clientName)}</span>، دکمهٔ زیر را بزنید.`
     : 'برای پایان نشست خود، دکمهٔ زیر را بزنید.';
+  const allApps = mode === 'all-apps';
   const aside =
     'با تأیید خروج، نه فقط از این سامانه بلکه از همهٔ سامانه‌هایی که با همین حساب وارد شده‌اید خارج می‌شوید.';
+  const autoScript = allApps && autoSubmit
+    ? `<script src="${brandingUrl('logoutPageScript')}" defer></script>`
+    : '';
+  const panelText = allApps
+    ? (autoSubmit
+        ? 'لطفاً صبر کنید — در حال خروج از همهٔ سامانه‌ها…'
+        : clientName
+          ? `برای خروج از همهٔ سامانه‌ها (از جمله <span class="client-name">${esc(clientName)}</span>)، دکمهٔ زیر را بزنید.`
+          : 'برای خروج از همهٔ سامانه‌ها، دکمهٔ زیر را بزنید.')
+    : fromLine;
+  const actions = allApps
+    ? `<div class="actions">
+          <button class="btn btn-yes" type="submit" form="op.logoutForm" name="logout" value="yes">
+            خروج از همهٔ سامانه‌ها
+          </button>
+        </div>`
+    : `<div class="actions">
+          <button class="btn btn-yes" type="submit" form="op.logoutForm" name="logout" value="yes">
+            بله، خارج شوید
+          </button>
+          <button class="btn btn-no" type="submit" form="op.logoutForm">
+            خیر، وارد بمانید
+          </button>
+        </div>`;
 
   const body = `<main class="band">
     <div class="vault-stage" aria-hidden="true">
@@ -460,24 +500,18 @@ export function renderLogoutConfirmPage(opts: {
       <h2 class="headline">${esc(heading)}</h2>
 
       <div class="panel">
-        <p>${fromLine}</p>
-        <p>آیا می‌خواهید از <span class="client-name">${esc(host)}</span> خارج شوید؟</p>
+        <p>${panelText}</p>
+        ${autoSubmit ? '' : `<p>آیا می‌خواهید از <span class="client-name">${esc(host)}</span> خارج شوید؟</p>`}
         ${formHtml}
-        <div class="actions">
-          <button class="btn btn-yes" type="submit" form="op.logoutForm" name="logout" value="yes">
-            بله، خارج شوید
-          </button>
-          <button class="btn btn-no" type="submit" form="op.logoutForm">
-            خیر، وارد بمانید
-          </button>
-        </div>
+        ${actions}
       </div>
 
       <p class="aside">${esc(aside)}</p>
     </section>
   </main>
 
-  <p class="foot">سامانه احراز هویت متمرکز سازمان — آتیه‌سازان امید نسل امروز</p>`;
+  <p class="foot">سامانه احراز هویت متمرکز سازمان — آتیه‌سازان امید نسل امروز</p>
+  ${autoScript}`;
 
   return renderShell({ title: 'خروج', body });
 }

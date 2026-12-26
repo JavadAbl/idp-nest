@@ -43,6 +43,7 @@ export function mountIdpRoutes(app: INestApplication): void {
       'branding/Vazirmatn-Regular.woff2',
       'branding/Vazirmatn-Bold.woff2',
       'branding/login-page.js',
+      'branding/logout-page.js',
     ],
   });
 }

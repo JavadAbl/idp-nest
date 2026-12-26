@@ -25,7 +25,7 @@ describe('logout confirm page (logoutSource view)', () => {
   });
 
   it('submits the embedded form with logout=yes for the confirm button', () => {
-    const html = renderLogoutConfirmPage({ host: HOST, clientName: null, formHtml: FORM_HTML });
+    const html = renderLogoutConfirmPage({ host: HOST, clientName: null, formHtml: FORM_HTML, mode: 'choice' });
     // both buttons reference the provider form; "yes" carries the logout pair
     expect(html).toMatch(/form="op\.logoutForm"/g);
     expect(html.match(/form="op\.logoutForm"/g)).toHaveLength(2);
@@ -71,6 +71,61 @@ describe('logout confirm page (logoutSource view)', () => {
     });
     expect(html).not.toContain('<script>alert(1)</script>');
     expect(html).toContain('&lt;script&gt;');
+  });
+
+  it('defaults to all-apps mode: single unconditional button, no stay option, no script without id_token_hint', () => {
+    const html = renderLogoutConfirmPage({ host: HOST, clientName: null, formHtml: FORM_HTML });
+    expect(html).toMatch(/class="btn btn-yes"[^>]*name="logout" value="yes"/);
+    expect(html).not.toMatch(/class="btn btn-no"/);
+    expect(html).not.toContain('خیر، وارد بمانید');
+    expect(html).not.toContain('logout-page.js');
+  });
+
+  it('choice mode: both buttons, no auto-submit script', () => {
+    const html = renderLogoutConfirmPage({ host: HOST, clientName: null, formHtml: FORM_HTML, mode: 'choice' });
+    expect(html).toMatch(/class="btn btn-yes"[^>]*name="logout" value="yes"/);
+    expect(html).toMatch(/class="btn btn-no"/);
+    expect(html).not.toContain('logout-page.js');
+  });
+
+  it('all-apps mode: single unconditional button and no stay option', () => {
+    const html = renderLogoutConfirmPage({
+      host: HOST,
+      clientName: null,
+      formHtml: FORM_HTML,
+      mode: 'all-apps',
+    });
+    expect(html).toMatch(/name="logout" value="yes"/);
+    expect(html).not.toMatch(/class="btn btn-no"/);
+    expect(html).not.toContain('خیر، وارد بمانید');
+    expect(html).not.toContain('logout-page.js');
+  });
+
+  it('all-apps + autoSubmit: loads the same-origin auto-submit script', () => {
+    const html = renderLogoutConfirmPage({
+      host: HOST,
+      clientName: null,
+      formHtml: FORM_HTML,
+      mode: 'all-apps',
+      autoSubmit: true,
+    });
+    // same-origin only, and versioned like every /branding URL
+    expect(html).toMatch(/<script src="\/branding\/logout-page\.js\?v=[0-9a-f]{8}" defer><\/script>/);
+    // still one button for the no-JS fallback
+    expect(html).toMatch(/name="logout" value="yes"/);
+    expect(html).not.toMatch(/class="btn btn-no"/);
+  });
+
+  it('autoSubmit is ignored in choice mode', () => {
+    const html = renderLogoutConfirmPage({
+      host: HOST,
+      clientName: null,
+      formHtml: FORM_HTML,
+      mode: 'choice',
+      autoSubmit: true,
+    });
+    expect(html).not.toContain('logout-page.js');
+    expect(html).toMatch(/class="btn btn-no"/);
   });
 });
 

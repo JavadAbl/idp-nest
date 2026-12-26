@@ -53,6 +53,11 @@ export const BRANDING_ASSETS = {
   // the Web Animations API. Same-origin, so helmet's default script-src
   // 'self' allows it; inline scripts stay forbidden.
   loginPageScript: { route: 'login-page.js', file: 'login-page.js', contentType: 'text/javascript' },
+  // Progressive enhancement for the all-apps logout page: auto-submits the
+  // provider's xsrf form with logout=yes so the user only sees a brief
+  // "please wait" hop. Only linked when the request carried a valid
+  // id_token_hint (logout CSRF protection).
+  logoutPageScript: { route: 'logout-page.js', file: 'logout-page.js', contentType: 'text/javascript' },
 } as const;
 
 export type BrandingAssetKey = keyof typeof BRANDING_ASSETS;

@@ -8,6 +8,7 @@ import { ClaimsServiceContract } from '#modules/claims/contracts/claims-service.
 import { UserModule } from '#modules/user/user.module.js';
 import { UsersServiceContract } from '#modules/user/contracts/user-service.contract.js';
 import { TokenSettingsService } from '#modules/security/services/token-settings.service.js';
+import { LogoutSettingsService } from '#modules/security/services/logout-settings.service.js';
 import { createOidcProvider } from './oidc-provider.factory.js';
 import type { RedisLike } from '#common/infrastructure/redis/redis.contract.js';
 import { IAM_REDIS } from '#common/infrastructure/redis/redis.contract.js';
@@ -36,6 +37,7 @@ export const OIDC_PROVIDER = 'OIDC_PROVIDER';
         usersService: UsersServiceContract,
         redis: RedisLike,
         tokenSettings: TokenSettingsService,
+        logoutSettings: LogoutSettingsService,
       ) =>
         createOidcProvider({
           config: configService.getOrThrow<OidcConfigs>('oidc'),
@@ -47,8 +49,10 @@ export const OIDC_PROVIDER = 'OIDC_PROVIDER';
           // Live token lifetimes: ttl entries become functions reading this
           // per issuance, so console edits apply without a provider rebuild.
           tokenSettings,
+          // Live logout flow: the logoutSource hook reads this per render.
+          logoutSettings,
         }),
-      inject: [ConfigService, PrismaProvider, ClaimsServiceContract, UsersServiceContract, IAM_REDIS, TokenSettingsService],
+      inject: [ConfigService, PrismaProvider, ClaimsServiceContract, UsersServiceContract, IAM_REDIS, TokenSettingsService, LogoutSettingsService],
     },
   ],
   exports: [OIDC_PROVIDER],
