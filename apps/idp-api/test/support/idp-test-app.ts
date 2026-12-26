@@ -5,6 +5,8 @@ import RedisMock from 'ioredis-mock';
 import { AppModule } from '../../src/app.module.js';
 import type { RedisLike } from '#common/infrastructure/redis/redis.contract.js';
 import { IAM_REDIS } from '#common/infrastructure/redis/redis.contract.js';
+import { MemoryBrokerDriver } from '#common/infrastructure/broker/memory-broker.driver.js';
+import { BrokerDriverToken } from '#common/infrastructure/broker/broker.driver.js';
 import { OIDC_PROVIDER } from '#common/libs/oidc/oidc.module.js';
 import { mountOidcProvider } from '#common/libs/oidc/mount-oidc-provider.js';
 import { OidcUserinfoService } from '#modules/identity/services/oidc-userinfo.service.js';
@@ -23,6 +25,18 @@ import { mountSwagger } from '#common/docs/mount-swagger.js';
  */
 export function withTestRedis(builder: TestingModuleBuilder): TestingModuleBuilder {
   return builder.overrideProvider(IAM_REDIS).useValue(new RedisMock() as unknown as RedisLike);
+}
+
+/**
+ * The suites' broker is the in-memory driver, not RabbitMQ. A developer's
+ * .env may set BROKER_URL (compose.dev.yml runs a real RabbitMQ), which would
+ * make the app pick AmqpBrokerDriver and leave test seams such as
+ * MemoryBrokerDriver.inject unavailable. Same idea as withTestRedis: the real
+ * pipeline (signing, verification, consumers) runs in-process, only the
+ * transport is local.
+ */
+export function withTestBroker(builder: TestingModuleBuilder): TestingModuleBuilder {
+  return builder.overrideProvider(BrokerDriverToken).useValue(new MemoryBrokerDriver());
 }
 
 /**
@@ -56,7 +70,7 @@ export function mountIdpRoutes(app: INestApplication): void {
 export async function createIdpTestApp(
   extra?: (builder: TestingModuleBuilder) => TestingModuleBuilder,
 ): Promise<INestApplication> {
-  const builder = withTestRedis(Test.createTestingModule({ imports: [AppModule] }));
+  const builder = withTestBroker(withTestRedis(Test.createTestingModule({ imports: [AppModule] })));
   const moduleFixture = await (extra ? extra(builder) : builder).compile();
 
   const app = moduleFixture.createNestApplication();

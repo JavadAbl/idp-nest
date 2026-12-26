@@ -3,7 +3,7 @@ import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { App } from 'supertest/types';
 import { AppModule } from '../src/app.module.js';
-import { withTestRedis } from './support/idp-test-app.js';
+import { withTestBroker, withTestRedis } from './support/idp-test-app.js';
 import { ensureFixtureNamespaces } from './support/fixture-namespaces.js';
 import { ensureFixtureCatalog } from './support/fixture-catalog.js';
 import { ensureFixtureClients, SALES_CLIENT } from './support/fixture-clients.js';
@@ -33,10 +33,12 @@ describe('IdP (e2e)', () => {
   let adminId: string;
 
   beforeAll(async () => {
-    const moduleFixture: TestingModule = await withTestRedis(
-      Test.createTestingModule({
-        imports: [AppModule],
-      }),
+    const moduleFixture: TestingModule = await withTestBroker(
+      withTestRedis(
+        Test.createTestingModule({
+          imports: [AppModule],
+        }),
+      ),
     ).compile();
 
     app = moduleFixture.createNestApplication();
