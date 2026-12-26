@@ -41,7 +41,7 @@ Follow this layout. Do not invent alternate homes for these concerns.
 - Add new settings under `src/common/config/configs/<name>.config.ts` with `registerAs`, Joi validation schema, and exported config type.
 - Register the loader + schema in `AppModule` `ConfigModule.forRoot` and extend `Configs` in `config.type.ts`.
 - Dev env lives in `apps/idp-api/.env`; the app reads it from its own cwd, so
-  package-local paths (`dev.db`, `jwks.json`, `logs/`) stay relative.
+  package-local paths (`logs/`) stay relative.
 
 ## Libs vs infrastructure
 

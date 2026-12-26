@@ -112,7 +112,7 @@ client services on the SDK (Phase 3 exit demo).
 npm install
 cp apps/idp-api/.env.example apps/idp-api/.env   # IDENTITY_DEV_MODE=true → fixture AD user jdoe
 cd apps/idp-api
-node scripts/generate-jwks.mjs                   # writes jwks.json (git-ignored)
+node scripts/generate-jwks.mjs                    # writes OIDC_JWKS into .env
 npx prisma db push --accept-data-loss            # applies schema to SQL Server
 npx tsx prisma/seed.ts                           # dev users (admin/admin, jdoe)
 cd ../..
@@ -146,7 +146,7 @@ Admin API: `http://localhost:3000/api` (Swagger UI in dev). Discovery: `http://l
 7. The provider is a **Koa app** in v9; mounting into Express goes through `provider.callback()` (a Node req/res handler) with the `/oidc` prefix stripped from `req.url` before it (see `main.ts`).
 8. **`offline_access` needs `prompt=consent`, and `prompt=consent` needs a registered consent prompt** — removing the consent prompt from the interaction policy silently disables refresh tokens. Keep a zero-checks consent prompt and resolve it via the `consent: { grantId }` interaction result (see factory + `finishLogin`).
 9. **Nest DI cannot resolve TypeScript interfaces** — `constructor(private driver: BrokerDriver)` compiles but fails at runtime with `Nest can't resolve dependencies of the BrokerService (…, ?)`. Always `@Inject(Token)` when the parameter type is an interface.
-10. **The provider's keystore is a true private field** (`#int`) in oidc-provider v9 — no external accessor. Read `jwks.json` from disk instead (strip `d` for public-only use, as `AdminGuard` does).
+10. **The provider's keystore is a true private field** (`#int`) in oidc-provider v9 — no external accessor. Read the `OIDC_JWKS` environment keyset instead (strip `d` for public-only use, as `AdminGuard` does).
 11. **Provider→registry wiring needs a post-DI hook** (`registerSessionRegistryHook` called from `SessionModule.onModuleInit`), because OidcModule's factory injects Claims/Users contracts and importing SessionModule there would create a DI cycle.
 12. **amqplib 2.x renamed `Connection` → `ChannelModel`** — `connect()` resolves a model (EventEmitter) with `createChannel()`/`close()`; old `Connection`-typed code does not compile against `@types/amqplib@0.10.8` for v2. The SDK and IdP drivers both use `ChannelModel`.
 13. **Express 5 moved the router** from `app._router` to `app.router` — the SDK's catalog scanner reads `expressApp.router?.stack ?? expressApp?._router?.stack` to work on both.
@@ -417,9 +417,9 @@ v1 "Definition of Done" deployment side (docs/09) is packaged. See
 - **GET /api/health** — liveness probe for the compose healthcheck;
   deliberately no DB/broker round-trips (those services have their own
   healthchecks).
-- **JWKS bootstrap** — docker-entrypoint generates the ES256 keyset on
-  a fresh idp-jwks volume and leaves an existing (mid-rotation) one
-  untouched; `scripts/` is now copied into the runtime image for it.
+- **JWKS configuration** — the ES256 keyset lives in the `OIDC_JWKS`
+  environment variable (single-line JWKS JSON), validated at boot; no key file
+  or compose volume is mounted.
 - **Issuer fallback fix** — the SPA's OIDC issuer default was
   `origin.replace(/:\d+$|:3000/)` which produced
   `https://sso.corp.local:3000` behind the edge. Now same-origin by

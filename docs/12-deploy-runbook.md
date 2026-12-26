@@ -47,24 +47,27 @@ mkdir -p deploy/certs
 
 ## 3. First boot
 
+The database schema and bootstrap data are applied **outside** the container
+(production SQL Server is managed externally — the image has no entrypoint and
+never runs `prisma db push`):
+
 ```bash
+npm run db:push        # schema (run where DATABASE_URL/schema access is available)
+npm run db:seed        # admin + clients + catalog
 docker compose up -d --build
-docker compose exec idp npx prisma db seed     # admin + clients + catalog
 docker compose logs -f idp                     # wait for "Nest application successfully started"
 ```
 
-The IdP container's entrypoint runs `prisma db push` before starting, so
-the schema is applied idempotently on every boot — no manual migration
-step exists to forget.
-
-The JWKS signing keyset is generated on first boot into the `idp-jwks`
-volume if absent. For staging, generate it explicitly so you control when
-it was born (rotation bookkeeping, docs/11):
+Supply the signing keyset in `apps/idp-api/.env` as `OIDC_JWKS` (single-line
+JWKS JSON including the private `d`), copied from the deployment secret store.
+For staging, generate a key directly into `apps/idp-api/.env`:
 
 ```bash
-docker compose exec idp node scripts/generate-jwks.mjs /app/jwks/jwks.json
-docker compose restart idp
+cd apps/idp-api
+node scripts/generate-jwks.mjs                 # writes OIDC_JWKS into .env
 ```
+
+The keyset is read from the environment at boot; no file or volume is mounted.
 
 ## 4. Verify (the Definition-of-Done checklist)
 
@@ -100,6 +103,7 @@ Run through this in order — each step proves one docs/09 exit criterion:
 | Secret | How |
 | --- | --- |
 | `OIDC_COOKIE_KEYS` | prepend new key, keep old as fallback, remove old next deploy |
+| `OIDC_JWKS` | rotate via [11-jwks-rotation-runbook.md](./11-jwks-rotation-runbook.md); update the secret/env value and restart all replicas |
 | `IDP_ADMIN_USERNAME` / `IDP_ADMIN_PASSWORD` | the env-admin identity (no DB row) — restart the IdP after changing |
 | `BROKER_IDP_KEY` | coordinate with every service's SDK config (docs/04 rule 2) — bump and deploy together |
 | TLS cert | drop new files in `deploy/certs`, `docker compose restart edge` |
@@ -107,15 +111,17 @@ Run through this in order — each step proves one docs/09 exit criterion:
 ### JWKS rotation
 
 Follow [11-jwks-rotation-runbook.md](./11-jwks-rotation-runbook.md) —
-`scripts/rotate-jwks.mjs` enforces the overlap window; the guards refuse
-double-overlap and zero-key states by design.
+`apps/idp-api/scripts/rotate-jwks.mjs` enforces the overlap window and prints
+the updated `OIDC_JWKS` value; the guards refuse double-overlap and zero-key
+states by design.
 
 ### Backups
 
 - SQL Server database — that is the whole durable state. Back it up with the
   SQL Server tooling (`BACKUP DATABASE`) before maintenance.
-- `idp-jwks` volume — losing it invalidates every outstanding token
-  (acceptable disaster mode: all users re-login).
+- There is no JWKS volume: the keyset lives in the deployment environment
+  (secret store). Losing it invalidates every outstanding token (acceptable
+  disaster mode: all users re-login).
 
 ### Logs
 
@@ -140,10 +146,10 @@ drops tables), so an older image against a newer schema is safe.
   lock. Durable data sits in the shared SQL Server configured by
   `DATABASE_URL`, so every replica sees the same users/grants/sessions
   registry.
-- Replicas must share **`OIDC_COOKIE_KEYS` and the JWKS keyset** as well as
+- Replicas must share **`OIDC_COOKIE_KEYS` and `OIDC_JWKS`** as well as
   Redis: cookies signed by one replica must verify on another, and tokens
-  minted by one must verify against the keys of the other. Mount the same
-  `idp-jwks` volume into every replica.
+  minted by one must verify against the keys of the other. Give every replica
+  the same `OIDC_JWKS` environment value.
 - RabbitMQ is a single node; for staging durability use a
   durable quorum queue setup — the iam.* envelopes are signed, so a
   lost message is a missed sync, not a security hole.

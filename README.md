@@ -74,13 +74,13 @@ $ cp apps/idp-api/.env.example apps/idp-api/.env
 $ docker compose -f compose.dev.yml up -d     # Redis, RabbitMQ, Samba AD DC
 $ npm install
 $ npm run db:push && npm run prisma:generate && npm run db:seed
-$ node apps/idp-api/scripts/generate-jwks.mjs apps/idp-api/jwks.json
+$ cd apps/idp-api && node scripts/generate-jwks.mjs && cd ../..   # writes OIDC_JWKS into apps/idp-api/.env
 $ npm run dev -w @idp/idp-api          # IdP on :3000
 $ npm run dev -w admin-web             # console on :5173
 ```
 
-Dev config lives with the app package (`apps/idp-api/.env`) so the cwd-relative
-`jwks.json` and `logs/` resolve inside it. Durable data lives in SQL Server, configured
+Dev config lives with the app package (`apps/idp-api/.env`) so package-local
+paths (logs/) resolve inside it. Durable data lives in SQL Server, configured
 through `DATABASE_URL` in that file. The same `apps/idp-api/.env` is the only
 env file: `docker-compose.yml` loads it via `env_file` for the full stack,
 and `compose.dev.yml` boots infrastructure only for `npm run dev`.

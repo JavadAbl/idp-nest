@@ -72,7 +72,7 @@ Following the template's `registerAs` + Joi pattern, each with its validation sc
 | `ldap.config.ts` | `LDAP_URL`, `LDAP_BIND_DN`, `LDAP_BIND_PASSWORD` (service account for searches), `LDAP_USER_BASE`, `LDAP_UPN_DOMAIN`, `LDAP_CA_CERT` |
 | `redis.config.ts` | `REDIS_URL` |
 | `broker.config.ts` | `BROKER_URL`, `BROKER_EXCHANGE` (default `iam`) |
-| `oidc.config.ts` | `OIDC_ISSUER` (e.g. `https://sso.corp.local`), `OIDC_COOKIE_KEYS`, `OIDC_TTL_ACCESS`, `OIDC_TTL_REFRESH`, `OIDC_KEYS` (JWKS path) |
+| `oidc.config.ts` | `OIDC_ISSUER` (e.g. `https://sso.corp.local`), `OIDC_COOKIE_KEYS`, `OIDC_TTL_ACCESS`, `OIDC_TTL_REFRESH`, `OIDC_JWKS` (JWKS JSON) |
 
 `.env.example` gains the same keys with commented descriptions.
 

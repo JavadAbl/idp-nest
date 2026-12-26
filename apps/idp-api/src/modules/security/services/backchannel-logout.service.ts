@@ -1,11 +1,11 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import * as fs from 'node:fs';
 import { SignJWT, importJWK } from 'jose';
 import type { CryptoKey } from 'jose';
 import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.js';
 import { SecurityEventService } from './security-event.service.js';
 import { Configs } from '#common/config/config.type.js';
+import { OidcConfigs } from '#common/config/configs/oidc.config.js';
 
 /**
  * Back-channel logout (docs/05, docs/09 Phase 4): when a session dies, the
@@ -106,13 +106,10 @@ export class BackchannelLogoutService {
     return this.configService.getOrThrow<{ issuer: string }>('oidc').issuer;
   }
 
-  /** Load the first RSA signing key (private material) from the keystore. */
+  /** Load the first signing key (private material) from the env keystore. */
   private async getKey(): Promise<{ key: CryptoKey; kid: string }> {
     if (this.signingKey && this.keyKid) return { key: this.signingKey, kid: this.keyKid };
-    const path = this.configService.getOrThrow<{ jwksPath: string }>('oidc').jwksPath;
-    const jwks = JSON.parse(fs.readFileSync(path, 'utf-8')) as {
-      keys: Array<Record<string, unknown>>;
-    };
+    const jwks = this.configService.getOrThrow<OidcConfigs>('oidc').jwks;
     const candidate = jwks.keys.find((k) => k.kty === 'EC' && k.use === 'sig' && k.d);
     if (!candidate) throw new Error('no private EC signing key in keystore');
     const kid = String(candidate.kid ?? 'idp-key');

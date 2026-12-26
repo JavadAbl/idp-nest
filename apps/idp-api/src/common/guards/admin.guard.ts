@@ -10,10 +10,9 @@ import { Reflector } from '@nestjs/core';
 import { ConfigService } from '@nestjs/config';
 import type { Request } from 'express';
 import { createLocalJWKSet, jwtVerify } from 'jose';
-import * as fs from 'node:fs';
 import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.js';
 import { hasClaim } from '#common/utils/claims.js';
-import { OidcConfigs } from '#common/config/configs/oidc.config.js';
+import { OidcConfigs, publicJwks } from '#common/config/configs/oidc.config.js';
 import { Configs } from '#common/config/config.type.js';
 
 /**
@@ -35,7 +34,7 @@ export const ADMIN_CLAIMS = {
  * Admin API authorization (docs/04, docs/05 — the IdP applies to its own
  * admin surface the same pattern the Phase 3 SDK ships for services):
  *
- * 1. Bearer JWT signed by THIS IdP (jwks.json, public members only)
+ * 1. Bearer JWT signed by THIS IdP (OIDC_JWKS keystore, public members only)
  * 2. claims[] must cover the route's required claim via hasClaim() —
  *    dot-boundary prefix matching: 'idp.admin' covers every idp.admin.* route.
  * 3. sid must map to an ACTIVE registry session — the Session table acts
@@ -54,11 +53,8 @@ export class AdminGuard implements CanActivate {
     configService: ConfigService<Configs>,
   ) {
     const oidcConfig = configService.getOrThrow<OidcConfigs>('oidc');
-    const keyset = JSON.parse(fs.readFileSync(oidcConfig.jwksPath, 'utf-8')) as {
-      keys: Array<Record<string, unknown>>;
-    };
     // Public members only — `d` (EC private key) must never live in the guard.
-    this.jwks = createLocalJWKSet({ keys: keyset.keys.map(({ d: _d, ...pub }) => pub) });
+    this.jwks = createLocalJWKSet(publicJwks(oidcConfig.jwks));
     this.issuer = oidcConfig.issuer;
   }
 

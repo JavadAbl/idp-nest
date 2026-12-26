@@ -1,38 +1,55 @@
 #!/usr/bin/env node
 /**
- * JWKS rotation for the IdP signing keystore (docs/09 runbook, made
- * executable). Key rotation without downtime works by OVERLAP:
+ * JWKS rotation for the IdP signing keystore (docs/11 runbook, made
+ * executable). The keyset lives in the OIDC_JWKS environment variable, not on
+ * disk; the script reads the CURRENT keyset from the environment and prints
+ * the UPDATED single-line JSON so you can put it back into your secret store
+ * (or .env). Rotation without downtime works by OVERLAP:
  *
- *   1. `node scripts/rotate-jwks.mjs add`
+ *   1. `node --env-file=.env scripts/rotate-jwks.mjs add`
  *      → generates a NEW ES256 key, PREPENDS it (new tokens sign with it),
  *        keeps the old key in the set (old tokens still verify).
- *   2. Wait ≥ the longest token TTL (access tokens here: minutes; refresh
- *      tokens are rotated on use, so the old key only needs to outlive the
- *      ACCESS token TTL + clock skew).
- *   3. `node scripts/rotate-jwks.mjs prune`
- *      → drops every key except the newest (first in the set).
+ *   2. Update OIDC_JWKS in the deployment environment and restart every replica.
+ *   3. Wait ≥ the access-token TTL (+ clock skew).
+ *   4. `node --env-file=.env scripts/rotate-jwks.mjs prune`
+ *      → drops every key except the newest (first in the set), update the
+ *        environment and restart again.
  *
- * `node scripts/rotate-jwks.mjs verify` inspects the set without changes.
+ * `verify` inspects the current set without changes. `--env` wraps the updated
+ * JSON as a ready-to-paste `OIDC_JWKS='...'` .env line.
  * Safety rails: refuses to prune down to zero keys, refuses `add` when the
  * set already holds an overlap (you probably forgot to prune).
  */
-import * as fs from 'node:fs';
 import * as crypto from 'node:crypto';
 
-const KEYS_PATH = process.env.OIDC_JWKS_PATH ?? 'jwks.json';
+const raw = process.env.OIDC_JWKS;
+const envLine = process.argv.includes('--env');
+const [cmd] = process.argv.slice(2).filter((a) => !a.startsWith('--'));
+
+function fail(message) {
+  console.error(`✖ ${message}`);
+  process.exit(1);
+}
 
 function load() {
-  const jwks = JSON.parse(fs.readFileSync(KEYS_PATH, 'utf-8'));
+  if (!raw) {
+    fail('OIDC_JWKS is not set — run with `node --env-file=.env scripts/rotate-jwks.mjs <cmd>` or export OIDC_JWKS');
+  }
+  let jwks;
+  try {
+    jwks = JSON.parse(raw);
+  } catch (err) {
+    fail(`OIDC_JWKS is not valid JSON: ${err.message}`);
+  }
   if (!Array.isArray(jwks.keys) || jwks.keys.length === 0) {
-    console.error(`✖ ${KEYS_PATH} has no keys — refusing to touch it.`);
-    process.exit(1);
+    fail('OIDC_JWKS has no keys — refusing to touch it.');
   }
   return jwks;
 }
 
-function save(jwks) {
-  fs.writeFileSync(`${KEYS_PATH}.bak`, fs.readFileSync(KEYS_PATH)); // rollback copy
-  fs.writeFileSync(KEYS_PATH, JSON.stringify(jwks, null, 2) + '\n');
+function printUpdated(jwks) {
+  const json = JSON.stringify(jwks);
+  process.stdout.write(envLine ? `OIDC_JWKS='${json}'\n` : `${json}\n`);
 }
 
 function newSigningKey() {
@@ -41,40 +58,36 @@ function newSigningKey() {
   return { ...jwk, use: 'sig', alg: 'ES256', kid: crypto.randomUUID() };
 }
 
-const [cmd] = process.argv.slice(2);
-
 if (cmd === 'add') {
   const jwks = load();
   const signing = jwks.keys.filter((k) => k.use === 'sig');
   if (signing.length >= 2) {
-    console.error(`✖ an overlap is already in effect (${signing.length} signing keys) — run 'prune' first.`);
-    process.exit(1);
+    fail(`an overlap is already in effect (${signing.length} signing keys) — run 'prune' first.`);
   }
   const key = newSigningKey();
   // Prepend: the provider signs with the FIRST matching key; the old key
   // stays for verification until pruned.
   jwks.keys = [key, ...jwks.keys];
-  save(jwks);
-  console.log(`✔ added ${key.kid} (now signing). Old keys kept for verification.`);
-  console.log(`  backup: ${KEYS_PATH}.bak`);
-  console.log(`  next: wait ≥ access-token TTL, then 'node scripts/rotate-jwks.mjs prune'.`);
+  printUpdated(jwks);
+  console.error(`✔ added ${key.kid} (now signing). Old keys kept for verification.`);
+  console.error('  put the new OIDC_JWKS into the deployment environment and restart every IdP replica.');
+  console.error("  next: wait ≥ access-token TTL, then run 'prune'.");
 } else if (cmd === 'prune') {
   const jwks = load();
   const signing = jwks.keys.filter((k) => k.use === 'sig');
   if (signing.length < 2) {
-    console.error(`✖ nothing to prune (${signing.length} signing key(s)).`);
-    process.exit(1);
+    fail(`nothing to prune (${signing.length} signing key(s)).`);
   }
   const [newest, ...old] = signing;
   const oldKids = old.map((k) => k.kid ?? '?');
   jwks.keys = [newest, ...jwks.keys.filter((k) => k.use !== 'sig')];
-  save(jwks);
-  console.log(`✔ pruned ${oldKids.join(', ')} — ${newest.kid} is the only signing key.`);
-  console.log(`  backup: ${KEYS_PATH}.bak`);
+  printUpdated(jwks);
+  console.error(`✔ pruned ${oldKids.join(', ')} — ${newest.kid} is the only signing key.`);
+  console.error('  put the new OIDC_JWKS into the deployment environment and restart every IdP replica.');
 } else if (cmd === 'verify') {
   const jwks = load();
   const signing = jwks.keys.filter((k) => k.use === 'sig');
-  console.log(`${KEYS_PATH}: ${jwks.keys.length} key(s), ${signing.length} signing`);
+  console.log(`OIDC_JWKS: ${jwks.keys.length} key(s), ${signing.length} signing`);
   for (const k of signing) {
     const hasPrivate = Boolean(k.d);
     console.log(`  ${k.kid} alg=${k.alg} ${hasPrivate ? 'private+public (signing material)' : 'public only'}`);
@@ -83,6 +96,6 @@ if (cmd === 'add') {
     console.log('  ⚠ overlap in effect — remember to prune after the token TTL window.');
   }
 } else {
-  console.log('usage: node scripts/rotate-jwks.mjs <add|prune|verify>');
+  console.log('usage: node --env-file=.env scripts/rotate-jwks.mjs <add|prune|verify> [--env]');
   process.exit(cmd ? 1 : 0);
 }

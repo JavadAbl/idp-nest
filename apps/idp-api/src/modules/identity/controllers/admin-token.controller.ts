@@ -1,7 +1,6 @@
 import { Body, Controller, Post, UnauthorizedException } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { SignJWT, importJWK } from 'jose';
-import * as fs from 'node:fs';
 import { timingSafeEqual } from 'node:crypto';
 import { ConfigService } from '@nestjs/config';
 import { OidcConfigs } from '#common/config/configs/oidc.config.js';
@@ -48,10 +47,7 @@ export class AdminTokenController {
     }
 
     const oidc = this.configService.getOrThrow<OidcConfigs>('oidc');
-    const keyset = JSON.parse(fs.readFileSync(oidc.jwksPath, 'utf-8')) as {
-      keys: Array<Record<string, unknown>>;
-    };
-    const signingJwk = keyset.keys.find((k) => k.d); // EC private key member
+    const signingJwk = oidc.jwks.keys.find((k) => k.d); // EC private key member
     if (!signingJwk) throw new Error('no private signing key in JWKS');
     const key = await importJWK(signingJwk as import('jose').JWK, 'ES256');
 

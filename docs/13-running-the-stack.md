@@ -9,9 +9,9 @@ restructure (commit `f1cc1f7`).
 
 ```
 /                         root: turbo orchestrator, docker-compose, deploy/
-├── apps/idp-api/         IdP backend (Nest) — its .env, jwks.json,
+├── apps/idp-api/         IdP backend (Nest) — its .env,
 │                         prisma/, scripts/ (generate-jwks, rotate-jwks) all
-│                         live HERE, cwd-relative (durable data is in SQL Server)
+│                         live HERE (durable data is in SQL Server)
 ├── apps/admin-web/       React console (vite) — .env.development, its own
 │                         Dockerfile (build context is the repo ROOT)
 └── scripts/              repo-level tooling (jwks, admin client, e2e)
@@ -26,7 +26,7 @@ All IdP configured values — issuer, SQL Server, LDAP, OIDC keys, admin
 credentials, logging, and infra URLs — live in `apps/idp-api/.env` (the only
 env file). A missing `apps/idp-api/.env` fails config validation with
 `APP_PORT: "APP_PORT" is required`, and a missing keyset with
-`ENOENT: jwks.json` (see failure-modes table at the end). The full-stack
+`OIDC_JWKS is required` (see failure-modes table at the end). The full-stack
 `docker-compose.yml` loads the same file via `env_file` and only overrides
 the container-specific values (production mode, in-container paths, and
 compose-network hostnames for Redis/RabbitMQ).
@@ -66,7 +66,7 @@ npm install
 npm run db:push                                  # → SQL Server schema (DATABASE_URL)
 npm run prisma:generate                          # → generated Prisma client
 npm run db:seed                                  # dev users (admin local, jdoe AD)
-node apps/idp-api/scripts/generate-jwks.mjs apps/idp-api/jwks.json
+cd apps/idp-api && node scripts/generate-jwks.mjs && cd ../..   # writes OIDC_JWKS into apps/idp-api/.env
 ```
 
 `db:push`/`db:seed`/`prisma:generate` are root shortcuts into the `@idp/idp-api`
@@ -272,10 +272,9 @@ Both Dockerfiles use the **repo root as build context** (`context: .`,
 build from the root, not from inside the app dirs.
 
 Shape: edge nginx (TLS, :443) → `{ idp:3000 (isolated), admin-web:80 (static) }`
-+ redis + rabbitmq. Durable data: SQL Server (`DATABASE_URL`); JWKS on
-`idp-jwks` (auto-generated on first boot; rotation per
-[`11-jwks-rotation-runbook.md`](./11-jwks-rotation-runbook.md) — the script
-ships in the image at `scripts/rotate-jwks.mjs`).
++ redis + rabbitmq. Durable data: SQL Server (`DATABASE_URL`); the JWKS
+keyset is supplied in the `OIDC_JWKS` environment variable (no volume; rotation
+per [`11-jwks-rotation-runbook.md`](./11-jwks-rotation-runbook.md)).
 
 Prod differences from dev, in one table:
 
@@ -299,7 +298,7 @@ broker sync).
 | Symptom | Cause | Fix |
 | --- | --- | --- |
 | Boot fails `APP_PORT is required` | `apps/idp-api/.env` missing | `cp apps/idp-api/.env.example apps/idp-api/.env` |
-| Boot fails `ENOENT: jwks.json` | no keyset in `apps/idp-api/` | `node apps/idp-api/scripts/generate-jwks.mjs apps/idp-api/jwks.json` |
+| Boot fails `OIDC_JWKS` invalid/missing | no keyset in `apps/idp-api/.env` | `cd apps/idp-api && node scripts/generate-jwks.mjs` |
 | `P2002` on seed | database already seeded | (SQL Server) clear the conflicting rows / recreate the `idp` database, re-run `db:push` + `db:seed` |
 | Seed fails `ERR_MODULE_NOT_FOUND … generated/prisma/client.js` | Prisma client not generated (fresh clone; `db push` doesn't generate in Prisma 7) | `npm run prisma:generate` before `db:seed` |
 | Console "Sign in with SSO" fails from vite | stale/missing `apps/admin-web/.env.development` | file sets `VITE_IDP_ISSUER=http://localhost:3000`; restart vite |

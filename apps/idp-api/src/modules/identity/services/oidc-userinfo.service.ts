@@ -1,10 +1,9 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createLocalJWKSet, jwtVerify } from 'jose';
-import * as fs from 'node:fs';
 import type { Request, Response } from 'express';
 import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.js';
-import { OidcConfigs } from '#common/config/configs/oidc.config.js';
+import { OidcConfigs, publicJwks } from '#common/config/configs/oidc.config.js';
 import { Configs } from '#common/config/config.type.js';
 import { UsersServiceContract } from '#modules/user/contracts/user-service.contract.js';
 
@@ -48,11 +47,8 @@ export class OidcUserinfoService {
     configService: ConfigService<Configs>,
   ) {
     const oidc = configService.getOrThrow<OidcConfigs>('oidc');
-    const keyset = JSON.parse(fs.readFileSync(oidc.jwksPath, 'utf-8')) as {
-      keys: Array<Record<string, unknown>>;
-    };
     // Public members only — the private `d` never leaves the keystore.
-    this.jwks = createLocalJWKSet({ keys: keyset.keys.map(({ d: _d, ...pub }) => pub) });
+    this.jwks = createLocalJWKSet(publicJwks(oidc.jwks));
     this.issuer = oidc.issuer;
   }
 

@@ -2,7 +2,6 @@ import { Provider } from 'oidc-provider';
 import type { Configuration } from 'oidc-provider';
 import { interactionPolicy } from 'oidc-provider';
 import { ConsoleLogger } from '@nestjs/common';
-import * as fs from 'node:fs';
 import { PrismaClientAdapter } from './adapters/prisma-client.adapter.js';
 import { RedisOidcAdapter, type RedisLike } from './adapters/redis.adapter.js';
 import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.js';
@@ -62,8 +61,6 @@ async function assignedScopeNames(prisma: PrismaProvider, clientId: string): Pro
 export function createOidcProvider(deps: ProviderDeps): Provider {
   const { config, prisma, claimsService, usersService, tokenSettings, logoutSettings } = deps;
 
-  const jwks = JSON.parse(fs.readFileSync(config.jwksPath, 'utf-8'));
-
   // Token lifetimes are admin-editable at runtime (admin console → Tokens,
   // persisted in AppSetting). oidc-provider validates its configuration ONCE
   // at construction, but TTL entries may be plain functions
@@ -99,7 +96,7 @@ export function createOidcProvider(deps: ProviderDeps): Provider {
   const provider = new Provider(config.issuer, {
     adapter,
 
-    jwks: { keys: jwks.keys },
+    jwks: { keys: config.jwks.keys },
     rotateRefreshToken: () => true,
 
     cookies: {

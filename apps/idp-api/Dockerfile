@@ -23,9 +23,9 @@ RUN npm run prisma:generate --workspace @idp/idp-api
 
 RUN npm run build --workspace @idp/idp-api
 
-# Prune dev dependencies for the runtime image.
-# Keep prisma (devDependency) — the entrypoint runs `prisma db push` at startup.
-RUN npm prune --omit=dev && npm install -O prisma@$(node -p "require('./package-lock.json').packages['node_modules/prisma'].version")
+# Prune dev dependencies for the runtime image. Database migrations and seeding
+# are run outside the image against the externally managed SQL Server.
+RUN npm prune --omit=dev
 
 # ---------- Runtime stage ----------
 FROM node:24-alpine
@@ -40,27 +40,17 @@ RUN apk add --no-cache dumb-init
 
 COPY --from=builder --chown=node:node /app/node_modules /app/node_modules
 COPY --from=builder --chown=node:node /app/apps/idp-api/dist ./dist
-COPY --from=builder --chown=node:node /app/apps/idp-api/prisma ./prisma
-COPY --from=builder --chown=node:node /app/apps/idp-api/prisma.config.ts ./prisma.config.ts
 COPY --from=builder --chown=node:node /app/apps/idp-api/package.json ./package.json
-# JWKS bootstrap + rotation scripts — the entrypoint generates a keyset on
-# first boot (fresh idp-jwks volume); scripts/rotate-jwks.mjs runs from here
-# too (docs/11).
-COPY --from=builder --chown=node:node /app/apps/idp-api/scripts ./scripts
 
-# Runtime state lives on a volume: JWKS at /app/jwks.
-# Durable data lives in the external SQL Server (set DATABASE_URL in the environment).
-# Logs are written relative to the process cwd (this WORKDIR), so they need
-# their own writable directory here — not /app/logs.
-RUN mkdir -p /app/jwks /app/apps/idp-api/logs \
-  && chown -R node:node /app/jwks /app/apps/idp-api/logs
+# Runtime state lives in Redis and the external SQL Server. Logs are written
+# relative to the process cwd (this WORKDIR), so they need their own writable
+# directory here — not /app/logs.
+RUN mkdir -p /app/apps/idp-api/logs \
+  && chown -R node:node /app/apps/idp-api/logs
 
 USER node
 
 EXPOSE 3000
 
-COPY --chown=node:node apps/idp-api/docker-entrypoint.sh ./docker-entrypoint.sh
-RUN chmod +x ./docker-entrypoint.sh
-
-ENTRYPOINT ["/usr/bin/dumb-init", "--", "./docker-entrypoint.sh"]
+ENTRYPOINT ["/usr/bin/dumb-init", "--"]
 CMD ["node", "dist/main"]
