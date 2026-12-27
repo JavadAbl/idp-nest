@@ -1,6 +1,6 @@
 ---
 name: idp-auth
-description: Authentication via the internal IdP (sso.corp.local): the full OIDC authorization-code flow with PKCE S256, the resource parameter, id_token/nonce validation, the access-token validation checklist (typ at+jwt, iss, aud, ES256 via discovery JWKS), userinfo GET /oidc/me, strict refresh rotation and its serialization rules, RP-initiated logout and back-channel logout, plus an error-triage table. Sub-skill of idp-client; load it when wiring login, callbacks, token verification, or logout.
+description: Authentication via the internal IdP: the full OIDC authorization-code flow with PKCE S256, the resource parameter, id_token/nonce validation, the access-token validation checklist (typ at+jwt, iss, aud, ES256 via discovery JWKS), userinfo GET /oidc/me, strict refresh rotation and its serialization rules, RP-initiated logout and back-channel logout, plus an error-triage table. Sub-skill of idp-client; load it when wiring login, callbacks, token verification, or logout.
 ---
 
 # Authentication — OIDC integration
@@ -43,7 +43,7 @@ with it server-side — the client never sends it.
 
 ## Discovery
 
-Configure by **issuer only** — `https://sso.corp.local`. The document is at
+Configure by **issuer only** — `{issuer}`. The document is at
 `{issuer}/.well-known/openid-configuration` (also served at
 `/oidc/.well-known/openid-configuration`). Do NOT hardcode endpoint paths;
 resolve `jwks_uri` from discovery and cache the keyset, refreshing by `kid`
@@ -67,7 +67,7 @@ GET /oidc/auth?
   nonce=<random>            # verify inside id_token
   code_challenge=BASE64URL(SHA256(verifier))
   code_challenge_method=S256
-  resource=https://sso.corp.local/rs/<namespace>   # REQUIRED
+  resource={issuer}/rs/<namespace>   # REQUIRED
   prompt=consent             # REQUIRED whenever offline_access is scoped
 ```
 
@@ -97,7 +97,7 @@ grant_type=authorization_code
 code=<code>
 redirect_uri=<same as auth request>
 code_verifier=<PKCE verifier>
-resource=https://sso.corp.local/rs/<namespace>   # again — required
+resource={issuer}/rs/<namespace>   # again — required
 ```
 
 Response: `access_token`, `id_token`, `refresh_token` (only when
@@ -117,8 +117,8 @@ Codes are single-use, 60 s lifetime.
 | Check | Rule |
 | --- | --- |
 | header `typ` | `at+jwt` (RFC 9068) |
-| `iss` | `https://sso.corp.local` (exact, no trailing slash) |
-| `aud` | `https://sso.corp.local/rs/<your-namespace>` |
+| `iss` | `{issuer}` (exact, no trailing slash) |
+| `aud` | `{issuer}/rs/<your-namespace>` |
 | `exp`/`nbf` | standard, 5 s skew |
 | alg | ES256, key resolved from discovery `jwks_uri` |
 | `sub` | stable user id — key local records on this |
@@ -221,7 +221,7 @@ JWT signed with the same keyset as access tokens; verify against `/oidc/jwks`.
 
 | Claim | Value |
 | --- | --- |
-| `iss` | `https://sso.corp.local` (exact) |
+| `iss` | `{issuer}` (exact) |
 | `aud` | **your client_id** |
 | `sub` | the user's stable IdP id |
 | `sid` | the IdP session id that died — matches `sid` in the user's access tokens |

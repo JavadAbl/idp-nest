@@ -1,6 +1,6 @@
 ---
 name: idp-client
-description: ENTRY POINT for integrating with the internal IdP (idp-nest, sso.corp.local). Load this first whenever building or debugging a service that logs users in via the IdP's SSO, validates its JWTs, or authorizes users with its claim system. It is an abstract and a router: it maps the task to one of the four sub-skills (idp-auth, idp-authorization, idp-broker, idp-svc-api) and carries the cross-cutting rules that apply to every integration. Trigger on: SSO login, OIDC callback/token handling, /oidc/* endpoints, JWT/JWKS validation, userinfo, logout/end-session, claims/catalog/dot-boundary matching, /svc/me endpoints, brokerKey, deny-cache/sid/iam.session.revoked, or "how do our clients integrate with the IdP".
+description: ENTRY POINT for integrating with the internal IdP (idp-nest). Load this first whenever building or debugging a service that logs users in via the IdP's SSO, validates its JWTs, or authorizes users with its claim system. It is an abstract and a router: it maps the task to one of the four sub-skills (idp-auth, idp-authorization, idp-broker, idp-svc-api) and carries the cross-cutting rules that apply to every integration. Trigger on: SSO login, OIDC callback/token handling, /oidc/* endpoints, JWT/JWKS validation, userinfo, logout/end-session, claims/catalog/dot-boundary matching, /svc/me endpoints, brokerKey, deny-cache/sid/iam.session.revoked, or "how do our clients integrate with the IdP".
 ---
 
 # Skill: idp-client — entry point
@@ -10,7 +10,7 @@ the IdP is, which sub-skill covers which task, and the handful of rules that
 cut across every sub-skill. Detailed how-to lives in the four sub-skills —
 load only the one the task needs.
 
-The IdP at `https://sso.corp.local` serves clients on two
+The IdP at `{issuer}` serves clients on two
 independent surfaces:
 
 - **Authentication** — standard OIDC: browser login with PKCE, JWTs you
@@ -94,7 +94,7 @@ membership missing (step 1); token has no `claims[]` → `resource` missing
 ## The two surfaces in one paragraph each
 
 **Authentication** (→ `idp-auth`): authorization-code flow with mandatory
-PKCE S256; `resource=https://sso.corp.local/rs/<namespace>` must ride on
+PKCE S256; `resource={issuer}/rs/<namespace>` must ride on
 every token request; access tokens are ES256 JWTs (`typ: at+jwt`) validated
 against the discovery JWKS; refresh rotation is strict; logout is a browser
 redirect to `/oidc/session/end` — deleting your own cookie is not logout.
@@ -110,14 +110,14 @@ the deny-cache.
 
 ## Cross-cutting rules (apply to every sub-skill)
 
-1. **`resource=https://sso.corp.local/rs/<namespace>` on every token
+1. **`resource={issuer}/rs/<namespace>` on every token
    request** — auth, code exchange, AND refresh. Without it the token has no
    `aud` and no `claims[]`: authenticated but authorized for nothing.
 2. **`prompt=consent` whenever `offline_access` is scoped** — no consent
    screen exists, but without the prompt the refresh token is silently
    dropped.
 3. **PKCE S256 mandatory** — `plain` is rejected.
-4. **Issuer exact string**: `https://sso.corp.local`, no trailing slash.
+4. **Issuer exact string**: `{issuer}`, no trailing slash.
    Resolve endpoints and `jwks_uri` from discovery; never hardcode paths.
 5. **Claims are namespaced by the IdP** from your verified registration —
    you publish bare `controller/action` keys and never send your namespace.

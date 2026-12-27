@@ -94,6 +94,9 @@ describe('docs page shell', () => {
     expect(html).toContain('IdP Client Skills');
     expect(html).toContain('href="/api/skills/idp-sample"');
     expect(html).toContain('href="/api/skills/idp-sample.md"');
+    // The skill name (not only its document title) is shown on the card.
+    expect(html).toContain('<span class="card-kicker">idp-sample</span>');
+    expect(html).not.toContain('sso.corp.local');
     expect(html).toContain('Accept: text/markdown');
     // no inline script — helmet's CSP allows same-origin script only
     expect(html).not.toMatch(/<script/i);

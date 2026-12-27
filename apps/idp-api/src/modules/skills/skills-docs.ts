@@ -411,7 +411,7 @@ function skillCard(skill: SkillDoc): string {
 export function renderIndexPage(skills: SkillDoc[]): string {
   const content = `<section class="hero">
         <h1>IdP Client Skills</h1>
-        <p>Integration playbooks for services that authenticate against the internal IdP (<code>sso.corp.local</code>) and authorize with its namespaced claim system. Pick the guide for your task &mdash; each is self-contained.</p>
+        <p>Integration playbooks for services that authenticate against the internal IdP and authorize with its namespaced claim system. Pick the guide for your task &mdash; each is self-contained.</p>
       </section>
       <section class="cards" aria-label="Skills">
       ${skills.map(skillCard).join('\n      ')}
