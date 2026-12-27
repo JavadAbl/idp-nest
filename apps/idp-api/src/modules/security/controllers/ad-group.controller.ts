@@ -16,14 +16,19 @@ import { AdGroupService } from '../services/ad-group.service.js';
 import { mapClaimErrors } from '#modules/claims/controllers/claim-errors.js';
 
 /**
- * AD group management (docs/03). Groups are auto-provisioned from memberOf
- * (login and sync) — the admin only edits rules (namespaces/roles/claims).
+ * Group management (docs/03). AD groups are auto-provisioned from memberOf
+ * (login and sync); admins edit rules (namespaces/roles/claims) and may
+ * create manual local groups (name postfixed ' (local)') whose membership is
+ * managed here.
  *
- *   GET    /ad-groups                 all AD groups with rules + member count
- *   POST   /ad-groups                 create a group config { groupName }
+ *   GET    /ad-groups                 all groups with rules + member count
+ *   POST   /ad-groups                 pre-configure an AD group { groupName }
+ *   POST   /ad-groups/local           create a LOCAL group (name gets ' (local)')
  *   PATCH  /ad-groups/:id             edit { status?, namespaces?, roleIds?, claimKeys? }
- *   DELETE /ad-groups/:id             remove a group config
- *   GET    /ad-groups/:id/members     last-observed member users
+ *   DELETE /ad-groups/:id             remove a LOCAL group (AD groups: disable instead)
+ *   GET    /ad-groups/:id/members     last-observed / local member users
+ *   POST   /ad-groups/:id/members     add a user to a LOCAL group { userId }
+ *   DELETE /ad-groups/:id/members/:userId  remove a user from a LOCAL group
  */
 @ApiTags('AD Groups')
 @UseGuards(AdminGuard)
@@ -32,21 +37,28 @@ export class AdGroupController {
   constructor(private readonly groups: AdGroupService) {}
 
   @Get()
-  @ApiOperation({ summary: 'All AD groups with rules + member counts (admin)' })
+  @ApiOperation({ summary: 'All groups (AD + local) with rules + member counts (admin)' })
   async list() {
     return mapClaimErrors(() => this.groups.listGroups());
   }
 
   @Post()
   @HttpCode(HttpStatus.CREATED)
-  @ApiOperation({ summary: 'Create an AD group config by its AD group CN (admin)' })
+  @ApiOperation({ summary: 'Pre-configure an AD group by its CN (auto-provisioned groups match it) (admin)' })
   async create(@Body() body: { groupName?: string }) {
     return mapClaimErrors(() => this.groups.createGroup(body?.groupName ?? '', 'admin-api'));
   }
 
+  @Post('local')
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({ summary: 'Create a manual LOCAL group (name gets the (local) postfix) (admin)' })
+  async createLocal(@Body() body: { groupName?: string }) {
+    return mapClaimErrors(() => this.groups.createLocalGroup(body?.groupName ?? '', 'admin-api'));
+  }
+
   @Patch(':id')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Update an AD group\u2019s status, namespaces, roles, claims (admin)' })
+  @ApiOperation({ summary: 'Update a group\u2019s status, namespaces, roles, claims (admin)' })
   async update(
     @Param('id') id: string,
     @Body()
@@ -57,14 +69,30 @@ export class AdGroupController {
 
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
-  @ApiOperation({ summary: 'Delete an AD group config (admin)' })
+  @ApiOperation({ summary: 'Delete a LOCAL group (admin)' })
   async remove(@Param('id') id: string) {
     await mapClaimErrors(() => this.groups.deleteGroup(id));
   }
 
   @Get(':id/members')
-  @ApiOperation({ summary: 'Users currently observed in this AD group (admin)' })
+  @ApiOperation({ summary: 'Members of a group (admin)' })
   async members(@Param('id') id: string) {
     return mapClaimErrors(() => this.groups.groupMembers(id));
+  }
+
+  @Post(':id/members')
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({ summary: 'Add a user to a LOCAL group (admin)' })
+  async addMember(@Param('id') id: string, @Body() body: { userId?: string }) {
+    return mapClaimErrors(() =>
+      this.groups.addLocalMember(id, body?.userId ?? '', 'admin-api'),
+    );
+  }
+
+  @Delete(':id/members/:userId')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({ summary: 'Remove a user from a LOCAL group (admin)' })
+  async removeMember(@Param('id') id: string, @Param('userId') userId: string) {
+    await mapClaimErrors(() => this.groups.removeLocalMember(id, userId));
   }
 }

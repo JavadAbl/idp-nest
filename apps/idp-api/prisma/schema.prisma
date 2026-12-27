@@ -42,6 +42,7 @@ model User {
   namespaces      UserNamespace[]
   roles           UserRole[]
   adGroups        UserAdGroup[]
+  localGroups     LocalGroupMember[]
 
   @@unique([source, externalId], where: { externalId: { not: null } })
   @@index([source, status])
@@ -348,26 +349,34 @@ model SecurityEvent {
   @@index([userId, createdAt])
 }
 
-/// AD group (docs/03): a directory security group the admin can assign
-/// namespaces, roles, and claims to. Matched by groupKey (lowercased CN,
-/// case-insensitive). Membership in AD is the source: when the group is
-/// active, its assignments apply to every member at login/sync; a disabled
-/// group contributes nothing (and never blocks login).
+/// Group (docs/03): a directory security group (source='ad') the admin can
+/// assign namespaces, roles, and claims to, OR a manual local group
+/// (source='local', name postfixed ' (local)' to avoid AD collisions) whose
+/// membership is managed in the console. Matched by groupKey (lowercased
+/// name, case-insensitive). Membership in AD is the source for AD groups;
+/// local groups use LocalGroupMember. When the group is active, its
+/// assignments apply to every member at login/sync; a disabled group
+/// contributes nothing (and never blocks login).
 model AdGroup {
   id        String   @id @default(cuid()) @db.NVarChar(36)
-  groupKey  String   @unique @db.NVarChar(200) // lowercased CN — match key
-  groupName String   @db.NVarChar(200) // CN as shown in the console
+  groupKey  String   @unique @db.NVarChar(200) // lowercased name — match key
+  groupName String   @db.NVarChar(200) // name as shown in the console
+  /// ad | local — AD groups are auto-provisioned from memberOf; local groups
+  /// are created by an admin and carry a ' (local)' name postfix
+  source    String   @default("ad") @db.NVarChar(20)
   /// active | disabled — disabled groups are skipped when applying rules
   status    String   @default("active") @db.NVarChar(20)
   createdBy String   @db.NVarChar(100)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  namespaces AdGroupNamespace[]
-  roles      AdGroupRole[]
-  claims     AdGroupClaim[]
+  namespaces   AdGroupNamespace[]
+  roles        AdGroupRole[]
+  claims       AdGroupClaim[]
+  localMembers LocalGroupMember[]
 
   @@index([status])
+  @@index([source])
 }
 
 /// AD group ↔ namespace assignment: every active member of the group holds
@@ -423,6 +432,22 @@ model UserAdGroup {
 
   @@unique([userId, groupKey])
   @@index([groupKey])
+}
+
+/// Manual membership of a LOCAL group (AdGroup.source='local'). Separate from
+/// UserAdGroup so a directory sync (which reconciles memberOf) can never remove
+/// a local assignment.
+model LocalGroupMember {
+  id        String   @id @default(uuid()) @db.NVarChar(36)
+  adGroupId String   @db.NVarChar(36)
+  adGroup   AdGroup  @relation(fields: [adGroupId], references: [id], onDelete: Cascade)
+  userId    String   @db.NVarChar(36)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  addedBy   String   @db.NVarChar(100)
+  addedAt   DateTime @default(now())
+
+  @@unique([adGroupId, userId])
+  @@index([userId])
 }
 
 /// Runtime-editable settings (admin console → token lifetimes). Generic KV:

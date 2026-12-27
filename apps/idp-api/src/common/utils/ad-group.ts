@@ -35,6 +35,24 @@ export function parseAdGroup(group: string): ParsedAdGroup | null {
   };
 }
 
+/**
+ * Suffix appended to manual (non-AD) group names at creation. Local groups
+ * share the AdGroup table and matching key with auto-provisioned AD groups;
+ * the postfix keeps the namespaces disjoint so an AD group CN can never
+ * collide with (or be mistaken for) a local group.
+ */
+export const LOCAL_GROUP_SUFFIX = ' (local)';
+
+/**
+ * The stored name of a manual local group: trimmed base name + the local
+ * postfix. Idempotent — an already-postfixed name is not doubled.
+ */
+export function localGroupName(name: string): string | null {
+  const base = name.trim().replace(/\s+\(local\)$/i, '').trim();
+  if (!base) return null;
+  return `${base}${LOCAL_GROUP_SUFFIX}`;
+}
+
 /** Deduplicate a raw memberOf list into canonical parsed groups. */
 export function parseAdGroups(groups: string[]): ParsedAdGroup[] {
   const byKey = new Map<string, ParsedAdGroup>();

@@ -35,6 +35,12 @@ export class IdentityResolverService {
       if (!identity) {
         throw new UnauthorizedException('invalid credentials');
       }
+      if (localUser.status !== 'active') {
+        throw new UnauthorizedException('account disabled');
+      }
+      // Local accounts can belong to manual local groups (docs/03): reconcile
+      // their group-derived namespaces/roles/claims at every local login.
+      await this.groupClaims.reapplyUserGroups(localUser.id, localUser.username);
       return {
         user: localUser,
       };

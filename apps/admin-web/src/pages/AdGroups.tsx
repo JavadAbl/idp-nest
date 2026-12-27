@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api, type AdGroupMember, type AdGroupView, type RoleView } from '../api/client.js';
+import { Search } from 'lucide-react';
+import {
+  api,
+  type AdGroupMember,
+  type AdGroupView,
+  type AdminUser,
+  type RoleView,
+} from '../api/client.js';
 import { useToast } from '../components/Toasts.js';
 import { ClaimTreePicker } from '../components/ClaimTreePicker.js';
 import { PageHeader } from '../components/PageHeader.js';
@@ -21,15 +28,20 @@ import {
   TableContainer,
   TableHead,
   TableRow,
+  TextField,
 } from '@mui/material';
 
 /**
- * AD Groups (docs/03): directory security groups the admin can assign
- * namespaces, roles, and claims to. Groups are auto-provisioned from the
+ * Groups (docs/03): directory security groups the admin can assign
+ * namespaces, roles, and claims to. AD groups are auto-provisioned from the
  * directory (memberOf at AD login and directory sync) — like users, they
- * appear automatically and never need to be added by hand.
- * Membership comes from `memberOf`; a group's assignments apply to every
- * member at their next login (and on sync for users whose membership changed).
+ * appear automatically and never need to be added by hand; admins may also
+ * create manual LOCAL groups whose names carry a ' (local)' postfix so they
+ * can never collide with an AD group CN. Local-group membership is managed
+ * here (add/remove users); AD-group membership comes from `memberOf`.
+ * A group's assignments apply to every member at their next login (and on
+ * sync for users whose AD membership changed, and immediately for local
+ * membership changes / rule edits).
  * Disabling a group turns its rules off — it never blocks login.
  *
  * Anything a group grants is tagged 'group-rule'; admin/manual assignments
@@ -45,6 +57,11 @@ export function AdGroupsPage() {
   const [busy, setBusy] = useState(false);
   const [syncing, setSyncing] = useState(false);
 
+  // create local group modal
+  const [showCreate, setShowCreate] = useState(false);
+  const [newName, setNewName] = useState('');
+  const [formError, setFormError] = useState<string | null>(null);
+
   // edit modal
   const [editing, setEditing] = useState<AdGroupView | null>(null);
   const [editForm, setEditForm] = useState<{
@@ -57,8 +74,13 @@ export function AdGroupsPage() {
 
   // members modal
   const [viewing, setViewing] = useState<AdGroupView | null>(null);
+  const [viewingSource, setViewingSource] = useState<'ad' | 'local'>('ad');
   const [members, setMembers] = useState<AdGroupMember[]>([]);
   const [membersBusy, setMembersBusy] = useState(false);
+  // local-group member picker
+  const [memberSearch, setMemberSearch] = useState('');
+  const [candidateUsers, setCandidateUsers] = useState<AdminUser[]>([]);
+  const [candidatesLoading, setCandidatesLoading] = useState(false);
 
   // delete confirm
   const [deleting, setDeleting] = useState<AdGroupView | null>(null);
@@ -80,6 +102,23 @@ export function AdGroupsPage() {
       .then(setNamespaces)
       .catch(() => setNamespaces([]));
   }, [load]);
+
+  async function createLocalGroup() {
+    if (!newName.trim()) return;
+    setBusy(true);
+    setFormError(null);
+    try {
+      const created = await api.createLocalGroup(newName.trim());
+      setNewName('');
+      setShowCreate(false);
+      toast(`local group '${created.groupName}' created — add members and rules`, 'ok');
+      await load();
+    } catch (err) {
+      setFormError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function syncFromAd() {
     setSyncing(true);
@@ -106,7 +145,8 @@ export function AdGroupsPage() {
     }
   }
 
-  function openEdit(g: AdGroupView) {    setEditing(g);
+  function openEdit(g: AdGroupView) {
+    setEditing(g);
     setEditForm({
       status: g.status,
       namespaces: [...g.namespaces],
@@ -127,7 +167,12 @@ export function AdGroupsPage() {
         roleIds: editForm.roleIds,
         claimKeys: editForm.claimKeys,
       });
-      toast('AD group saved — applies to members at their next AD login', 'ok');
+      toast(
+        editing.source === 'local'
+          ? 'local group saved — rules re-applied to its members immediately'
+          : 'AD group saved — applies to members at their next AD login',
+        'ok',
+      );
       setEditing(null);
       await load();
     } catch (err) {
@@ -155,7 +200,7 @@ export function AdGroupsPage() {
     setBusy(true);
     try {
       await api.deleteAdGroup(g.id);
-      toast('AD group configuration deleted', 'ok');
+      toast('local group deleted', 'ok');
       setDeleting(null);
       await load();
     } catch (err) {
@@ -167,15 +212,70 @@ export function AdGroupsPage() {
 
   async function openMembers(g: AdGroupView) {
     setViewing(g);
+    setViewingSource(g.source);
     setMembersBusy(true);
     setMembers([]);
+    setMemberSearch('');
+    setCandidateUsers([]);
     try {
       const view = await api.adGroupMembers(g.id);
       setMembers(view.members);
+      setViewingSource(view.source ?? g.source);
     } catch (err) {
       toast((err as Error).message, 'error');
     } finally {
       setMembersBusy(false);
+    }
+  }
+
+  // local-group member picker: load candidates on open and on search (debounced)
+  useEffect(() => {
+    if (!viewing || viewingSource !== 'local') return;
+    let cancelled = false;
+    setCandidatesLoading(true);
+    const t = setTimeout(async () => {
+      try {
+        const page = await api.users({ pageSize: 50, search: memberSearch });
+        if (!cancelled) setCandidateUsers(page.items);
+      } catch (err) {
+        if (!cancelled) toast((err as Error).message, 'error');
+      } finally {
+        if (!cancelled) setCandidatesLoading(false);
+      }
+    }, memberSearch === '' ? 0 : 300);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [viewing, viewingSource, memberSearch]);
+
+  async function addMember(g: AdGroupView, userId: string) {
+    setBusy(true);
+    try {
+      await api.addLocalGroupMember(g.id, userId);
+      toast('member added — group rules applied immediately', 'ok');
+      const view = await api.adGroupMembers(g.id);
+      setMembers(view.members);
+      await load();
+    } catch (err) {
+      toast((err as Error).message, 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function removeMember(g: AdGroupView, userId: string) {
+    setBusy(true);
+    try {
+      await api.removeLocalGroupMember(g.id, userId);
+      setMembers((prev) => prev.filter((m) => m.id !== userId));
+      toast('member removed — group-derived access reconciled immediately', 'ok');
+      await load();
+    } catch (err) {
+      toast((err as Error).message, 'error');
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -199,10 +299,13 @@ export function AdGroupsPage() {
 
   const columns: Column<AdGroupView>[] = [
     {
-      header: 'AD group',
+      header: 'Group',
       cell: (g) => (
         <div className="min-w-0">
           <code className="kbd kbd-sm">{g.groupName}</code>
+          {g.source === 'local' && (
+            <Chip size="small" variant="outlined" className="ml-2" label="local" title="manual group — membership managed here" />
+          )}
           <p className="hint mt-0.5 font-mono">{g.groupKey}</p>
         </div>
       ),
@@ -280,11 +383,11 @@ export function AdGroupsPage() {
           </Button>
           <Button
             variant="text"
-            color="error"
             size="small"
-            disabled={busy}
+            disabled={busy || g.source !== 'local'}
             onClick={() => setDeleting(g)}
             aria-label={`delete ${g.groupName}`}
+            title={g.source === 'ad' ? 'AD groups are provisioned from the directory — disable instead of deleting' : 'delete this local group'}
           >
             delete
           </Button>
@@ -297,25 +400,41 @@ export function AdGroupsPage() {
   return (
     <section className="flex flex-col gap-3">
       <PageHeader
-        title="AD Groups"
+        title="Groups"
         actions={
-          <Button
-            variant="contained"
-            color="secondary"
-            size="small"
-            disabled={syncing || busy}
-            onClick={() => void syncFromAd()}
-          >
-            {syncing ? 'Syncing…' : 'Sync from AD'}
-          </Button>
+          <>
+            <Button
+              variant="outlined"
+              color="secondary"
+              size="small"
+              onClick={() => {
+                setShowCreate(true);
+                setFormError(null);
+                setNewName('');
+              }}
+            >
+              + Local group
+            </Button>
+            <Button
+              variant="contained"
+              color="secondary"
+              size="small"
+              disabled={syncing || busy}
+              onClick={() => void syncFromAd()}
+            >
+              {syncing ? 'Syncing…' : 'Sync from AD'}
+            </Button>
+          </>
         }
       />
 
       <p className="hint">
         AD groups are created automatically from <code className="kbd kbd-sm">memberOf</code> at AD login and directory
-        sync — no manual setup needed. A group&apos;s namespaces, roles, and claims inherit to its members at their
-        next AD login (and on sync when membership changes). Disabling a group turns its rules off; it never blocks
-        login.
+        sync — no manual setup needed. You can also create <strong>local</strong> groups; their names are postfixed
+        with <code className="kbd kbd-sm"> (local)</code> so they never collide with an AD group, and you manage their
+        members here. A group&apos;s namespaces, roles, and claims inherit to its members at their next login (and on
+        sync when AD membership changes; immediately for local groups). Disabling a group turns its rules off; it
+        never blocks login.
       </p>
 
       {error && (
@@ -331,10 +450,55 @@ export function AdGroupsPage() {
         columns={columns}
         rows={groups}
         rowKey={(g) => g.id}
-        emptyTitle="no AD groups yet"
-        emptyHint="groups appear automatically after the next directory sync or AD login"
+        emptyTitle="no groups yet"
+        emptyHint="AD groups appear automatically after the next directory sync or AD login — or create a local group"
         aria-label="AD groups"
       />
+
+      {showCreate && (
+        <Modal
+          title="Create a local group"
+          description="manual group — membership is managed here, not synced from AD"
+          size="md"
+          onClose={() => {
+            setShowCreate(false);
+            setFormError(null);
+          }}
+          footer={
+            <>
+              <Button variant="contained" size="small" disabled={busy || !newName.trim()} onClick={() => void createLocalGroup()}>
+                Create group
+              </Button>
+              <Button
+                variant="text"
+                size="small"
+                onClick={() => {
+                  setShowCreate(false);
+                  setFormError(null);
+                }}
+              >
+                cancel
+              </Button>
+            </>
+          }
+        >
+          <TextField
+            label="Group name *"
+            size="small"
+            fullWidth
+            value={newName}
+            onChange={(e) => setNewName(e.target.value)}
+            placeholder="Inventory-Admins"
+            helperText="saved as '<name> (local)' — the postfix keeps local groups apart from AD group CNs"
+            slotProps={{ input: { autoComplete: 'off' } }}
+          />
+          {formError && (
+            <Alert severity="error" role="alert" sx={{ mt: 2 }}>
+              {formError}
+            </Alert>
+          )}
+        </Modal>
+      )}
 
       {editing && (
         <Modal
@@ -427,10 +591,77 @@ export function AdGroupsPage() {
       {viewing && (
         <Modal
           title={`Members of ${viewing.groupName}`}
-          description="last-observed AD membership (login or directory sync)"
+          description={
+            viewingSource === 'local'
+              ? 'manual membership — changes apply to group rules immediately'
+              : 'last-observed AD membership (login or directory sync)'
+          }
           size="lg"
           onClose={() => setViewing(null)}
         >
+          {viewingSource === 'local' && (
+            <div className="mb-3">
+              <TextField
+                type="search"
+                size="small"
+                fullWidth
+                placeholder="search users to add…"
+                value={memberSearch}
+                onChange={(e) => setMemberSearch(e.target.value)}
+                slotProps={{
+                  input: {
+                    'aria-label': 'search users to add',
+                    startAdornment: <Search className="mx-2 size-4 shrink-0 text-base-content/40" aria-hidden />,
+                  },
+                }}
+              />
+              <Paper variant="outlined" className="relative mt-2" sx={{ overflow: 'hidden' }}>
+                <TableContainer sx={{ maxHeight: 240 }}>
+                  <Table size="small" stickyHeader>
+                    <TableHead>
+                      <TableRow>
+                        <TableCell>User</TableCell>
+                        <TableCell>Source</TableCell>
+                        <TableCell>Status</TableCell>
+                        <TableCell />
+                      </TableRow>
+                    </TableHead>
+                    <TableBody>
+                      {candidateUsers.map((u) => {
+                        const already = members.some((m) => m.id === u.id);
+                        return (
+                          <TableRow key={u.id} hover>
+                            <TableCell><span className="font-mono">{u.username}</span></TableCell>
+                            <TableCell><span className="hint">{u.source}</span></TableCell>
+                            <TableCell><span className="hint">{u.status}</span></TableCell>
+                            <TableCell>
+                              {already ? (
+                                <span className="hint">member</span>
+                              ) : (
+                                <Button
+                                  variant="text"
+                                  size="small"
+                                  disabled={busy}
+                                  aria-label={`add ${u.username}`}
+                                  onClick={() => void addMember(viewing, u.id)}
+                                >
+                                  add
+                                </Button>
+                              )}
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })}
+                    </TableBody>
+                  </Table>
+                </TableContainer>
+                {candidatesLoading && <p className="hint p-2">loading users…</p>}
+                {!candidatesLoading && candidateUsers.length === 0 && (
+                  <p className="hint p-2">no users match</p>
+                )}
+              </Paper>
+            </div>
+          )}
           <Paper variant="outlined" sx={{ overflow: 'hidden' }}>
             <TableContainer>
               <Table size="small">
@@ -439,7 +670,8 @@ export function AdGroupsPage() {
                     <TableCell>User</TableCell>
                     <TableCell>Display name</TableCell>
                     <TableCell>Status</TableCell>
-                    <TableCell>Last seen</TableCell>
+                    <TableCell>{viewingSource === 'local' ? 'Added' : 'Last seen'}</TableCell>
+                    {viewingSource === 'local' && <TableCell />}
                   </TableRow>
                 </TableHead>
                 <TableBody>
@@ -451,6 +683,20 @@ export function AdGroupsPage() {
                         <StatusBadge status={m.adEnabled === false ? 'disabled' : m.status} />
                       </TableCell>
                       <TableCell><span className="hint">{new Date(m.seenAt).toLocaleString()}</span></TableCell>
+                      {viewingSource === 'local' && (
+                        <TableCell>
+                          <Button
+                            variant="text"
+                            color="error"
+                            size="small"
+                            disabled={busy}
+                            aria-label={`remove ${m.username}`}
+                            onClick={() => void removeMember(viewing, m.id)}
+                          >
+                            remove
+                          </Button>
+                        </TableCell>
+                      )}
                     </TableRow>
                   ))}
                 </TableBody>
@@ -458,14 +704,14 @@ export function AdGroupsPage() {
             </TableContainer>
           </Paper>
           {membersBusy && <p className="hint mt-2">loading members…</p>}
-          {!membersBusy && members.length === 0 && <p className="hint mt-2">no members observed yet</p>}
+          {!membersBusy && members.length === 0 && <p className="hint mt-2">no members yet</p>}
         </Modal>
       )}
 
       {deleting && (
         <Modal
           title={`Delete ${deleting.groupName}?`}
-          description="existing group-derived access is removed at members' next AD login (or sync)"
+          description="group-derived access is removed from its members on the next reconcile"
           size="sm"
           onClose={() => setDeleting(null)}
           footer={

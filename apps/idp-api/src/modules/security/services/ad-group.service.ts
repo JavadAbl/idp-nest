@@ -3,7 +3,12 @@ import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.
 import { BrokerService } from '#common/infrastructure/broker/broker.service.js';
 import { BROKER_IDP_KEY } from '#common/infrastructure/broker/broker.module.js';
 import { SecurityEventService } from './security-event.service.js';
-import { parseAdGroup, parseAdGroups, type ParsedAdGroup } from '#common/utils/ad-group.js';
+import {
+  localGroupName,
+  parseAdGroup,
+  parseAdGroups,
+  type ParsedAdGroup,
+} from '#common/utils/ad-group.js';
 import { assertGrantable, roleNamespaceOf } from '#modules/claims/services/claim-validation.js';
 import { assertKnownNamespaces } from '#modules/claims/services/namespace.service.js';
 import { ClaimNotFoundError, ClaimValidationError } from '#modules/claims/services/claim-errors.js';
@@ -19,6 +24,8 @@ export interface AdGroupView {
   id: string;
   groupKey: string;
   groupName: string;
+  /** 'ad' = auto-provisioned from directory memberOf; 'local' = manual group */
+  source: 'ad' | 'local';
   status: 'active' | 'disabled';
   namespaces: string[];
   roles: AdGroupRoleView[];
@@ -45,10 +52,15 @@ export interface AdGroupMember {
  * UserAdGroup table, so the console can list members). Groups themselves are
  * provisioned automatically — every group seen in the directory or in a
  * user's memberOf gets an AdGroup row (like users are imported from AD), so
- * the console never has to "add" groups by hand. `applyGroupsForUser` runs at
- * every AD login (and on sync for users whose membership changed):
+ * the console never has to "add" groups by hand. Admins may also create
+ * manual LOCAL groups (source='local', name postfixed ' (local)' to avoid
+ * colliding with AD CNs); their membership lives in LocalGroupMember, which
+ * directory sync never touches.
+ * `applyGroupsForUser` runs at every AD login (and on sync for users whose
+ * membership changed):
  *  1. records the login's groups (CN extracted from DNs, case-insensitive),
- *  2. loads the ACTIVE configured groups matching them,
+ *  2. loads the ACTIVE configured groups matching them + local groups the
+ *     user is an explicit member of,
  *  3. reconciles group-derived rows in dependency order —
  *     namespaces first (so roles/claims in a namespace the group itself
  *     granted become applicable in the same pass), then roles, then claims.
@@ -79,7 +91,7 @@ export class AdGroupService {
     if (parsed.length === 0) return 0;
     const unique = [...new Map(parsed.map((p) => [p.groupKey, p])).values()];
     const existing = await this.prisma.adGroup.findMany({
-      where: { groupKey: { in: unique.map((p) => p.groupKey) } },
+      where: { groupKey: { in: unique.map((p) => p.groupKey) }, source: 'ad' },
       select: { id: true, groupKey: true, groupName: true },
     });
     const byKey = new Map(existing.map((g) => [g.groupKey, g]));
@@ -90,13 +102,14 @@ export class AdGroupService {
       if (!current) {
         try {
           const row = await this.prisma.adGroup.create({
-            data: { groupKey: p.groupKey, groupName: p.groupName, status: 'active', createdBy },
+            data: { groupKey: p.groupKey, groupName: p.groupName, source: 'ad', status: 'active', createdBy },
             select: { id: true, groupKey: true, groupName: true },
           });
           byKey.set(p.groupKey, row);
           created++;
         } catch (err) {
-          // P2002 = a concurrent login/sync created the same group first.
+          // P2002 = a concurrent login/sync created the same group first
+          // (or a local group already owns this key).
           if ((err as { code?: string }).code !== 'P2002') throw err;
         }
       } else if (current.groupName !== p.groupName) {
@@ -145,33 +158,64 @@ export class AdGroupService {
   }
 
   /**
-   * Apply AD group assignments to one user. Called at every AD login and by
-   * the directory sync for users whose membership changed.
-   * Returns the claim keys that were applied.
+   * Apply group assignments to one user. Called at every AD login (with the
+   * login's memberOf list) and by the directory sync for users whose
+   * membership changed. Local-group membership (LocalGroupMember) is always
+   * included, regardless of source. Returns the claim keys that were applied.
    */
   async applyGroupsForUser(userId: string, username: string, groups: string[]): Promise<string[]> {
     const parsed = parseAdGroups(groups);
     const now = new Date();
     await this.syncUserMembership(userId, parsed, now);
     await this.ensureGroups(parsed, 'ad-login');
+    return this.reconcileUserGroups(userId, username);
+  }
 
-    const groupKeys = parsed.map((p) => p.groupKey);
-    const matched = groupKeys.length > 0
-      ? await this.prisma.adGroup.findMany({
-          where: { groupKey: { in: groupKeys } },
-          include: {
-            namespaces: { select: { service: true } },
-            roles: {
-              include: {
-                role: {
-                  select: { id: true, claims: { select: { claimKey: true } } },
-                },
-              },
-            },
-            claims: { select: { claimKey: true } },
+  /**
+   * Re-apply a user's group assignments without touching their observed AD
+   * membership. Used at local login and when an admin edits a local group's
+   * membership (apply immediately rather than waiting for next login).
+   */
+  async reapplyUserGroups(userId: string, username: string): Promise<string[]> {
+    return this.reconcileUserGroups(userId, username);
+  }
+
+  /** Shared group-rule reconciliation over observed AD + local memberships. */
+  private async reconcileUserGroups(userId: string, username: string): Promise<string[]> {
+    const observed = await this.prisma.userAdGroup.findMany({
+      where: { userId },
+      select: { groupKey: true, groupName: true, dn: true },
+    });
+    const groupKeys = observed.map((r) => r.groupKey);
+    const includeShape = {
+      namespaces: { select: { service: true } },
+      roles: {
+        include: {
+          role: {
+            select: { id: true, claims: { select: { claimKey: true } } },
           },
-        })
-      : [];
+        },
+      },
+      claims: { select: { claimKey: true } },
+    } as const;
+
+    // AD-sourced groups match observed memberOf keys; local groups match by
+    // explicit LocalGroupMember rows. A local group's '(local)' key can never
+    // collide with an AD CN.
+    const [adMatched, localMatched] = await Promise.all([
+      groupKeys.length > 0
+        ? this.prisma.adGroup.findMany({
+            where: { groupKey: { in: groupKeys }, source: 'ad' },
+            include: includeShape,
+          })
+        : Promise.resolve([]),
+      this.prisma.adGroup.findMany({
+        where: { source: 'local', localMembers: { some: { userId } } },
+        include: includeShape,
+      }),
+    ]);
+    const matched = [...adMatched, ...localMatched];
+    const groups = [...observed.map((r) => r.dn ?? r.groupName), ...localMatched.map((g) => g.groupName)];
 
     const active = matched.filter((g) => g.status === 'active');
     const disabled = matched.filter((g) => g.status !== 'active');
@@ -318,7 +362,7 @@ export class AdGroupService {
   // ── admin CRUD ────────────────────────────────────────────
 
   async listGroups(): Promise<{ groups: AdGroupView[] }> {
-    const [groups, memberships] = await Promise.all([
+    const [groups, memberships, localCounts] = await Promise.all([
       this.prisma.adGroup.findMany({
         orderBy: { groupName: 'asc' },
         include: {
@@ -328,17 +372,21 @@ export class AdGroupService {
         },
       }),
       this.prisma.userAdGroup.findMany({ select: { groupKey: true, seenAt: true } }),
+      this.prisma.localGroupMember.groupBy({ by: ['adGroupId'], _count: { _all: true } }),
     ]);
 
     const memberCounts = new Map<string, number>();
-    const lastSeen = new Map<string, Date>();
     for (const m of memberships) {
       memberCounts.set(m.groupKey, (memberCounts.get(m.groupKey) ?? 0) + 1);
-      const prev = lastSeen.get(m.groupKey);
-      if (!prev || m.seenAt > prev) lastSeen.set(m.groupKey, m.seenAt);
     }
+    const localMemberCounts = new Map(localCounts.map((c) => [c.adGroupId, c._count._all]));
 
-    const views = groups.map((g) => this.toView(g, memberCounts.get(g.groupKey) ?? 0));
+    const views = groups.map((g) =>
+      this.toView(
+        g,
+        g.source === 'local' ? (localMemberCounts.get(g.id) ?? 0) : (memberCounts.get(g.groupKey) ?? 0),
+      ),
+    );
     return { groups: views };
   }
 
@@ -347,6 +395,7 @@ export class AdGroupService {
       id: string;
       groupKey: string;
       groupName: string;
+      source: string;
       status: string;
       updatedAt: Date;
       namespaces: Array<{ service: string }>;
@@ -371,6 +420,7 @@ export class AdGroupService {
       id: g.id,
       groupKey: g.groupKey,
       groupName: g.groupName,
+      source: g.source === 'local' ? 'local' : 'ad',
       status: g.status === 'active' ? 'active' : 'disabled',
       namespaces: g.namespaces.map((n) => n.service).sort(),
       roles,
@@ -389,11 +439,47 @@ export class AdGroupService {
         claims: { select: { claimKey: true } },
       },
     });
-    if (!g) throw new ClaimNotFoundError(`AD group '${id}' not found`);
-    const memberCount = await this.prisma.userAdGroup.count({ where: { groupKey: g.groupKey } });
+    if (!g) throw new ClaimNotFoundError(`group '${id}' not found`);
+    const memberCount =
+      g.source === 'local'
+        ? await this.prisma.localGroupMember.count({ where: { adGroupId: g.id } })
+        : await this.prisma.userAdGroup.count({ where: { groupKey: g.groupKey } });
     return this.toView(g, memberCount);
   }
 
+  /**
+   * Create a manual LOCAL group. The stored name is always postfixed
+   * ' (local)' so it can never collide with an auto-provisioned AD group's CN
+   * (the unique groupKey is computed from that postfixed name).
+   */
+  async createLocalGroup(name: string, createdBy: string): Promise<AdGroupView> {
+    const fullName = localGroupName(name);
+    if (!fullName) throw new ClaimValidationError('groupName is required');
+    if (fullName.length > 200) {
+      throw new ClaimValidationError('groupName must be 200 characters or fewer');
+    }
+    const parsed = parseAdGroup(fullName)!;
+    const existing = await this.prisma.adGroup.findUnique({ where: { groupKey: parsed.groupKey } });
+    if (existing) {
+      throw new ClaimValidationError(`group '${fullName}' already exists`);
+    }
+    const created = await this.prisma.adGroup.create({
+      data: {
+        groupKey: parsed.groupKey,
+        groupName: fullName,
+        source: 'local',
+        status: 'active',
+        createdBy,
+      },
+    });
+    return this.viewById(created.id);
+  }
+
+  /**
+   * Pre-configure an AD group by CN (matched case-insensitively against
+   * memberOf). Sync/login would auto-provision the same row on first sight;
+   * this lets an admin attach rules before anyone logs in.
+   */
   async createGroup(groupName: string, createdBy: string): Promise<AdGroupView> {
     const parsed = parseAdGroup(groupName);
     if (!parsed) throw new ClaimValidationError('groupName is required');
@@ -408,6 +494,7 @@ export class AdGroupService {
       data: {
         groupKey: parsed.groupKey,
         groupName: parsed.groupName,
+        source: 'ad',
         status: 'active',
         createdBy,
       },
@@ -425,7 +512,7 @@ export class AdGroupService {
     },
   ): Promise<AdGroupView> {
     const group = await this.prisma.adGroup.findUnique({ where: { id } });
-    if (!group) throw new ClaimNotFoundError(`AD group '${id}' not found`);
+    if (!group) throw new ClaimNotFoundError(`group '${id}' not found`);
 
     const status =
       patch.status === undefined ? group.status : patch.status === 'active' || patch.status === 'disabled'
@@ -495,12 +582,33 @@ export class AdGroupService {
       }
     });
 
+    if (group.source === 'local') {
+      await this.reapplyLocalGroupMembers(id);
+    }
     return this.viewById(id);
   }
 
+  /** Re-apply group rules to every member of a LOCAL group (after a rule edit). */
+  private async reapplyLocalGroupMembers(groupId: string): Promise<void> {
+    const members = await this.prisma.localGroupMember.findMany({
+      where: { adGroupId: groupId },
+      select: { user: { select: { id: true, username: true } } },
+    });
+    for (const m of members) {
+      try {
+        await this.reconcileUserGroups(m.user.id, m.user.username);
+      } catch (err) {
+        this.logger.warn(`group rules re-apply failed for '${m.user.username}': ${String(err)}`);
+      }
+    }
+  }
+
   async deleteGroup(id: string): Promise<void> {
-    const group = await this.prisma.adGroup.findUnique({ where: { id }, select: { id: true } });
-    if (!group) throw new ClaimNotFoundError(`AD group '${id}' not found`);
+    const group = await this.prisma.adGroup.findUnique({ where: { id }, select: { id: true, source: true } });
+    if (!group) throw new ClaimNotFoundError(`group '${id}' not found`);
+    if (group.source === 'ad') {
+      throw new ClaimValidationError('AD groups are provisioned from the directory — disable the group instead of deleting it');
+    }
     await this.prisma.adGroup.delete({ where: { id } });
   }
 
@@ -508,22 +616,80 @@ export class AdGroupService {
     groupId: string;
     groupKey: string;
     groupName: string;
+    source: 'ad' | 'local';
     members: AdGroupMember[];
   }> {
     const group = await this.prisma.adGroup.findUnique({ where: { id } });
-    if (!group) throw new ClaimNotFoundError(`AD group '${id}' not found`);
-    const rows = await this.prisma.userAdGroup.findMany({
-      where: { groupKey: group.groupKey },
-      select: {
-        seenAt: true,
-        user: {
-          select: { id: true, username: true, displayName: true, email: true, status: true, adEnabled: true },
+    if (!group) throw new ClaimNotFoundError(`group '${id}' not found`);
+    const source: 'ad' | 'local' = group.source === 'local' ? 'local' : 'ad';
+    let members: AdGroupMember[];
+    if (source === 'local') {
+      const rows = await this.prisma.localGroupMember.findMany({
+        where: { adGroupId: group.id },
+        select: {
+          addedAt: true,
+          user: {
+            select: { id: true, username: true, displayName: true, email: true, status: true, adEnabled: true },
+          },
         },
-      },
+      });
+      members = rows
+        .map((r) => ({ ...r.user, seenAt: r.addedAt }))
+        .sort((a, b) => a.username.localeCompare(b.username));
+    } else {
+      const rows = await this.prisma.userAdGroup.findMany({
+        where: { groupKey: group.groupKey },
+        select: {
+          seenAt: true,
+          user: {
+            select: { id: true, username: true, displayName: true, email: true, status: true, adEnabled: true },
+          },
+        },
+      });
+      members = rows
+        .map((r) => ({ ...r.user, seenAt: r.seenAt }))
+        .sort((a, b) => a.username.localeCompare(b.username));
+    }
+    return { groupId: group.id, groupKey: group.groupKey, groupName: group.groupName, source, members };
+  }
+
+  /** Add a user to a LOCAL group and re-apply their group rules immediately. */
+  async addLocalMember(
+    groupId: string,
+    userId: string,
+    addedBy: string,
+  ): Promise<{ groupId: string; userId: string; added: boolean }> {
+    const [group, user] = await Promise.all([
+      this.prisma.adGroup.findUnique({ where: { id: groupId }, select: { id: true, source: true } }),
+      this.prisma.user.findUnique({ where: { id: userId }, select: { id: true, username: true } }),
+    ]);
+    if (!group) throw new ClaimNotFoundError(`group '${groupId}' not found`);
+    if (group.source !== 'local') {
+      throw new ClaimValidationError('membership of AD groups is synced from the directory — only local groups have manual members');
+    }
+    if (!user) throw new ClaimNotFoundError(`user '${userId}' not found`);
+    const existing = await this.prisma.localGroupMember.findUnique({
+      where: { adGroupId_userId: { adGroupId: groupId, userId } },
     });
-    const members: AdGroupMember[] = rows
-      .map((r) => ({ ...r.user, seenAt: r.seenAt }))
-      .sort((a, b) => a.username.localeCompare(b.username));
-    return { groupId: group.id, groupKey: group.groupKey, groupName: group.groupName, members };
+    if (!existing) {
+      await this.prisma.localGroupMember.create({
+        data: { adGroupId: groupId, userId, addedBy },
+      });
+    }
+    await this.reconcileUserGroups(user.id, user.username);
+    return { groupId, userId, added: !existing };
+  }
+
+  /** Remove a user from a LOCAL group and re-apply their group rules immediately. */
+  async removeLocalMember(groupId: string, userId: string): Promise<void> {
+    const group = await this.prisma.adGroup.findUnique({ where: { id: groupId }, select: { id: true, source: true } });
+    if (!group) throw new ClaimNotFoundError(`group '${groupId}' not found`);
+    if (group.source !== 'local') {
+      throw new ClaimValidationError('membership of AD groups is synced from the directory — only local groups have manual members');
+    }
+    const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { id: true, username: true } });
+    if (!user) throw new ClaimNotFoundError(`user '${userId}' not found`);
+    await this.prisma.localGroupMember.deleteMany({ where: { adGroupId: groupId, userId } });
+    await this.reconcileUserGroups(user.id, user.username);
   }
 }

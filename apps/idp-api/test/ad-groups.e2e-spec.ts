@@ -134,20 +134,22 @@ describe('AD groups (e2e)', () => {
       await prisma.userRole.deleteMany({ where: { userId: { in: ids } } });
       await prisma.userNamespace.deleteMany({ where: { userId: { in: ids } } });
       await prisma.userAdGroup.deleteMany({ where: { userId: { in: ids } } });
+      await prisma.localGroupMember.deleteMany({ where: { userId: { in: ids } } });
+      await prisma.localCredential.deleteMany({ where: { userId: { in: ids } } });
       await prisma.user.deleteMany({ where: { id: { in: ids } } });
     }
-    await prisma.adGroup.deleteMany({ where: { groupKey: { in: ['inventory-admins', 'sales-team'] } } });
+    await prisma.adGroup.deleteMany({ where: { groupKey: { in: ['inventory-admins', 'sales-team', 'contractors (local)'] } } });
     await prisma.roleClaim.deleteMany({ where: { role: { name: 'e2e-adg-inventory' } } });
     await prisma.role.deleteMany({ where: { name: 'e2e-adg-inventory' } });
     await prisma.adSyncRun.deleteMany();
-    await prisma.userAdGroup.deleteMany({ where: { groupKey: { in: ['inventory-admins', 'sales-team'] } } });
+    await prisma.userAdGroup.deleteMany({ where: { groupKey: { in: ['inventory-admins', 'sales-team', 'contractors (local)'] } } });
     await prisma.user.updateMany({ where: { source: 'ad' }, data: { adEnabled: true } });
   }
 
   /** Between tests: clear group configs + per-test rows (keeps the role). */
   async function resetGroups() {
-    await prisma.adGroup.deleteMany({ where: { groupKey: { in: ['inventory-admins', 'sales-team'] } } });
-    await prisma.userAdGroup.deleteMany({ where: { groupKey: { in: ['inventory-admins', 'sales-team'] } } });
+    await prisma.adGroup.deleteMany({ where: { groupKey: { in: ['inventory-admins', 'sales-team', 'contractors (local)'] } } });
+    await prisma.userAdGroup.deleteMany({ where: { groupKey: { in: ['inventory-admins', 'sales-team', 'contractors (local)'] } } });
     // ensure the two AD users exist so tests are order-independent
     for (const a of [ACCOUNT, ACCOUNT2]) {
       await prisma.user.upsert({
@@ -262,6 +264,93 @@ describe('AD groups (e2e)', () => {
     expect((await admin('patch', '/api/ad-groups/nope', { status: 'disabled' })).status).toBe(404);
     expect((await admin('delete', '/api/ad-groups/00000000-0000-0000-0000-000000000000')).status).toBe(404);
     expect((await admin('get', '/api/ad-groups/00000000-0000-0000-0000-000000000000/members')).status).toBe(404);
+  });
+
+  it('local groups: postfixed name, validation, manual members, rules apply at login', async () => {
+    // A local group is created manually and its stored name carries ' (local)'.
+    const created = await admin('post', '/api/ad-groups/local', { groupName: 'Contractors' });
+    expect(created.status).toBe(201);
+    expect(created.body.groupName).toBe('Contractors (local)');
+    expect(created.body.groupKey).toBe('contractors (local)');
+    expect(created.body.source).toBe('local');
+
+    // Name postfix is idempotent and blanks are refused.
+    const doubled = await admin('post', '/api/ad-groups/local', { groupName: 'Contractors (local)' });
+    expect(doubled.status).toBe(400);
+    expect((await admin('post', '/api/ad-groups/local', { groupName: '   ' })).status).toBe(400);
+
+    const id = created.body.id as string;
+    expect(
+      (
+        await admin('patch', `/api/ad-groups/${id}`, {
+          namespaces: [SALES_CLIENT.namespace],
+          claimKeys: ['sales.deals.list'],
+        })
+      ).status,
+    ).toBe(200);
+
+    // Create a local user (via the admin API) and add them to the group.
+    const localName = 'adg-local-1';
+    const userRes = await admin('post', '/api/Users', {
+      username: localName,
+      password: 'local-pass-123',
+    });
+    expect(userRes.status).toBe(201);
+    const userId = userRes.body.id as string;
+
+    const add = await admin('post', `/api/ad-groups/${id}/members`, { userId });
+    expect(add.status).toBe(201);
+    expect(add.body.added).toBe(true);
+    // adding twice is idempotent
+    const again = await admin('post', `/api/ad-groups/${id}/members`, { userId });
+    expect(again.body.added).toBe(false);
+
+    // Membership + rules are applied immediately by addLocalMember.
+    const ns = await prisma.userNamespace.findUnique({
+      where: { userId_service: { userId, service: 'sales' } },
+    });
+    expect(ns?.assignedBy).toBe('group-rule');
+    const grant = await prisma.grant.findFirst({ where: { userId, claimKey: 'sales.deals.list' } });
+    expect(grant?.grantedBy).toBe('group-rule');
+
+    const members = await admin('get', `/api/ad-groups/${id}/members`);
+    expect(members.status).toBe(200);
+    expect(members.body.source).toBe('local');
+    expect(members.body.members.map((m: { username: string }) => m.username)).toContain(localName);
+
+    // Local groups cannot be added to by directory sync (not in UserAdGroup) —
+    // and AD-sourced groups have no manual member endpoints.
+    const adGroup = await admin('post', '/api/ad-groups', { groupName: 'Inventory-Admins' });
+    const adId = adGroup.body.id as string;
+    const adAdd = await admin('post', `/api/ad-groups/${adId}/members`, { userId });
+    expect(adAdd.status).toBe(400);
+    expect(String(adAdd.body.message)).toMatch(/only local groups/i);
+    // AD provisioned rows cannot be deleted (disable is the off-switch)
+    expect((await admin('delete', `/api/ad-groups/${adId}`)).status).toBe(400);
+
+    // Removing the member reconciles group-derived rows away immediately.
+    expect((await admin('delete', `/api/ad-groups/${id}/members/${userId}`)).status).toBe(204);
+    expect(
+      await prisma.grant.count({ where: { userId, claimKey: 'sales.deals.list', grantedBy: 'group-rule' } }),
+    ).toBe(0);
+    expect(await prisma.localGroupMember.count({ where: { adGroupId: id, userId } })).toBe(0);
+
+    // Local-group membership applies at a LOCAL login too (reapplyUserGroups
+    // on the local branch). Re-add, then log in through the interaction flow.
+    await admin('post', `/api/ad-groups/${id}/members`, { userId });
+    const loginRes = await login(localName, 'local-pass-123', 'sales');
+    expect(loginRes.status).toBe(200);
+    expect(claimsOf(loginRes.accessToken)).toContain('sales.deals.list');
+
+    // Local groups can be deleted; the user row and admin grants survive.
+    expect((await admin('delete', `/api/ad-groups/${id}`)).status).toBe(204);
+
+    await prisma.session.deleteMany({ where: { userId } });
+    await prisma.grant.deleteMany({ where: { userId } });
+    await prisma.userRole.deleteMany({ where: { userId } });
+    await prisma.userNamespace.deleteMany({ where: { userId } });
+    await prisma.localCredential.deleteMany({ where: { userId } });
+    await prisma.user.delete({ where: { id: userId } });
   });
 
   it('group grants namespace + claim in one login; memberOf is recorded; token carries the claim', async () => {
@@ -471,8 +560,7 @@ describe('AD groups (e2e)', () => {
     expect((await prisma.userAdGroup.findMany({ where: { userId: bob.id } })).some((g) => g.groupKey === 'inventory-admins')).toBe(true);
   });
 
-  it('auto-provisions AD groups from login and sync memberOf without manual setup', async () => {
-    // No admin POST: alice logs in with a memberOf-only group (never configured).
+  it('auto-provisions AD groups from login and sync memberOf without manual setup', async () => {    // No admin POST: alice logs in with a memberOf-only group (never configured).
     const AUTO_DN = 'CN=Auto-Group,OU=Groups,DC=corp,DC=local';
     groupsByUser[ACCOUNT.username] = [AUTO_DN];
     const res = await login(ACCOUNT.username, PASSWORD, 'sales');

@@ -334,7 +334,8 @@ export interface AdGroupRoleRef {
 export interface AdGroupView {
   id: string;
   groupKey: string;
-  groupName: string; // AD group CN
+  groupName: string; // AD CN or local name (' (local)' postfix)
+  source: 'ad' | 'local';
   status: 'active' | 'disabled';
   namespaces: string[];
   roles: AdGroupRoleRef[];
@@ -361,6 +362,7 @@ export interface AdGroupMembersView {
   groupId: string;
   groupKey: string;
   groupName: string;
+  source: 'ad' | 'local';
   members: AdGroupMember[];
 }
 
@@ -501,8 +503,9 @@ export const api = {
   // security (idp.admin or per-route admin claims)
   securityEvents: (limit = 100) => request<SecurityEvent[]>('GET', `/security/events?limit=${limit}`),
 
-  // AD groups (idp.admin — groups auto-provisioned from AD; edit rules)
+  // groups (idp.admin — AD groups auto-provisioned from memberOf; local groups manual)
   adGroups: () => request<AdGroupList>('GET', '/ad-groups'),
+  createLocalGroup: (groupName: string) => request<AdGroupView>('POST', '/ad-groups/local', { groupName }),
   updateAdGroup: (
     id: string,
     patch: { status?: 'active' | 'disabled'; namespaces?: string[]; roleIds?: string[]; claimKeys?: string[] },
@@ -510,6 +513,14 @@ export const api = {
   deleteAdGroup: (id: string) => request<void>('DELETE', `/ad-groups/${encodeURIComponent(id)}`),
   adGroupMembers: (id: string) =>
     request<AdGroupMembersView>('GET', `/ad-groups/${encodeURIComponent(id)}/members`),
+  addLocalGroupMember: (id: string, userId: string) =>
+    request<{ groupId: string; userId: string; added: boolean }>(
+      'POST',
+      `/ad-groups/${encodeURIComponent(id)}/members`,
+      { userId },
+    ),
+  removeLocalGroupMember: (id: string, userId: string) =>
+    request<void>('DELETE', `/ad-groups/${encodeURIComponent(id)}/members/${encodeURIComponent(userId)}`),
 
   // tokens (idp.admin — full-admin token, like the security rules) —
   // runtime-editable token lifetimes; saves apply to the NEXT issued token

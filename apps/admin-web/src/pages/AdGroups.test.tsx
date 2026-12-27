@@ -4,10 +4,14 @@ import userEvent from '@testing-library/user-event';
 
 const apiMock = vi.hoisted(() => ({
   adGroups: vi.fn(),
+  createLocalGroup: vi.fn(),
   updateAdGroup: vi.fn(),
   deleteAdGroup: vi.fn(),
   adGroupMembers: vi.fn(),
+  addLocalGroupMember: vi.fn(),
+  removeLocalGroupMember: vi.fn(),
   syncAd: vi.fn(),
+  users: vi.fn(),
   roles: vi.fn(),
   allNamespaces: vi.fn(),
   catalog: vi.fn(),
@@ -22,11 +26,25 @@ const GROUP: AdGroupView = {
   id: 'g1',
   groupKey: 'inventory-admins',
   groupName: 'Inventory-Admins',
+  source: 'ad',
   status: 'active',
   namespaces: ['inventory'],
   roles: [{ id: 'r1', name: 'inventory-editor', namespace: 'inventory' }],
   claims: ['inventory.reports.export'],
   memberCount: 2,
+  updatedAt: '2026-12-27T00:00:00Z',
+};
+
+const LOCAL_GROUP: AdGroupView = {
+  id: 'g2',
+  groupKey: 'contractors (local)',
+  groupName: 'Contractors (local)',
+  source: 'local',
+  status: 'active',
+  namespaces: ['hr'],
+  roles: [],
+  claims: [],
+  memberCount: 1,
   updatedAt: '2026-12-27T00:00:00Z',
 };
 
@@ -81,7 +99,30 @@ beforeEach(() => {
   apiMock.catalog.mockResolvedValue(CATALOG);
   apiMock.updateAdGroup.mockResolvedValue(GROUP);
   apiMock.deleteAdGroup.mockResolvedValue(undefined);
-  apiMock.adGroupMembers.mockResolvedValue({ groupId: 'g1', groupKey: 'inventory-admins', groupName: 'Inventory-Admins', members: MEMBERS });
+  apiMock.createLocalGroup.mockResolvedValue(LOCAL_GROUP);
+  apiMock.addLocalGroupMember.mockResolvedValue({ groupId: 'g2', userId: 'u2', added: true });
+  apiMock.removeLocalGroupMember.mockResolvedValue(undefined);
+  apiMock.users.mockResolvedValue({
+    totalCount: 1,
+    items: [
+      {
+        id: 'u2',
+        source: 'local',
+        username: 'local-user',
+        email: null,
+        displayName: 'Local User',
+        status: 'active',
+        createdAt: '2026-12-27T00:00:00Z',
+      },
+    ],
+  });
+  apiMock.adGroupMembers.mockResolvedValue({
+    groupId: 'g1',
+    groupKey: 'inventory-admins',
+    groupName: 'Inventory-Admins',
+    source: 'ad',
+    members: MEMBERS,
+  });
   apiMock.syncAd.mockResolvedValue({
     runId: 'run-1',
     trigger: 'manual',
@@ -111,12 +152,45 @@ describe('AdGroupsPage', () => {
     expect(row).toHaveTextContent('2 user(s)');
   });
 
-  it('shows an explanatory empty state (no manual add control)', async () => {
+  it('shows an explanatory empty state', async () => {
     apiMock.adGroups.mockResolvedValueOnce({ groups: [] });
     renderPage();
 
-    await screen.findByText(/no AD groups yet/i);
-    expect(screen.queryByRole('button', { name: /configure group/i })).not.toBeInTheDocument();
+    await screen.findByText(/no groups yet/i);
+    expect(screen.getByRole('button', { name: /local group/i })).toBeInTheDocument();
+  });
+
+  it('creates a local group from the modal', async () => {
+    renderPage();
+    await screen.findByText('Inventory-Admins');
+
+    await userEvent.click(screen.getByRole('button', { name: '+ Local group' }));
+    await userEvent.type(screen.getByLabelText(/Group name/), 'Contractors');
+    await userEvent.click(screen.getByRole('button', { name: 'Create group' }));
+    await waitFor(() => expect(apiMock.createLocalGroup).toHaveBeenCalledWith('Contractors'));
+  });
+
+  it('manages local group members: add and remove', async () => {
+    apiMock.adGroups.mockResolvedValue({ groups: [GROUP, LOCAL_GROUP] });
+    apiMock.adGroupMembers.mockResolvedValue({
+      groupId: 'g2',
+      groupKey: 'contractors (local)',
+      groupName: 'Contractors (local)',
+      source: 'local',
+      members: MEMBERS,
+    });
+    renderPage();
+    const row = (await screen.findByText('Contractors (local)')).closest('tr')!;
+    expect(row).toHaveTextContent('local');
+
+    await userEvent.click(screen.getByRole('button', { name: 'members Contractors (local)' }));
+    // candidate user list loads via api.users
+    expect(await screen.findByText('local-user')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'add local-user' }));
+    await waitFor(() => expect(apiMock.addLocalGroupMember).toHaveBeenCalledWith('g2', 'u2'));
+
+    await userEvent.click(screen.getByRole('button', { name: 'remove jdoe' }));
+    await waitFor(() => expect(apiMock.removeLocalGroupMember).toHaveBeenCalledWith('g2', 'u1'));
   });
 
   it('syncs from AD from the page header and reloads groups', async () => {
@@ -174,12 +248,16 @@ describe('AdGroupsPage', () => {
     expect(screen.getByText('Jane Doe')).toBeInTheDocument();
   });
 
-  it('deletes a group after confirmation', async () => {
+  it('deletes a local group after confirmation (AD groups cannot be deleted)', async () => {
+    apiMock.adGroups.mockResolvedValue({ groups: [GROUP, LOCAL_GROUP] });
     renderPage();
-    await screen.findByText('Inventory-Admins');
+    await screen.findByText('Contractors (local)');
 
-    await userEvent.click(screen.getByRole('button', { name: 'delete Inventory-Admins' }));
+    // AD group delete is disabled — it is provisioned from the directory
+    expect(screen.getByRole('button', { name: 'delete Inventory-Admins' })).toBeDisabled();
+
+    await userEvent.click(screen.getByRole('button', { name: 'delete Contractors (local)' }));
     await userEvent.click(screen.getByRole('button', { name: 'Delete' }));
-    await waitFor(() => expect(apiMock.deleteAdGroup).toHaveBeenCalledWith('g1'));
+    await waitFor(() => expect(apiMock.deleteAdGroup).toHaveBeenCalledWith('g2'));
   });
 });
