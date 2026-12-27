@@ -74,7 +74,7 @@ export function renderLoginPage(opts: {
   const heading = 'ورود به سامانه‌های سازمان';
   const submitLabel = 'ورود';
   const aside =
-    'رمزتان را فراموش کرده‌اید؟ اتفاقاً برای همه پیش می‌آید — با پشتیبانی فناوری اطلاعات تماس بگیرید تا بازیابی‌اش کنیم.';
+    'نام کاربری و رمز عبور شما همان اطلاعات ورود به ویندوز است.';
 
   return `<!doctype html>
 <html lang="fa" dir="rtl">
