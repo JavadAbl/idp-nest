@@ -25,7 +25,7 @@ ENV VITE_API_BASE=$VITE_API_BASE
 RUN npm run build --workspace apps/admin-web
 
 # ---------- Runtime stage ----------
-FROM nginx:1.27-alpine
+FROM nginx:1.30-alpine
 
 # Static SPA + same-origin API proxy (see nginx.conf: /api → idp:3000).
 # The proxy exists for split deployments; behind the edge nginx of

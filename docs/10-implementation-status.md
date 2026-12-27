@@ -413,7 +413,7 @@ v1 "Definition of Done" deployment side (docs/09) is packaged. See
   file. SQL Server is the durable store (docs/06) — no Postgres service, by
   design.
 - **admin-web container** — first Dockerfile (repo-root context, npm
-  workspace install, vite build → nginx:1.27-alpine) with SPA
+  workspace install, vite build → nginx:1.30-alpine) with SPA
   history-mode fallback, hashed-asset caching, and a same-origin /api
   proxy for split deployments.
 - **GET /api/health** — liveness probe for the compose healthcheck;

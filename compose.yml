@@ -23,15 +23,17 @@ name: idp
 
 services:
   edge:
-    image: nginx:1.27-alpine
+    image: nginx:1.30-alpine
     restart: unless-stopped
     ports:
       - "80:80"
     volumes:
       - ./deploy/edge.nginx.conf:/etc/nginx/conf.d/default.conf:ro
     depends_on:
-      - idp
-      - admin-web
+      idp:
+        condition: service_healthy
+      admin-web:
+        condition: service_started
 
   idp:
     build:
