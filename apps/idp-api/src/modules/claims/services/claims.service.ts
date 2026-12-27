@@ -5,6 +5,7 @@ import { BROKER_IDP_KEY } from '#common/infrastructure/broker/broker.module.js';
 import { ClaimsServiceContract } from '../contracts/claims-service.contract.js';
 import { parseClaimKey } from '#common/utils/claims.js';
 import { ClaimNotFoundError, ClaimValidationError } from './claim-errors.js';
+import { assertGrantable } from './claim-validation.js';
 
 /**
  * Central authorization logic (docs/04):
@@ -214,37 +215,8 @@ export class ClaimsService extends ClaimsServiceContract {
    * what makes a claim grantable; service/controller-level grants must
    * reference a known node.
    */
-  private async assertGrantable(claimKey: string): Promise<void> {
-    const parsed = parseClaimKey(claimKey);
-    if (!parsed) {
-      throw new ClaimValidationError(
-        `invalid claim key '${claimKey}' — expected service[.controller[.action]], 1-3 lowercase dot-separated segments`,
-      );
-    }
-
-    if (parsed.action) {
-      const entry = await this.prisma.claimCatalogEntry.findUnique({ where: { key: claimKey } });
-      if (entry?.status === 'retired') {
-        // Distinguish the two admin-visible cases: retired (decommissioned,
-        // or no longer declared by the client) vs never-registered (typo).
-        throw new ClaimValidationError(
-          `claim '${claimKey}' is retired — grants for it stopped at retirement (existing rows are kept for audit)`,
-        );
-      }
-      if (!entry) {
-        throw new ClaimValidationError(
-          `claim '${claimKey}' is not in the catalog — no service has declared it (see /claims/catalog)`,
-        );
-      }
-    } else if (parsed.controller) {
-      const exists = await this.prisma.claimCatalogEntry.findFirst({
-        where: { service: parsed.service, controller: parsed.controller },
-      });
-      if (!exists) throw new ClaimValidationError(`controller '${claimKey}' is not in the catalog`);
-    } else {
-      const exists = await this.prisma.claimCatalogEntry.findFirst({ where: { service: parsed.service } });
-      if (!exists) throw new ClaimValidationError(`service '${parsed.service}' is not in the catalog`);
-    }
+  private assertGrantable(claimKey: string): Promise<void> {
+    return assertGrantable(this.prisma, claimKey);
   }
 
   /**

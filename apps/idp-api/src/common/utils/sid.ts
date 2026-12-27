@@ -49,10 +49,47 @@ export function sidToString(value: unknown): string | null {
 }
 
 /** ldapts hands back Buffer, Buffer[], or string depending on the attribute. */
-function firstBuffer(value: unknown): Buffer | null {
+export function sidBuffer(value: unknown): Buffer | null {
   if (Buffer.isBuffer(value)) return value;
   if (Array.isArray(value) && Buffer.isBuffer(value[0])) return value[0];
   return null;
+}
+
+function firstBuffer(value: unknown): Buffer | null {
+  return sidBuffer(value);
+}
+
+/**
+ * Replace the last sub-authority (RID) of a binary SID with `rid`.
+ *
+ * AD's `memberOf` NEVER includes a user's primary group (MS-ADTS §2.2.6:
+ * the `primaryGroupID` RID is stored on the user instead). To materialise
+ * that group we build its SID from the user's objectSid and look it up.
+ */
+export function sidWithRid(value: unknown, rid: number): Buffer | null {
+  const buf = sidBuffer(value);
+  if (!buf || buf.length < 12) return null;
+  const out = Buffer.from(buf);
+  out.writeUInt32LE(rid, out.length - 4);
+  return out;
+}
+
+/**
+ * Escape a binary value for an LDAP search filter (RFC 4515 §3): every byte
+ * not in the safe set becomes `\xx`. SIDs contain arbitrary bytes, so
+ * escaping all non-printable/structural bytes is required for a valid
+ * `(objectSid=<escaped>)` filter.
+ */
+export function escapeLdapFilterBinary(buf: Buffer): string {
+  let out = '';
+  for (const b of buf) {
+    if (b >= 0x20 && b <= 0x7e && b !== 0x28 && b !== 0x29 && b !== 0x2a && b !== 0x5c && b !== 0x00) {
+      out += String.fromCharCode(b);
+    } else {
+      out += '\\' + b.toString(16).padStart(2, '0');
+    }
+  }
+  return out;
 }
 
 /**

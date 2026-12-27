@@ -41,6 +41,7 @@ model User {
   sessions        Session[]
   namespaces      UserNamespace[]
   roles           UserRole[]
+  adGroups        UserAdGroup[]
 
   @@unique([source, externalId], where: { externalId: { not: null } })
   @@index([source, status])
@@ -84,6 +85,10 @@ model AdSyncRun {
   /// Rows re-keyed to a new objectSid because the AD account was deleted and
   /// recreated (typical after rebuilding a dev DC — the domain SID changes).
   rebound    Int       @default(0)
+  /// Users whose AD group membership changed this run (group rules re-applied).
+  groupsUpdated Int    @default(0)
+  /// AD groups auto-provisioned from the directory this run.
+  groupsCreated Int    @default(0)
   skipped    Int       @default(0) // username collisions etc. — never abort the run
   error      String?   @db.NVarChar(Max)
 
@@ -167,6 +172,7 @@ model Role {
   description String?     @db.NVarChar(500)
   claims      RoleClaim[]
   users       UserRole[]
+  adGroups    AdGroupRole[]
   createdAt   DateTime    @default(now())
   updatedAt   DateTime    @updatedAt
 
@@ -342,17 +348,81 @@ model SecurityEvent {
   @@index([userId, createdAt])
 }
 
-/// AD group → claim mapping rules (docs/03): a successful AD login applies
-/// every matching rule as a grant (provenance 'group-rule'). Rules replaced
-/// at login: auto-grants that no longer match are removed.
-model GroupClaimRule {
-  id         String   @id @default(cuid()) @db.NVarChar(36)
-  groupName  String   @db.NVarChar(200) // AD group name (CN), matched case-insensitively
-  claimKey   String   @db.NVarChar(200) // full catalog key, e.g. inventory.products.list
-  approvedBy String   @db.NVarChar(100)
-  createdAt  DateTime @default(now())
+/// AD group (docs/03): a directory security group the admin can assign
+/// namespaces, roles, and claims to. Matched by groupKey (lowercased CN,
+/// case-insensitive). Membership in AD is the source: when the group is
+/// active, its assignments apply to every member at login/sync; a disabled
+/// group contributes nothing (and never blocks login).
+model AdGroup {
+  id        String   @id @default(cuid()) @db.NVarChar(36)
+  groupKey  String   @unique @db.NVarChar(200) // lowercased CN — match key
+  groupName String   @db.NVarChar(200) // CN as shown in the console
+  /// active | disabled — disabled groups are skipped when applying rules
+  status    String   @default("active") @db.NVarChar(20)
+  createdBy String   @db.NVarChar(100)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
-  @@unique([groupName, claimKey])
+  namespaces AdGroupNamespace[]
+  roles      AdGroupRole[]
+  claims     AdGroupClaim[]
+
+  @@index([status])
+}
+
+/// AD group ↔ namespace assignment: every active member of the group holds
+/// these namespaces (applied with assignedBy 'group-rule').
+model AdGroupNamespace {
+  id        String   @id @default(uuid()) @db.NVarChar(36)
+  adGroupId String   @db.NVarChar(36)
+  adGroup   AdGroup  @relation(fields: [adGroupId], references: [id], onDelete: Cascade)
+  service   String   @db.NVarChar(100)
+  createdAt DateTime @default(now())
+
+  @@unique([adGroupId, service])
+  @@index([service])
+}
+
+/// AD group ↔ role assignment: active members receive the role (UserRole
+/// assignedBy 'group-rule') when they hold the role's namespace.
+model AdGroupRole {
+  id        String   @id @default(uuid()) @db.NVarChar(36)
+  adGroupId String   @db.NVarChar(36)
+  adGroup   AdGroup  @relation(fields: [adGroupId], references: [id], onDelete: Cascade)
+  roleId    String   @db.NVarChar(36)
+  role      Role     @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([adGroupId, roleId])
+  @@index([roleId])
+}
+
+/// AD group ↔ direct claim assignment: active members receive the grant
+/// (grantedBy 'group-rule') when they hold the claim's namespace.
+model AdGroupClaim {
+  id        String   @id @default(uuid()) @db.NVarChar(36)
+  adGroupId String   @db.NVarChar(36)
+  adGroup   AdGroup  @relation(fields: [adGroupId], references: [id], onDelete: Cascade)
+  claimKey  String   @db.NVarChar(200)
+  createdAt DateTime @default(now())
+
+  @@unique([adGroupId, claimKey])
+  @@index([claimKey])
+}
+
+/// Last-observed AD group membership per user (from memberOf at login or
+/// directory sync). Drives the admin console's group discovery + member lists.
+model UserAdGroup {
+  id        String   @id @default(uuid()) @db.NVarChar(36)
+  userId    String   @db.NVarChar(36)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  groupKey  String   @db.NVarChar(200) // lowercased CN — matches AdGroup.groupKey
+  groupName String   @db.NVarChar(200) // CN as displayed
+  dn        String?  @db.NVarChar(Max) // full distinguishedName when known
+  seenAt    DateTime @default(now())
+
+  @@unique([userId, groupKey])
+  @@index([groupKey])
 }
 
 /// Runtime-editable settings (admin console → token lifetimes). Generic KV:

@@ -7,6 +7,8 @@ import { AdIdentitySource } from '../providers/ad-identity-source.provider.js';
 import { AdDirectoryUser } from '../contracts/identity-source.contract.js';
 import { LdapConfigs } from '#common/config/configs/ldap.config.js';
 import { Configs } from '#common/config/config.type.js';
+import { AdGroupService } from '#modules/security/services/ad-group.service.js';
+import { parseAdGroups } from '#common/utils/ad-group.js';
 
 export type AdSyncTrigger = 'manual' | 'schedule' | 'startup';
 
@@ -19,6 +21,10 @@ export interface AdSyncSummary {
   reenabled: number;
   /** Existing rows re-keyed to a new objectSid (AD account recreated). */
   rebound: number;
+  /** Users whose AD group membership changed this run (rules re-applied). */
+  groupsUpdated: number;
+  /** AD groups auto-provisioned from memberOf this run. */
+  groupsCreated: number;
   skipped: number;
   skippedReasons: Array<{ username: string; reason: string }>;
   totalInDirectory: number;
@@ -62,6 +68,7 @@ export class AdSyncService implements OnModuleInit, OnApplicationBootstrap {
     private readonly prisma: PrismaProvider,
     private readonly ad: AdIdentitySource,
     private readonly securityEvents: SecurityEventService,
+    private readonly adGroups: AdGroupService,
     private readonly configService: ConfigService<Configs>,
     private readonly lock: RedisLockService,
   ) {}
@@ -152,13 +159,30 @@ export class AdSyncService implements OnModuleInit, OnApplicationBootstrap {
     let disabled = 0;
     let reenabled = 0;
     let rebound = 0;
+    let groupsUpdated = 0;
+    let groupsCreated = 0;
     let totalInDirectory = 0;
     let run: { id: string } | undefined;
+    // Users whose AD group membership changed this run — rules are re-applied
+    // after the directory loop so group-derived namespaces/roles/claims track
+    // directory changes without waiting for each user's next login.
+    const membershipChanged: Array<{ id: string; username: string; groups: string[] }> = [];
 
     try {
       run = await this.prisma.adSyncRun.create({ data: { trigger, status: 'running' } });
       const directory = await this.ad.listUsers();
       totalInDirectory = directory.length;
+
+      // Auto-provision every AD group seen in the directory (same idea as
+      // importing users): a group row exists after sync without the admin
+      // having to add it manually. Existing rows keep their status/assignments.
+      const directoryGroups = new Map<string, ReturnType<typeof parseAdGroups>[number]>();
+      for (const entry of directory) {
+        for (const p of parseAdGroups(entry.groups ?? [])) {
+          if (!directoryGroups.has(p.groupKey)) directoryGroups.set(p.groupKey, p);
+        }
+      }
+      groupsCreated = await this.adGroups.ensureGroups([...directoryGroups.values()], 'ad-sync');
 
       // One query for the whole existing AD side — the map is keyed by the
       // canonical externalId (objectSid), never by username (recycled).
@@ -198,6 +222,14 @@ export class AdSyncService implements OnModuleInit, OnApplicationBootstrap {
           // every run touches its own users even when the profile is unchanged.
           await this.prisma.user.update({ where: { id: current.id }, data: changes });
           if (profileChanged) updated++;
+
+          // Record AD group membership and flag users whose membership changed
+          // so group rules are re-applied below.
+          const parsedGroups = parseAdGroups(entry.groups ?? []);
+          const membershipDiff = await this.adGroups.syncUserMembership(current.id, parsedGroups, startedAt);
+          if (membershipDiff) {
+            membershipChanged.push({ id: current.id, username: entry.username, groups: entry.groups ?? [] });
+          }
           continue;
         }
 
@@ -238,6 +270,7 @@ export class AdSyncService implements OnModuleInit, OnApplicationBootstrap {
             adSyncedAt: startedAt,
           } as never);
           rebound++;
+          await this.adGroups.syncUserMembership(collision.id, parseAdGroups(entry.groups ?? []), startedAt);
           this.logger.warn(
             `rebound '${entry.username}' to a new objectSid (${collision.externalId} → ${entry.externalId}) — ` +
               'the directory account was recreated',
@@ -254,7 +287,7 @@ export class AdSyncService implements OnModuleInit, OnApplicationBootstrap {
         }
 
         try {
-          await this.prisma.user.create({
+          const createdUser = await this.prisma.user.create({
             data: {
               source: 'ad',
               externalId: entry.externalId,
@@ -267,6 +300,11 @@ export class AdSyncService implements OnModuleInit, OnApplicationBootstrap {
             },
           });
           created++;
+          const parsedGroups = parseAdGroups(entry.groups ?? []);
+          if (parsedGroups.length > 0) {
+            await this.adGroups.syncUserMembership(createdUser.id, parsedGroups, startedAt);
+            membershipChanged.push({ id: createdUser.id, username: entry.username, groups: entry.groups ?? [] });
+          }
         } catch (err) {
           // P2002 = a concurrent run/login created it between the lookup and
           // the write. Report, don't abort.
@@ -275,6 +313,17 @@ export class AdSyncService implements OnModuleInit, OnApplicationBootstrap {
           } else {
             skippedReasons.push({ username: entry.username, reason: String(err) });
           }
+        }
+      }
+
+      // Re-apply group-assigned namespaces/roles/claims for every user whose
+      // membership changed this run (group rules otherwise apply at next login).
+      for (const u of membershipChanged) {
+        try {
+          await this.adGroups.applyGroupsForUser(u.id, u.username, u.groups);
+          groupsUpdated++;
+        } catch (err) {
+          this.logger.warn(`group rules apply failed for '${u.username}': ${String(err)}`);
         }
       }
 
@@ -302,6 +351,8 @@ export class AdSyncService implements OnModuleInit, OnApplicationBootstrap {
         disabled,
         reenabled,
         rebound,
+        groupsUpdated,
+        groupsCreated,
         skipped: skippedReasons.length,
         skippedReasons,
         totalInDirectory,
@@ -318,6 +369,8 @@ export class AdSyncService implements OnModuleInit, OnApplicationBootstrap {
           disabled,
           reenabled,
           rebound,
+          groupsUpdated,
+          groupsCreated,
           skipped: skippedReasons.length,
         },
       });
@@ -341,6 +394,8 @@ export class AdSyncService implements OnModuleInit, OnApplicationBootstrap {
               disabled,
               reenabled,
               rebound,
+              groupsUpdated,
+              groupsCreated,
               skipped: skippedReasons.length,
               error: err instanceof Error ? err.message : String(err),
             },

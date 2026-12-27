@@ -18,6 +18,8 @@ export interface AdDirectoryUser {
   displayName?: string;
   enabled: boolean;
   distinguishedName?: string;
+  /** Direct AD group membership (memberOf DNs or names), same shape as login. */
+  groups?: string[];
 }
 
 export const IDENTITY_SOURCE = 'IDENTITY_SOURCE' as const;

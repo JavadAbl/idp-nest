@@ -13,6 +13,7 @@ import { RolesPage } from './pages/Roles.js';
 import { SessionsPage } from './pages/Sessions.js';
 import { CatalogPage } from './pages/catalog/Catalog.js';
 import { SecurityPage } from './pages/Security.js';
+import { AdGroupsPage } from './pages/AdGroups.js';
 import { TokensPage } from './pages/Tokens.js';
 import { LogoutPage } from './pages/Logout.js';
 import { Sidebar } from './components/Sidebar.js';
@@ -134,6 +135,7 @@ function Console({ sub, claims, logout }: { sub: string; claims: string[]; logou
         <Routes>
           <Route path="/" element={<DashboardPage has={has} />} />
           <Route path="/users" element={<UsersPage />} />
+          <Route path="/ad-groups" element={<AdGroupsPage />} />
           <Route path="/clients" element={<ClientsPage />} />
           <Route path="/scopes" element={<ScopesPage />} />
           <Route path="/roles" element={<RolesPage />} />

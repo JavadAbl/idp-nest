@@ -1,5 +1,5 @@
 import { Injectable, UnauthorizedException } from '@nestjs/common';
-import { GroupClaimService } from '#modules/security/services/group-claim.service.js';
+import { AdGroupService } from '#modules/security/services/ad-group.service.js';
 import { UsersServiceContract } from '#modules/user/contracts/user-service.contract.js';
 import { AdIdentitySource } from '../providers/ad-identity-source.provider.js';
 import { LocalIdentitySource } from '../providers/local-identity-source.provider.js';
@@ -20,7 +20,7 @@ export class IdentityResolverService {
     private readonly localSource: LocalIdentitySource,
     private readonly adSource: AdIdentitySource,
     private readonly usersService: UsersServiceContract,
-    private readonly groupClaims: GroupClaimService,
+    private readonly groupClaims: AdGroupService,
   ) {}
 
   async authenticate(username: string, password: string): Promise<ResolvedLogin> {
@@ -56,8 +56,9 @@ export class IdentityResolverService {
       throw new UnauthorizedException('account disabled');
     }
 
-    // 4) Directory-driven authorization: apply AD group → claim rules
-    // (docs/03). Grant provenance 'group-rule' — admin grants are untouched.
+    // 4) Directory-driven authorization: record AD group membership and apply
+    // configured AD group namespaces/roles/claims (docs/03). Group-derived
+    // rows carry provenance 'group-rule' — admin assignments are untouched.
     await this.groupClaims.applyGroupsForUser(user.id, user.username, adIdentity.groups ?? []);
 
     return { user };

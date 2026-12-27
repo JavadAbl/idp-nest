@@ -179,13 +179,18 @@ describe('IdP Phase 4 (e2e)', () => {
       .send({ username: 'admin', password: ADMIN_PASSWORD });
     adminToken = res.body.token as string;
 
-    // Idempotency: clean rules, jdoe's group-rule grants, audit trail — and
+    // Idempotency: clean groups, jdoe's group-rule grants, audit trail — and
     // the PERSISTENT credential lockouts earlier runs (incl. this suite's
     // own wrong-password test) left behind.
-    await prisma.groupClaimRule.deleteMany();
+    await prisma.adGroup.deleteMany();
+    await prisma.userAdGroup.deleteMany({ where: { userId: jdoeId } });
     await prisma.grant.deleteMany({
       where: { userId: jdoeId, grantedBy: 'group-rule' },
     });
+    await prisma.userNamespace.deleteMany({
+      where: { userId: jdoeId, assignedBy: 'group-rule' },
+    });
+    await prisma.userRole.deleteMany({ where: { userId: jdoeId, assignedBy: 'group-rule' } });
     await prisma.securityEvent.deleteMany();
     await prisma.localCredential.updateMany({
       data: { failedAttempts: 0, lockedUntil: null },
@@ -196,15 +201,22 @@ describe('IdP Phase 4 (e2e)', () => {
     await app.close();
   });
 
-  // ── 1) AD group → claim rules ──────────────────────────────
+  // ── 1) AD group → namespaces/roles/claims ──────────────────
 
-  it('group rule: AD login applies the mapped claim as a group-rule grant', async () => {
+  it('group rule: AD login applies the group claim as a group-rule grant', async () => {
     // 'Domain Users' is the dev fixture group for jdoe.
     const create = await request(app.getHttpServer())
-      .post('/api/security/group-rules')
+      .post('/api/ad-groups')
       .set('authorization', `Bearer ${adminToken}`)
-      .send({ groupName: 'Domain Users', claimKey: 'sales.deals.list' });
+      .send({ groupName: 'Domain Users' });
     expect(create.status).toBe(201);
+    const groupId = create.body.id as string;
+
+    const updated = await request(app.getHttpServer())
+      .patch(`/api/ad-groups/${groupId}`)
+      .set('authorization', `Bearer ${adminToken}`)
+      .send({ namespaces: [SALES_CLIENT.namespace], claimKeys: ['sales.deals.list'] });
+    expect(updated.status).toBe(200);
 
     const login = await interactionLogin('jdoe', 'domain-password-123');
     expect(login.status).toBe(200);
@@ -213,6 +225,10 @@ describe('IdP Phase 4 (e2e)', () => {
     const grants = await prisma.grant.findMany({ where: { userId: jdoeId } });
     const applied = grants.find((g) => g.claimKey === 'sales.deals.list');
     expect(applied?.grantedBy).toBe('group-rule');
+
+    // observed membership is recorded for the console's discovered/members views
+    const membership = await prisma.userAdGroup.findFirst({ where: { userId: jdoeId, groupKey: 'domain users' } });
+    expect(membership).toBeTruthy();
 
     // Second login does not duplicate.
     await interactionLogin('jdoe', 'domain-password-123');
@@ -226,39 +242,57 @@ describe('IdP Phase 4 (e2e)', () => {
   it('group-rule validation failures are 400s with messages, unknown id deletes are 404s', async () => {
     // Regression for the bare-500 era (2026-11-30 sweep): typos in the
     // admin UI must surface as 400 + message, not Internal server error.
+    const groups = await request(app.getHttpServer())
+      .get('/api/ad-groups')
+      .set('authorization', `Bearer ${adminToken}`);
+    const groupId = (groups.body.groups as Array<{ id: string; groupName: string }>).find(
+      (g) => g.groupName === 'Domain Users',
+    )!.id;
+
     const badKey = await request(app.getHttpServer())
-      .post('/api/security/group-rules')
+      .patch(`/api/ad-groups/${groupId}`)
       .set('authorization', `Bearer ${adminToken}`)
-      .send({ groupName: 'IT-Admins', claimKey: 'BAD KEY' });
+      .send({ claimKeys: ['BAD KEY'] });
     expect(badKey.status).toBe(400);
     expect(String(badKey.body.message)).toContain('invalid claim key');
 
     const badName = await request(app.getHttpServer())
-      .post('/api/security/group-rules')
+      .post('/api/ad-groups')
       .set('authorization', `Bearer ${adminToken}`)
-      .send({ groupName: '   ', claimKey: 'sales.deals.list' });
+      .send({ groupName: '   ' });
     expect(badName.status).toBe(400);
     expect(String(badName.body.message)).toContain('groupName is required');
 
+    const badNamespace = await request(app.getHttpServer())
+      .patch(`/api/ad-groups/${groupId}`)
+      .set('authorization', `Bearer ${adminToken}`)
+      .send({ namespaces: ['no-such-namespace'] });
+    expect(badNamespace.status).toBe(400);
+
     const deadDelete = await request(app.getHttpServer())
-      .delete('/api/security/group-rules/00000000-0000-0000-0000-000000000000')
+      .delete('/api/ad-groups/00000000-0000-0000-0000-000000000000')
       .set('authorization', `Bearer ${adminToken}`);
     expect(deadDelete.status).toBe(404);
   });
 
-  it('rule removal: the stale group-rule grant is dropped at the next login', async () => {
-    const rules = await request(app.getHttpServer())
-      .get('/api/security/group-rules')
+  it('group disable: the stale group-rule grant and namespace are dropped at the next login', async () => {
+    const groups = await request(app.getHttpServer())
+      .get('/api/ad-groups')
       .set('authorization', `Bearer ${adminToken}`);
-    const rule = (rules.body as Array<{ id: string; groupName: string }>).find(
-      (r) => r.groupName === 'Domain Users',
-    )!;
+    const groupId = (groups.body.groups as Array<{ id: string; groupName: string }>).find(
+      (g) => g.groupName === 'Domain Users',
+    )!.id;
 
     await request(app.getHttpServer())
-      .delete(`/api/security/group-rules/${rule.id}`)
+      .patch(`/api/ad-groups/${groupId}`)
       .set('authorization', `Bearer ${adminToken}`)
-      .expect(204);
+      .send({ status: 'disabled' })
+      .expect(200);
 
+    // jdoe still logs in — disable turns rules off, never blocks login.
+    // (The namespace gate for the sales client would now fail if the login
+    // tries it; the fixture had sales as an admin namespace too, so the
+    // login succeeds and the group-derived rows are reconciled.)
     const login = await interactionLogin('jdoe', 'domain-password-123');
     expect(login.status).toBe(200);
 

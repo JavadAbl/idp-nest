@@ -269,6 +269,9 @@ export interface AdSyncRun {
   updated: number;
   disabled: number;
   reenabled: number;
+  rebound: number;
+  groupsUpdated: number;
+  groupsCreated: number;
   skipped: number;
   error: string | null;
 }
@@ -286,6 +289,9 @@ export interface AdSyncSummary {
   updated: number;
   disabled: number;
   reenabled: number;
+  rebound: number;
+  groupsUpdated: number;
+  groupsCreated: number;
   skipped: number;
   skippedReasons: Array<{ username: string; reason: string }>;
   totalInDirectory: number;
@@ -318,12 +324,44 @@ export interface EffectiveClaimsView {
   grants: EffectiveGrant[];
 }
 
-export interface GroupRule {
+/** Configured AD group with what its members inherit (GET /ad-groups). */
+export interface AdGroupRoleRef {
   id: string;
-  groupName: string; // AD group name (CN), matched case-insensitively
-  claimKey: string;
-  approvedBy: string;
-  createdAt: string;
+  name: string;
+  namespace: string;
+}
+
+export interface AdGroupView {
+  id: string;
+  groupKey: string;
+  groupName: string; // AD group CN
+  status: 'active' | 'disabled';
+  namespaces: string[];
+  roles: AdGroupRoleRef[];
+  claims: string[];
+  memberCount: number;
+  updatedAt: string;
+}
+
+export interface AdGroupList {
+  groups: AdGroupView[];
+}
+
+export interface AdGroupMember {
+  id: string;
+  username: string;
+  displayName: string | null;
+  email: string | null;
+  status: string;
+  adEnabled: boolean;
+  seenAt: string;
+}
+
+export interface AdGroupMembersView {
+  groupId: string;
+  groupKey: string;
+  groupName: string;
+  members: AdGroupMember[];
 }
 
 /** Effective token lifetimes in SECONDS (GET/PUT /tokens/settings).
@@ -462,10 +500,16 @@ export const api = {
 
   // security (idp.admin or per-route admin claims)
   securityEvents: (limit = 100) => request<SecurityEvent[]>('GET', `/security/events?limit=${limit}`),
-  groupRules: () => request<GroupRule[]>('GET', '/security/group-rules'),
-  createGroupRule: (groupName: string, claimKey: string) =>
-    request<GroupRule>('POST', '/security/group-rules', { groupName, claimKey }),
-  deleteGroupRule: (id: string) => request<void>('DELETE', `/security/group-rules/${id}`),
+
+  // AD groups (idp.admin — groups auto-provisioned from AD; edit rules)
+  adGroups: () => request<AdGroupList>('GET', '/ad-groups'),
+  updateAdGroup: (
+    id: string,
+    patch: { status?: 'active' | 'disabled'; namespaces?: string[]; roleIds?: string[]; claimKeys?: string[] },
+  ) => request<AdGroupView>('PATCH', `/ad-groups/${encodeURIComponent(id)}`, patch),
+  deleteAdGroup: (id: string) => request<void>('DELETE', `/ad-groups/${encodeURIComponent(id)}`),
+  adGroupMembers: (id: string) =>
+    request<AdGroupMembersView>('GET', `/ad-groups/${encodeURIComponent(id)}/members`),
 
   // tokens (idp.admin — full-admin token, like the security rules) —
   // runtime-editable token lifetimes; saves apply to the NEXT issued token

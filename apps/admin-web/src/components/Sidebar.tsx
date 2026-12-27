@@ -11,6 +11,7 @@ import {
   ShieldAlert,
   Fingerprint,
   LogOut,
+  UsersRound,
 } from 'lucide-react';
 import { List, ListItem, ListItemButton, ListItemIcon, ListItemText } from '@mui/material';
 
@@ -35,6 +36,7 @@ const GROUPS: NavGroup[] = [
     title: 'Identities',
     items: [
       { to: '/users', label: 'Users', icon: Users, claim: 'idp.admin.users' },
+      { to: '/ad-groups', label: 'AD Groups', icon: UsersRound, claim: 'idp.admin.users' },
       { to: '/sessions', label: 'Sessions', icon: MonitorDot, claim: 'idp.admin.sessions' },
     ],
   },

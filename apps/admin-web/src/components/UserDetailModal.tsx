@@ -218,8 +218,8 @@ export function UserDetailModal({
                   )}
                 </dl>
                 <p className="hint">
-                  direct grants live on the user until revoked — directory group claims are governed by group
-                  rules (Security page)
+                  direct grants live on the user until revoked — directory group namespaces, roles, and claims
+                  are governed on the AD Groups page
                 </p>
                 {/* danger zone: separated + tinted so the destructive action
                     can't be mistaken for a neutral one */}

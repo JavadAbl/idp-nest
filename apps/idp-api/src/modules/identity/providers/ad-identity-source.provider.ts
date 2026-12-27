@@ -10,7 +10,7 @@ import {
 import { LdapConfigs } from '#common/config/configs/ldap.config.js';
 import { Configs } from '#common/config/config.type.js';
 import { isProd } from '#common/config/configs/app.config.js';
-import { isAccountDisabled, sidToString } from '#common/utils/sid.js';
+import { isAccountDisabled, sidToString, sidWithRid, escapeLdapFilterBinary } from '#common/utils/sid.js';
 
 /** Attributes the sync cares about (docs/03). */
 const DIRECTORY_ATTRIBUTES = [
@@ -21,6 +21,10 @@ const DIRECTORY_ATTRIBUTES = [
   'cn',
   'userAccountControl',
   'distinguishedName',
+  'memberOf',
+  // The primary group (usually 513 = Domain Users) is NEVER in memberOf
+  // (MS-ADTS §2.2.6) — it is a RID on the user; resolved separately below.
+  'primaryGroupID',
 ];
 
 /**
@@ -71,7 +75,7 @@ export class AdIdentitySource extends IdentitySourceContract {
       const { searchEntries } = await client.search(config.userBase, {
         scope: 'sub',
         filter: `(&(objectClass=user)(userPrincipalName=${upn}))`,
-        attributes: ['objectSid', 'mail', 'displayName', 'memberOf', 'sAMAccountName'],
+        attributes: ['objectSid', 'mail', 'displayName', 'memberOf', 'sAMAccountName', 'primaryGroupID'],
       });
 
       const entry = searchEntries[0];
@@ -88,16 +92,14 @@ export class AdIdentitySource extends IdentitySourceContract {
         return null;
       }
 
+      const groups = await this.collectGroups(client, config.userBase, entry);
+
       return {
         externalId,
         username: String(entry.sAMAccountName ?? username),
         email: entry.mail ? String(entry.mail) : undefined,
         displayName: entry.displayName ? String(entry.displayName) : undefined,
-        groups: Array.isArray(entry.memberOf)
-          ? entry.memberOf.map(String)
-          : entry.memberOf
-            ? [String(entry.memberOf)]
-            : [],
+        groups,
       };
     } catch (err: any) {
       if (err?.statusCode === 49 || err?.name === 'InvalidCredentialsError' || err?.code === 49) {
@@ -147,12 +149,25 @@ export class AdIdentitySource extends IdentitySourceContract {
 
       const users: AdDirectoryUser[] = [];
       let unreadable = 0;
+
+      // Primary-group resolution is done in ONE group listing (SID → DN)
+      // rather than a search per user: AD's memberOf omits the primary group
+      // (MS-ADTS §2.2.6), so without this every user whose only membership
+      // is Domain Users would arrive with zero groups.
+      const groupDnBySid = await this.listGroupDns(client, config.userBase);
+
       for (const entry of searchEntries) {
         const externalId = sidToString(entry.objectSid);
         const username = entry.sAMAccountName ? String(entry.sAMAccountName) : '';
         if (!externalId || !username) {
           unreadable++;
           continue;
+        }
+        const groups = this.memberOf(entry);
+        const primarySid = this.primaryGroupSid(entry);
+        const primaryDn = primarySid ? groupDnBySid.get(primarySid) : undefined;
+        if (primaryDn && !groups.some((g) => g.toLowerCase() === primaryDn.toLowerCase())) {
+          groups.push(primaryDn);
         }
         users.push({
           externalId,
@@ -163,6 +178,7 @@ export class AdIdentitySource extends IdentitySourceContract {
             (entry.cn ? String(entry.cn) : undefined),
           enabled: !isAccountDisabled(entry.userAccountControl),
           distinguishedName: entry.distinguishedName ? String(entry.distinguishedName) : undefined,
+          groups,
         });
       }
 
@@ -174,6 +190,69 @@ export class AdIdentitySource extends IdentitySourceContract {
     } finally {
       await client.unbind().catch(() => undefined);
     }
+  }
+
+  /** memberOf normalized to a string[] (ldapts may return one string or an array). */
+  private memberOf(entry: Record<string, unknown>): string[] {
+    const raw = entry.memberOf;
+    if (Array.isArray(raw)) return raw.map(String);
+    if (raw) return [String(raw)];
+    return [];
+  }
+
+  /** The SID of the user's primary group as a string. */
+  private primaryGroupSid(entry: Record<string, unknown>): string | null {
+    const sid = this.primaryGroupSidBuffer(entry);
+    return sid ? sidToString(sid) : null;
+  }
+
+  /**
+   * The user's primary group SID as a binary buffer: objectSid with its
+   * last sub-authority replaced by `primaryGroupID` (MS-ADTS §2.2.6). AD
+   * never lists the primary group in `memberOf`, so resolving it requires
+   * either this constructed SID or a group listing matched by SID.
+   */
+  private primaryGroupSidBuffer(entry: Record<string, unknown>): Buffer | null {
+    const raw = entry.primaryGroupID;
+    const primaryGroupId = Number(Array.isArray(raw) ? raw[0] : raw);
+    if (!Number.isFinite(primaryGroupId) || primaryGroupId <= 0) return null;
+    return sidWithRid(entry.objectSid, primaryGroupId);
+  }
+
+  /** Build SID → group DN map for primary-group resolution during a full listing. */
+  private async listGroupDns(client: Client, base: string): Promise<Map<string, string>> {
+    const map = new Map<string, string>();
+    const { searchEntries } = await client.search(base, {
+      scope: 'sub',
+      filter: '(objectCategory=group)',
+      attributes: ['objectSid', 'distinguishedName'],
+      paged: { pageSize: 500 },
+    });
+    for (const entry of searchEntries) {
+      const sid = sidToString(entry.objectSid);
+      const dn = entry.distinguishedName ? String(entry.distinguishedName) : '';
+      if (sid && dn) map.set(sid, dn);
+    }
+    return map;
+  }
+
+  /** Groups for one user: memberOf plus the primary group resolved by SID lookup. */
+  private async collectGroups(client: Client, base: string, entry: Record<string, unknown>): Promise<string[]> {
+    const groups = this.memberOf(entry);
+    const primarySid = this.primaryGroupSidBuffer(entry);
+    if (!primarySid) return groups;
+    try {
+      const { searchEntries } = await client.search(base, {
+        scope: 'sub',
+        filter: `(&(objectCategory=group)(objectSid=${escapeLdapFilterBinary(primarySid)}))`,
+        attributes: ['distinguishedName'],
+      });
+      const dn = searchEntries[0]?.distinguishedName ? String(searchEntries[0].distinguishedName) : undefined;
+      if (dn && !groups.some((g) => g.toLowerCase() === dn.toLowerCase())) groups.push(dn);
+    } catch (err) {
+      this.logger.warn(`primary-group lookup failed for '${String(entry.sAMAccountName)}': ${String(err)}`);
+    }
+    return groups;
   }
 
   /** TLS options shared by both entry points; refuses insecure TLS in prod. */

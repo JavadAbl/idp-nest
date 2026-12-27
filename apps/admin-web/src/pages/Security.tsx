@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { api, type GroupRule, type SecurityEvent } from '../api/client.js';
+import { api, type SecurityEvent } from '../api/client.js';
 import { PageHeader } from '../components/PageHeader.js';
 import { DataTable, type Column } from '../components/DataTable.js';
 import { Button, Chip, IconButton, MenuItem, Select, TextField } from '@mui/material';
@@ -23,28 +23,22 @@ function formatDetail(detail: string): string {
 const ALERT_TYPES = new Set(['login_locked', 'token_family_revoked', 'backchannel_logout']);
 
 /**
- * Security: the audit event stream + directory group→claim rules. Events
- * cover logins, failed logins, session revocations, token-family
- * revocations (reuse detection) — the same stream docs/08 audits.
+ * Security: the audit event stream. Events cover logins, failed logins,
+ * session revocations, token-family revocations (reuse detection) — the
+ * same stream docs/08 audits. AD group rules live on the AD Groups page.
  * MUI conversion docs/16 phase 4; the filter select keeps its native
  * aria-label contract ('filter by event type') so label-based queries
  * still resolve.
  */
 export function SecurityPage() {
   const [events, setEvents] = useState<SecurityEvent[]>([]);
-  const [rules, setRules] = useState<GroupRule[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [groupName, setGroupName] = useState('');
-  const [claimKey, setClaimKey] = useState('');
   const [typeFilter, setTypeFilter] = useState('all');
   const [userFilter, setUserFilter] = useState('');
 
   const load = useCallback(async () => {
     try {
-      const [e, r] = await Promise.all([api.securityEvents(50), api.groupRules()]);
-      setEvents(e);
-      setRules(r);
+      setEvents(await api.securityEvents(50));
     } catch (err) {
       setError((err as Error).message);
     }
@@ -73,53 +67,11 @@ export function SecurityPage() {
   );
   const alertCount = useMemo(() => shown.filter((e) => ALERT_TYPES.has(e.type)).length, [shown]);
 
-  async function addRule() {
-    if (!groupName.trim() || !claimKey.trim()) return;
-    setBusy(true);
-    try {
-      await api.createGroupRule(groupName.trim(), claimKey.trim());
-      setGroupName('');
-      setClaimKey('');
-      await load();
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function removeRule(id: string) {
-    setBusy(true);
-    try {
-      await api.deleteGroupRule(id);
-      await load();
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
   const eventColumns: Column<SecurityEvent>[] = [
     { header: 'Time', cell: (e) => new Date(e.createdAt).toLocaleString(), className: 'whitespace-nowrap' },
     { header: 'Type', cell: (e) => <code className="kbd kbd-sm">{e.type}</code> },
     { header: 'User', cell: (e) => e.userId?.slice(0, 8) ?? '—' },
     { header: 'Detail', cell: (e) => <span className="meta">{formatDetail(e.detail)}</span> },
-  ];
-
-  const ruleColumns: Column<GroupRule>[] = [
-    { header: 'AD group', cell: (r) => r.groupName },
-    { header: 'Claim', cell: (r) => <code className="kbd kbd-sm">{r.claimKey}</code> },
-    { header: 'Approved by', cell: (r) => <span className="meta">{r.approvedBy}</span> },
-    {
-      header: null,
-      cell: (r) => (
-        <Button variant="outlined" color="error" size="small" disabled={busy} onClick={() => void removeRule(r.id)}>
-          remove
-        </Button>
-      ),
-      className: 'text-right',
-    },
   ];
 
   return (
@@ -194,41 +146,6 @@ export function SecurityPage() {
           emptyTitle={events.length === 0 ? 'no events yet' : 'no events match the filters'}
           aria-label="recent security events"
         />
-      </div>
-
-      <div className="flex flex-col gap-3">
-        <h3 className="flex items-center gap-2 font-semibold">Group rules (directory group → claim)</h3>
-        <DataTable
-          columns={ruleColumns}
-          rows={rules}
-          rowKey={(r) => r.id}
-          emptyTitle="no rules — directory groups grant nothing until mapped here"
-          aria-label="group rules"
-        />
-        <div className="flex flex-wrap items-center gap-2">
-          <TextField
-            size="small"
-            sx={{ width: 288 }}
-            placeholder="AD group (CN), matched case-insensitively"
-            value={groupName}
-            onChange={(e) => setGroupName(e.target.value)}
-          />
-          <TextField
-            size="small"
-            sx={{ width: 288 }}
-            placeholder="claim, e.g. inventory.reports.export"
-            value={claimKey}
-            onChange={(e) => setClaimKey(e.target.value)}
-          />
-          <Button
-            variant="contained"
-            size="small"
-            disabled={busy || !groupName.trim() || !claimKey.trim()}
-            onClick={() => void addRule()}
-          >
-            Add rule
-          </Button>
-        </div>
       </div>
     </section>
   );

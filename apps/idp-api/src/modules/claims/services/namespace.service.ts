@@ -3,6 +3,7 @@ import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.
 import { BrokerService } from '#common/infrastructure/broker/broker.service.js';
 import { BROKER_IDP_KEY } from '#common/infrastructure/broker/broker.module.js';
 import { parseClaimKey } from '#common/utils/claims.js';
+import { ClaimValidationError } from './claim-errors.js';
 
 /**
  * User ↔ namespace membership (docs/06).
@@ -62,13 +63,7 @@ export class NamespaceService {
     // Every namespace must exist as a registered client's namespace. The
     // client table — not a free text field — is the authority on what a
     // namespace IS (mirrors ScopeService rows mirroring client namespaces).
-    const known = new Set(
-      (await this.prisma.oidcClient.findMany({ select: { serviceNamespace: true } })).map((c) => c.serviceNamespace),
-    );
-    const unknown = wanted.filter((s) => !known.has(s));
-    if (unknown.length > 0) {
-      throw new Error(`unknown namespace(s): ${unknown.join(', ')} — no registered client owns them`);
-    }
+    await assertKnownNamespaces(this.prisma, wanted);
 
     const current = await this.namespacesOf(userId);
     const added = wanted.filter((s) => !current.has(s));
@@ -140,4 +135,20 @@ export class NamespaceService {
 export function namespaceOfClaim(claimKey: string): string | null {
   const parsed = parseClaimKey(claimKey);
   return parsed?.service ?? null;
+}
+
+/**
+ * Every namespace must exist as a registered client's namespace (docs/06):
+ * the client table — not a free text field — is the authority on what a
+ * namespace IS. Shared by per-user and AD-group assignment so a typo can
+ * never strand either.
+ */
+export async function assertKnownNamespaces(prisma: PrismaProvider, services: string[]): Promise<void> {
+  const known = new Set(
+    (await prisma.oidcClient.findMany({ select: { serviceNamespace: true } })).map((c) => c.serviceNamespace),
+  );
+  const unknown = services.filter((s) => !known.has(s));
+  if (unknown.length > 0) {
+    throw new ClaimValidationError(`unknown namespace(s): ${unknown.join(', ')} — no registered client owns them`);
+  }
 }

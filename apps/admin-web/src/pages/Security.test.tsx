@@ -1,12 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 const apiMock = vi.hoisted(() => ({
   securityEvents: vi.fn(),
-  groupRules: vi.fn(),
-  createGroupRule: vi.fn(),
-  deleteGroupRule: vi.fn(),
 }));
 vi.mock('../api/client.js', () => ({ api: apiMock }));
 
@@ -38,7 +35,6 @@ const EVENTS: SecurityEvent[] = [
 describe('SecurityPage', () => {
   it('renders the audit stream and derives the type filter from the data', async () => {
     apiMock.securityEvents.mockResolvedValue(EVENTS);
-    apiMock.groupRules.mockResolvedValue([]);
     render(
       <ToastProvider>
         <SecurityPage />
@@ -61,7 +57,6 @@ describe('SecurityPage', () => {
 
   it('alert rows get the alert style and the heading counts them', async () => {
     apiMock.securityEvents.mockResolvedValue(EVENTS);
-    apiMock.groupRules.mockResolvedValue([]);
     render(
       <ToastProvider>
         <SecurityPage />
@@ -76,7 +71,6 @@ describe('SecurityPage', () => {
 
   it('type filter narrows the table', async () => {
     apiMock.securityEvents.mockResolvedValue(EVENTS);
-    apiMock.groupRules.mockResolvedValue([]);
     render(
       <ToastProvider>
         <SecurityPage />
@@ -94,7 +88,6 @@ describe('SecurityPage', () => {
 
   it('user filter narrows the table and clear resets both filters', async () => {
     apiMock.securityEvents.mockResolvedValue(EVENTS);
-    apiMock.groupRules.mockResolvedValue([]);
     render(
       <ToastProvider>
         <SecurityPage />
@@ -113,7 +106,6 @@ describe('SecurityPage', () => {
 
   it('empty state distinguishes "no events" from "no matches"', async () => {
     apiMock.securityEvents.mockResolvedValue(EVENTS);
-    apiMock.groupRules.mockResolvedValue([]);
     render(
       <ToastProvider>
         <SecurityPage />
@@ -125,29 +117,6 @@ describe('SecurityPage', () => {
     await userEvent.click(await screen.findByRole('option', { name: 'login_locked' }));
     await userEvent.type(screen.getByLabelText('filter by user id'), 'user-99');
     expect(screen.getByText('no events match the filters')).toBeInTheDocument();
-  });
-
-  it('group rules CRUD: create calls the API, remove calls the API', async () => {
-    apiMock.securityEvents.mockResolvedValue([]);
-    apiMock.groupRules.mockResolvedValue([
-      { id: 'r1', groupName: 'IT-Admins', claimKey: 'inventory.products.list', approvedBy: 'admin', createdAt: '2026-11-30T10:00:00Z' },
-    ]);
-    apiMock.createGroupRule.mockResolvedValue(undefined);
-    apiMock.deleteGroupRule.mockResolvedValue(undefined);
-    render(
-      <ToastProvider>
-        <SecurityPage />
-      </ToastProvider>,
-    );
-    await screen.findByText('IT-Admins');
-
-    await userEvent.click(screen.getByRole('button', { name: 'remove' }));
-    await waitFor(() => expect(apiMock.deleteGroupRule).toHaveBeenCalledWith('r1'));
-
-    await userEvent.type(screen.getByPlaceholderText(/AD group/), 'HR-Users');
-    await userEvent.type(screen.getByPlaceholderText(/claim,/), 'inventory.reports.view');
-    await userEvent.click(screen.getByRole('button', { name: 'Add rule' }));
-    await waitFor(() => expect(apiMock.createGroupRule).toHaveBeenCalledWith('HR-Users', 'inventory.reports.view'));
   });
 });
 

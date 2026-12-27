@@ -1,0 +1,529 @@
+import { Inject, Injectable, Logger } from '@nestjs/common';
+import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.js';
+import { BrokerService } from '#common/infrastructure/broker/broker.service.js';
+import { BROKER_IDP_KEY } from '#common/infrastructure/broker/broker.module.js';
+import { SecurityEventService } from './security-event.service.js';
+import { parseAdGroup, parseAdGroups, type ParsedAdGroup } from '#common/utils/ad-group.js';
+import { assertGrantable, roleNamespaceOf } from '#modules/claims/services/claim-validation.js';
+import { assertKnownNamespaces } from '#modules/claims/services/namespace.service.js';
+import { ClaimNotFoundError, ClaimValidationError } from '#modules/claims/services/claim-errors.js';
+
+export interface AdGroupRoleView {
+  id: string;
+  name: string;
+  /** Derived from the role's claim keys (single-namespace rule). */
+  namespace: string;
+}
+
+export interface AdGroupView {
+  id: string;
+  groupKey: string;
+  groupName: string;
+  status: 'active' | 'disabled';
+  namespaces: string[];
+  roles: AdGroupRoleView[];
+  claims: string[];
+  memberCount: number;
+  updatedAt: Date;
+}
+
+export interface AdGroupMember {
+  id: string;
+  username: string;
+  displayName: string | null;
+  email: string | null;
+  status: string;
+  adEnabled: boolean;
+  seenAt: Date;
+}
+
+/**
+ * AD groups (docs/03): directory security groups the admin can assign
+ * namespaces, roles, and claims to.
+ *
+ * Membership is observed at AD login and directory sync (memberOf → the
+ * UserAdGroup table, so the console can list members). Groups themselves are
+ * provisioned automatically — every group seen in the directory or in a
+ * user's memberOf gets an AdGroup row (like users are imported from AD), so
+ * the console never has to "add" groups by hand. `applyGroupsForUser` runs at
+ * every AD login (and on sync for users whose membership changed):
+ *  1. records the login's groups (CN extracted from DNs, case-insensitive),
+ *  2. loads the ACTIVE configured groups matching them,
+ *  3. reconciles group-derived rows in dependency order —
+ *     namespaces first (so roles/claims in a namespace the group itself
+ *     granted become applicable in the same pass), then roles, then claims.
+ * Rows are tagged assignedBy / grantedBy = 'group-rule' so admin/manual
+ * assignments are never touched; stale group-derived rows are removed.
+ * A disabled group contributes nothing (and never blocks login).
+ */
+@Injectable()
+export class AdGroupService {
+  private readonly logger = new Logger(AdGroupService.name);
+
+  constructor(
+    private readonly prisma: PrismaProvider,
+    private readonly securityEvents: SecurityEventService,
+    private readonly broker: BrokerService,
+    @Inject(BROKER_IDP_KEY) private readonly brokerIdpKey: string,
+  ) {}
+
+  // ── login/sync application ────────────────────────────────
+
+  /**
+   * Auto-provision AdGroup rows for groups seen in the directory or in a
+   * user's memberOf (same idea as importing AD users). Existing rows are
+   * never re-enabled or have their assignments touched — only the display
+   * name follows case changes in AD. Returns how many groups were created.
+   */
+  async ensureGroups(parsed: ParsedAdGroup[], createdBy: string): Promise<number> {
+    if (parsed.length === 0) return 0;
+    const unique = [...new Map(parsed.map((p) => [p.groupKey, p])).values()];
+    const existing = await this.prisma.adGroup.findMany({
+      where: { groupKey: { in: unique.map((p) => p.groupKey) } },
+      select: { id: true, groupKey: true, groupName: true },
+    });
+    const byKey = new Map(existing.map((g) => [g.groupKey, g]));
+
+    let created = 0;
+    for (const p of unique) {
+      const current = byKey.get(p.groupKey);
+      if (!current) {
+        try {
+          const row = await this.prisma.adGroup.create({
+            data: { groupKey: p.groupKey, groupName: p.groupName, status: 'active', createdBy },
+            select: { id: true, groupKey: true, groupName: true },
+          });
+          byKey.set(p.groupKey, row);
+          created++;
+        } catch (err) {
+          // P2002 = a concurrent login/sync created the same group first.
+          if ((err as { code?: string }).code !== 'P2002') throw err;
+        }
+      } else if (current.groupName !== p.groupName) {
+        await this.prisma.adGroup.update({
+          where: { id: current.id },
+          data: { groupName: p.groupName },
+        });
+      }
+    }
+    return created;
+  }
+
+  /**
+   * Record the last-observed AD group membership for one user.
+   * Returns true when the set of groups changed (added/removed), which is
+   * what the directory sync uses to decide whether rules must be re-applied.
+   */
+  async syncUserMembership(userId: string, parsed: ParsedAdGroup[], seenAt = new Date()): Promise<boolean> {
+    const existing = await this.prisma.userAdGroup.findMany({ where: { userId } });
+    const byKey = new Map(existing.map((r) => [r.groupKey, r]));
+    const incoming = new Set(parsed.map((p) => p.groupKey));
+
+    const gone = existing.filter((r) => !incoming.has(r.groupKey));
+    if (gone.length > 0) {
+      await this.prisma.userAdGroup.deleteMany({
+        where: { userId, groupKey: { in: gone.map((g) => g.groupKey) } },
+      });
+    }
+
+    for (const p of parsed) {
+      const current = byKey.get(p.groupKey);
+      if (!current) {
+        await this.prisma.userAdGroup.create({
+          data: { userId, groupKey: p.groupKey, groupName: p.groupName, dn: p.dn ?? null, seenAt },
+        });
+      } else if (current.groupName !== p.groupName || (p.dn && current.dn !== p.dn)) {
+        await this.prisma.userAdGroup.update({
+          where: { id: current.id },
+          data: { groupName: p.groupName, dn: p.dn ?? current.dn, seenAt },
+        });
+      } else {
+        await this.prisma.userAdGroup.update({ where: { id: current.id }, data: { seenAt } });
+      }
+    }
+    return gone.length > 0 || parsed.some((p) => !byKey.has(p.groupKey));
+  }
+
+  /**
+   * Apply AD group assignments to one user. Called at every AD login and by
+   * the directory sync for users whose membership changed.
+   * Returns the claim keys that were applied.
+   */
+  async applyGroupsForUser(userId: string, username: string, groups: string[]): Promise<string[]> {
+    const parsed = parseAdGroups(groups);
+    const now = new Date();
+    await this.syncUserMembership(userId, parsed, now);
+    await this.ensureGroups(parsed, 'ad-login');
+
+    const groupKeys = parsed.map((p) => p.groupKey);
+    const matched = groupKeys.length > 0
+      ? await this.prisma.adGroup.findMany({
+          where: { groupKey: { in: groupKeys } },
+          include: {
+            namespaces: { select: { service: true } },
+            roles: {
+              include: {
+                role: {
+                  select: { id: true, claims: { select: { claimKey: true } } },
+                },
+              },
+            },
+            claims: { select: { claimKey: true } },
+          },
+        })
+      : [];
+
+    const active = matched.filter((g) => g.status === 'active');
+    const disabled = matched.filter((g) => g.status !== 'active');
+
+    // Desired sets from the active groups.
+    const desiredNamespaces = new Set<string>();
+    const desiredRoles = new Map<string, string>(); // roleId → role namespace
+    const desiredClaims = new Set<string>();
+    for (const g of active) {
+      for (const n of g.namespaces) desiredNamespaces.add(n.service);
+      for (const gr of g.roles) {
+        const keys = gr.role.claims.map((c) => c.claimKey);
+        if (keys.length === 0) continue; // a role with no claims contributes nothing
+        let ns: string;
+        try {
+          ns = roleNamespaceOf(keys);
+        } catch {
+          continue; // malformed role — never happens through RoleService, skip safely
+        }
+        desiredRoles.set(gr.role.id, ns);
+      }
+      for (const c of g.claims) desiredClaims.add(c.claimKey);
+    }
+
+    const applied = await this.prisma.$transaction(async (tx) => {
+      // 1) Namespaces — reconcile first so roles/claims in a group-granted
+      //    namespace are applicable in the same pass.
+      const currentNamespaces = await tx.userNamespace.findMany({
+        where: { userId },
+        select: { id: true, service: true, assignedBy: true },
+      });
+      const namespacesAdded: string[] = [];
+      const namespacesRemoved: string[] = [];
+      for (const row of currentNamespaces) {
+        if (row.assignedBy === 'group-rule' && !desiredNamespaces.has(row.service)) {
+          await tx.userNamespace.delete({ where: { id: row.id } });
+          namespacesRemoved.push(row.service);
+        }
+      }
+      const held = new Set(currentNamespaces.filter((r) => r.assignedBy !== 'group-rule' || desiredNamespaces.has(r.service)).map((r) => r.service));
+      for (const service of desiredNamespaces) {
+        if (held.has(service)) continue;
+        await tx.userNamespace.create({ data: { userId, service, assignedBy: 'group-rule' } });
+        held.add(service);
+        namespacesAdded.push(service);
+      }
+
+      // 2) Roles — only applicable when the user holds the role's namespace.
+      const currentRoles = await tx.userRole.findMany({
+        where: { userId },
+        select: { id: true, roleId: true, assignedBy: true },
+      });
+      const rolesAdded: string[] = [];
+      const rolesRemoved: string[] = [];
+      const skippedRoles: string[] = [];
+      const applicableRoles = new Map<string, string>();
+      for (const [roleId, ns] of desiredRoles) {
+        if (held.has(ns)) applicableRoles.set(roleId, ns);
+        else skippedRoles.push(roleId);
+      }
+      for (const row of currentRoles) {
+        if (row.assignedBy === 'group-rule' && !applicableRoles.has(row.roleId)) {
+          await tx.userRole.delete({ where: { id: row.id } });
+          rolesRemoved.push(row.roleId);
+        }
+      }
+      const currentRoleIds = new Set(currentRoles.map((r) => r.roleId));
+      for (const roleId of applicableRoles.keys()) {
+        if (currentRoleIds.has(roleId)) continue; // admin-assigned rows are left alone
+        await tx.userRole.create({ data: { userId, roleId, assignedBy: 'group-rule', reason: 'AD group rule' } });
+        rolesAdded.push(roleId);
+      }
+
+      // 3) Claims — applicable when the user holds the claim's namespace.
+      const applicableClaims = new Set<string>();
+      const skippedClaims: string[] = [];
+      for (const key of desiredClaims) {
+        if (held.has(key.split('.')[0]!)) applicableClaims.add(key);
+        else skippedClaims.push(key);
+      }
+      const currentGrants = await tx.grant.findMany({
+        where: { userId },
+        select: { id: true, claimKey: true, grantedBy: true },
+      });
+      const claimsAdded: string[] = [];
+      const claimsRemoved: string[] = [];
+      for (const row of currentGrants) {
+        if (row.grantedBy === 'group-rule' && !applicableClaims.has(row.claimKey)) {
+          await tx.grant.delete({ where: { id: row.id } });
+          claimsRemoved.push(row.claimKey);
+        }
+      }
+      const currentGrantKeys = new Set(currentGrants.map((g) => g.claimKey));
+      for (const claimKey of applicableClaims) {
+        if (currentGrantKeys.has(claimKey)) continue; // admin grant survives untouched
+        await tx.grant.create({ data: { userId, claimKey, grantedBy: 'group-rule', reason: 'AD group rule' } });
+        claimsAdded.push(claimKey);
+      }
+
+      return {
+        namespacesAdded,
+        namespacesRemoved,
+        rolesAdded,
+        rolesRemoved,
+        claimsAdded,
+        claimsRemoved,
+        skippedRoles,
+        skippedClaims,
+      };
+    });
+
+    const changed =
+      applied.namespacesAdded.length + applied.namespacesRemoved.length +
+        applied.rolesAdded.length + applied.rolesRemoved.length +
+        applied.claimsAdded.length + applied.claimsRemoved.length > 0;
+
+    if (changed) {
+      await this.broker
+        .publish('iam.user.claims.updated', { sub: userId }, this.brokerIdpKey)
+        .catch((err) => this.logger.warn(`iam.user.claims.updated publish failed: ${err}`));
+    }
+
+    if (changed || active.length > 0 || disabled.length > 0) {
+      await this.securityEvents.record({
+        type: 'group_rules_applied',
+        userId,
+        username,
+        detail: {
+          groups,
+          matchedGroups: matched.map((g) => g.groupName),
+          disabledGroups: disabled.map((g) => g.groupName),
+          namespaces: { applied: applied.namespacesAdded, removed: applied.namespacesRemoved },
+          roles: { applied: applied.rolesAdded, removed: applied.rolesRemoved },
+          claims: { applied: applied.claimsAdded, removed: applied.claimsRemoved },
+          ...(applied.skippedRoles.length > 0 ? { skippedRoles: applied.skippedRoles } : {}),
+          ...(applied.skippedClaims.length > 0 ? { skippedNoNamespace: applied.skippedClaims } : {}),
+        },
+      });
+    }
+
+    return [...applied.claimsAdded];
+  }
+
+  // ── admin CRUD ────────────────────────────────────────────
+
+  async listGroups(): Promise<{ groups: AdGroupView[] }> {
+    const [groups, memberships] = await Promise.all([
+      this.prisma.adGroup.findMany({
+        orderBy: { groupName: 'asc' },
+        include: {
+          namespaces: { select: { service: true } },
+          roles: { include: { role: { select: { id: true, name: true, claims: { select: { claimKey: true } } } } } },
+          claims: { select: { claimKey: true } },
+        },
+      }),
+      this.prisma.userAdGroup.findMany({ select: { groupKey: true, seenAt: true } }),
+    ]);
+
+    const memberCounts = new Map<string, number>();
+    const lastSeen = new Map<string, Date>();
+    for (const m of memberships) {
+      memberCounts.set(m.groupKey, (memberCounts.get(m.groupKey) ?? 0) + 1);
+      const prev = lastSeen.get(m.groupKey);
+      if (!prev || m.seenAt > prev) lastSeen.set(m.groupKey, m.seenAt);
+    }
+
+    const views = groups.map((g) => this.toView(g, memberCounts.get(g.groupKey) ?? 0));
+    return { groups: views };
+  }
+
+  private toView(
+    g: {
+      id: string;
+      groupKey: string;
+      groupName: string;
+      status: string;
+      updatedAt: Date;
+      namespaces: Array<{ service: string }>;
+      roles: Array<{ role: { id: string; name: string; claims: Array<{ claimKey: string }> } }>;
+      claims: Array<{ claimKey: string }>;
+    },
+    memberCount: number,
+  ): AdGroupView {
+    const roles: AdGroupRoleView[] = g.roles
+      .map((gr) => {
+        const keys = gr.role.claims.map((c) => c.claimKey);
+        let namespace = '';
+        try {
+          namespace = keys.length > 0 ? roleNamespaceOf(keys) : '';
+        } catch {
+          namespace = '';
+        }
+        return { id: gr.role.id, name: gr.role.name, namespace };
+      })
+      .sort((a, b) => a.name.localeCompare(b.name));
+    return {
+      id: g.id,
+      groupKey: g.groupKey,
+      groupName: g.groupName,
+      status: g.status === 'active' ? 'active' : 'disabled',
+      namespaces: g.namespaces.map((n) => n.service).sort(),
+      roles,
+      claims: g.claims.map((c) => c.claimKey).sort(),
+      memberCount,
+      updatedAt: g.updatedAt,
+    };
+  }
+
+  private async viewById(id: string): Promise<AdGroupView> {
+    const g = await this.prisma.adGroup.findUnique({
+      where: { id },
+      include: {
+        namespaces: { select: { service: true } },
+        roles: { include: { role: { select: { id: true, name: true, claims: { select: { claimKey: true } } } } } },
+        claims: { select: { claimKey: true } },
+      },
+    });
+    if (!g) throw new ClaimNotFoundError(`AD group '${id}' not found`);
+    const memberCount = await this.prisma.userAdGroup.count({ where: { groupKey: g.groupKey } });
+    return this.toView(g, memberCount);
+  }
+
+  async createGroup(groupName: string, createdBy: string): Promise<AdGroupView> {
+    const parsed = parseAdGroup(groupName);
+    if (!parsed) throw new ClaimValidationError('groupName is required');
+    if (parsed.groupName.length > 200) {
+      throw new ClaimValidationError('groupName must be 200 characters or fewer');
+    }
+    const existing = await this.prisma.adGroup.findUnique({ where: { groupKey: parsed.groupKey } });
+    if (existing) {
+      throw new ClaimValidationError(`AD group '${parsed.groupName}' already exists`);
+    }
+    const created = await this.prisma.adGroup.create({
+      data: {
+        groupKey: parsed.groupKey,
+        groupName: parsed.groupName,
+        status: 'active',
+        createdBy,
+      },
+    });
+    return this.viewById(created.id);
+  }
+
+  async updateGroup(
+    id: string,
+    patch: {
+      status?: unknown;
+      namespaces?: unknown;
+      roleIds?: unknown;
+      claimKeys?: unknown;
+    },
+  ): Promise<AdGroupView> {
+    const group = await this.prisma.adGroup.findUnique({ where: { id } });
+    if (!group) throw new ClaimNotFoundError(`AD group '${id}' not found`);
+
+    const status =
+      patch.status === undefined ? group.status : patch.status === 'active' || patch.status === 'disabled'
+        ? patch.status
+        : (() => {
+            throw new ClaimValidationError("status must be 'active' or 'disabled'");
+          })();
+
+    let namespaceList: string[] | undefined;
+    if (patch.namespaces !== undefined) {
+      if (!Array.isArray(patch.namespaces) || patch.namespaces.some((s) => typeof s !== 'string' || !s.trim())) {
+        throw new ClaimValidationError('namespaces must be an array of non-empty strings');
+      }
+      namespaceList = [...new Set(patch.namespaces.map((s) => (s as string).trim()))];
+      await assertKnownNamespaces(this.prisma, namespaceList);
+    }
+
+    let roleIdList: string[] | undefined;
+    if (patch.roleIds !== undefined) {
+      if (!Array.isArray(patch.roleIds) || patch.roleIds.some((r) => typeof r !== 'string' || !r.trim())) {
+        throw new ClaimValidationError('roleIds must be an array of role ids');
+      }
+      roleIdList = [...new Set(patch.roleIds.map((r) => (r as string).trim()))];
+      const found = await this.prisma.role.findMany({ where: { id: { in: roleIdList } }, select: { id: true } });
+      const foundIds = new Set(found.map((r) => r.id));
+      const missing = roleIdList.filter((r) => !foundIds.has(r));
+      if (missing.length > 0) throw new ClaimValidationError(`unknown role(s): ${missing.join(', ')}`);
+    }
+
+    let claimKeyList: string[] | undefined;
+    if (patch.claimKeys !== undefined) {
+      if (!Array.isArray(patch.claimKeys) || patch.claimKeys.some((c) => typeof c !== 'string' || !c.trim())) {
+        throw new ClaimValidationError('claimKeys must be an array of claim keys');
+      }
+      claimKeyList = [...new Set(patch.claimKeys.map((c) => (c as string).trim()))];
+      for (const key of claimKeyList) await assertGrantable(this.prisma, key);
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.adGroup.update({ where: { id }, data: { status } });
+
+      if (namespaceList !== undefined) {
+        await tx.adGroupNamespace.deleteMany({ where: { adGroupId: id, service: { notIn: namespaceList } } });
+        const existing = await tx.adGroupNamespace.findMany({ where: { adGroupId: id }, select: { service: true } });
+        const have = new Set(existing.map((e) => e.service));
+        for (const service of namespaceList) {
+          if (!have.has(service)) await tx.adGroupNamespace.create({ data: { adGroupId: id, service } });
+        }
+      }
+
+      if (roleIdList !== undefined) {
+        await tx.adGroupRole.deleteMany({ where: { adGroupId: id, roleId: { notIn: roleIdList } } });
+        const existing = await tx.adGroupRole.findMany({ where: { adGroupId: id }, select: { roleId: true } });
+        const have = new Set(existing.map((e) => e.roleId));
+        for (const roleId of roleIdList) {
+          if (!have.has(roleId)) await tx.adGroupRole.create({ data: { adGroupId: id, roleId } });
+        }
+      }
+
+      if (claimKeyList !== undefined) {
+        await tx.adGroupClaim.deleteMany({ where: { adGroupId: id, claimKey: { notIn: claimKeyList } } });
+        const existing = await tx.adGroupClaim.findMany({ where: { adGroupId: id }, select: { claimKey: true } });
+        const have = new Set(existing.map((e) => e.claimKey));
+        for (const claimKey of claimKeyList) {
+          if (!have.has(claimKey)) await tx.adGroupClaim.create({ data: { adGroupId: id, claimKey } });
+        }
+      }
+    });
+
+    return this.viewById(id);
+  }
+
+  async deleteGroup(id: string): Promise<void> {
+    const group = await this.prisma.adGroup.findUnique({ where: { id }, select: { id: true } });
+    if (!group) throw new ClaimNotFoundError(`AD group '${id}' not found`);
+    await this.prisma.adGroup.delete({ where: { id } });
+  }
+
+  async groupMembers(id: string): Promise<{
+    groupId: string;
+    groupKey: string;
+    groupName: string;
+    members: AdGroupMember[];
+  }> {
+    const group = await this.prisma.adGroup.findUnique({ where: { id } });
+    if (!group) throw new ClaimNotFoundError(`AD group '${id}' not found`);
+    const rows = await this.prisma.userAdGroup.findMany({
+      where: { groupKey: group.groupKey },
+      select: {
+        seenAt: true,
+        user: {
+          select: { id: true, username: true, displayName: true, email: true, status: true, adEnabled: true },
+        },
+      },
+    });
+    const members: AdGroupMember[] = rows
+      .map((r) => ({ ...r.user, seenAt: r.seenAt }))
+      .sort((a, b) => a.username.localeCompare(b.username));
+    return { groupId: group.id, groupKey: group.groupKey, groupName: group.groupName, members };
+  }
+}

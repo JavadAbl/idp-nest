@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { isAccountDisabled, isSidString, sidToString, UAC_ACCOUNT_DISABLE } from './sid.js';
+import {
+  escapeLdapFilterBinary,
+  isAccountDisabled,
+  isSidString,
+  sidToString,
+  sidWithRid,
+  UAC_ACCOUNT_DISABLE,
+} from './sid.js';
 
 /**
  * objectSid is a binary LDAP attribute. ldapts hands it back as a Buffer and
@@ -59,6 +66,35 @@ describe('isSidString', () => {
     expect(isSidString('S-1-5-18')).toBe(true); // valid SID, just not a domain user
     expect(isSidString('S-1-5')).toBe(false); // authority only
     expect(isSidString('123')).toBe(false);
+  });
+});
+
+describe('primaryGroupSid (sidWithRid)', () => {
+  it('replaces the last sub-authority with the primary group RID', () => {
+    // user S-1-5-21-1-2-3-1013, primaryGroupID 513 → Domain Users SID
+    const user = sidBuffer([21, 3623811015, 3361044348, 30300820, 1013]);
+    const group = sidWithRid(user, 513)!;
+    expect(sidToString(group)).toBe('S-1-5-21-3623811015-3361044348-30300820-513');
+    // original buffer must not be mutated in place
+    expect(sidToString(user)).toBe('S-1-5-21-3623811015-3361044348-30300820-1013');
+  });
+
+  it('returns null for missing/short values', () => {
+    expect(sidWithRid(undefined, 513)).toBeNull();
+    expect(sidWithRid(Buffer.from('short'), 513)).toBeNull();
+  });
+});
+
+describe('escapeLdapFilterBinary', () => {
+  it('escapes filter-structural and non-printable bytes for SID filters', () => {
+    const sid = sidBuffer([21, 3623811015, 3361044348, 30300820, 513]);
+    const escaped = escapeLdapFilterBinary(sid);
+    // every byte is either a safe printable char or a \xx escape sequence
+    expect(escaped).toMatch(/^(\\[0-9a-f]{2}|[^()*\\\0])+$/);
+    expect(escaped.startsWith('\\01\\05\\00')).toBe(true);
+    // a raw NUL / unescaped parenthesis or asterisk may not survive
+    expect(escaped).not.toContain('\0');
+    expect(escaped.replace(/\\[0-9a-f]{2}/g, '#')).not.toMatch(/[()*]/);
   });
 });
 

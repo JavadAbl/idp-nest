@@ -160,6 +160,7 @@ export function UsersPage() {
       toast(
         `synced ${s.totalInDirectory} directory users — ${s.created} new, ${s.updated} updated, ` +
           `${s.disabled} disabled, ${s.reenabled} re-enabled` +
+          (s.groupsCreated ? `, ${s.groupsCreated} new AD group(s)` : '') +
           (s.skipped ? `, ${s.skipped} skipped` : ''),
         'ok',
       );

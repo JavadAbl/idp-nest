@@ -27,7 +27,7 @@ Phased so that every phase ends with something demoable. Estimates assume one de
 - [ ] Broker consumers: catalog sync (pending → approved workflow) + user-claims binding events, with HMAC verification and namespace-ownership enforcement.
 - [ ] `claims` module: catalog + grants services; `hasClaim`-based validation.
 - [ ] Admin UI: users (create local, disable, reset, force-change), **grant tree** (service / controller / action), effective-permissions view, catalog approval.
-- [ ] AD-group→claim mapping rules (`GroupClaimRule`) for bulk provisioning.
+- [x] AD groups: assign namespaces, roles, claims + active/disable (applied at login and sync).
 
 **Exit criteria:** demo client's `@RequireClaim()` catalog appears in the admin tree; granting `inventory` to a user reflects in their next token; a broker-sent binding event lands correctly.
 

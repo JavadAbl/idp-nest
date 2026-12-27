@@ -2,8 +2,8 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.js';
 import { BrokerService } from '#common/infrastructure/broker/broker.service.js';
 import { BROKER_IDP_KEY } from '#common/infrastructure/broker/broker.module.js';
-import { parseClaimKey } from '#common/utils/claims.js';
 import { ClaimNotFoundError, ClaimValidationError } from './claim-errors.js';
+import { assertGrantable, roleNamespaceOf } from './claim-validation.js';
 
 /**
  * Roles (docs/04): named, reusable collections of claim keys — the renamed
@@ -45,13 +45,7 @@ const NAME_RE = /^[a-z0-9][a-z0-9_-]{1,49}$/;
  *  segment. Throws when keys span namespaces — the single-namespace
  *  constraint above, enforced at create AND at every membership edit. */
 function namespaceOf(claimKeys: string[]): string {
-  const namespaces = [...new Set(claimKeys.map((k) => k.split('.')[0]!))];
-  if (namespaces.length > 1) {
-    throw new ClaimValidationError(
-      `a role may only hold claims of a single namespace — got ${namespaces.sort().join(', ')} (e.g. an hr-admin role can only have hr.* claims)`,
-    );
-  }
-  return namespaces[0]!;
+  return roleNamespaceOf(claimKeys);
 }
 
 @Injectable()
@@ -471,30 +465,8 @@ export class RoleService {
    *  the grant path would reject (retired / not-in-catalog full keys are
    *  refused; shorter keys are wildcard grants and must at least exist in
    *  the catalog under their service[/controller]). */
-  private async assertRoleClaim(claimKey: string): Promise<void> {
-    const parsed = parseClaimKey(claimKey);
-    if (!parsed) {
-      throw new ClaimValidationError(
-        `invalid claim key '${claimKey}' — expected service[.controller[.action]], 1-3 lowercase dot-separated segments`,
-      );
-    }
-    if (parsed.action) {
-      const entry = await this.prisma.claimCatalogEntry.findUnique({ where: { key: claimKey } });
-      if (entry?.status === 'retired') {
-        throw new ClaimValidationError(`claim '${claimKey}' is retired — it cannot enter a role`);
-      }
-      if (!entry) {
-        throw new ClaimValidationError(`claim '${claimKey}' is not in the catalog — no service has declared it`);
-      }
-    } else if (parsed.controller) {
-      const exists = await this.prisma.claimCatalogEntry.findFirst({
-        where: { service: parsed.service, controller: parsed.controller },
-      });
-      if (!exists) throw new ClaimValidationError(`controller '${claimKey}' is not in the catalog`);
-    } else {
-      const exists = await this.prisma.claimCatalogEntry.findFirst({ where: { service: parsed.service } });
-      if (!exists) throw new ClaimValidationError(`service '${claimKey}' is not in the catalog`);
-    }
+  private assertRoleClaim(claimKey: string): Promise<void> {
+    return assertGrantable(this.prisma, claimKey);
   }
 
   private async notifyHolders(roleId: string): Promise<void> {
