@@ -1,6 +1,6 @@
 ---
 name: idp-broker
-description: Claims broker integration over RabbitMQ with the internal IdP: the idp topic exchange topology, queue <namespace>.iam, the signed envelope with HMAC-SHA256 over canonical JSON (with the conformance fixture), publishing the claim catalog via iam.claims.catalog.sync, and consuming iam.session.revoked / iam.user.claims.updated into a deny-cache. Sub-skill of idp-client; load it when wiring catalog publishing or revocation events.
+description: Claims broker integration over RabbitMQ with the internal IdP: the idp topic exchange topology, queue idp.<namespace>.iam, the signed envelope with HMAC-SHA256 over canonical JSON (with the conformance fixture), publishing the claim catalog via iam.claims.catalog.sync, and consuming iam.session.revoked / iam.user.claims.updated into a deny-cache. Sub-skill of idp-client; load it when wiring catalog publishing or revocation events.
 ---
 
 # Claims broker — RabbitMQ
@@ -18,12 +18,14 @@ the IdP's is `idp`.
 ```
 Exchange:  idp        type=topic    durable=true
 IdP inbound:  queue idp.iam   bound iam.claims.#, iam.user.claims.granted
-Your inbound:  queue <namespace>.iam (durable)  bound iam.session.revoked, iam.user.claims.updated
+Your inbound:  queue idp.<namespace>.iam (durable)  bound iam.session.revoked, iam.user.claims.updated
 ```
 
 - Routing key = **event name verbatim** (`iam.session.revoked` is published
   with routing key `iam.session.revoked`).
-- Queue name = `<serviceNamespace>.iam` — the **namespace**, not clientId.
+- Queue name = `idp.<serviceNamespace>.iam` — the **namespace**, not clientId.
+  The `idp.` prefix scopes the queue to the IdP on a shared broker, so it
+  cannot collide with another service's queues.
 - Messages: `persistent: true`, `contentType: application/json`. AMQP 0-9-1
   topic semantics only.
 

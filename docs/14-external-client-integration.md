@@ -426,7 +426,7 @@ IdP inbound:
   bound: iam.user.claims.granted (denied by policy; see §2.5)
 
 Your inbound:
-  queue  <namespace>.iam         durable=true
+  queue  idp.<namespace>.iam     durable=true
   bound: iam.session.revoked
   bound: iam.user.claims.updated
 ```
@@ -436,10 +436,10 @@ Notes that matter:
 - **Routing key = the event name verbatim.** Not `<domain>.<event>`, not a
   dotted variant. `iam.session.revoked` is published with routing key
   `iam.session.revoked`.
-- **Declare your queue as `<your-namespace>.iam`**, durable. The namespace is
+- **Declare your queue as `idp.<your-namespace>.iam`**, durable. The namespace is
   your `serviceNamespace` from registration ([§0](#0-registration)), not your
   `clientId` — they usually match, but the namespace is what the IdP routes
-  claims by.
+  claims by. The `idp.` prefix keeps the queue unique on the shared broker.
 - **Bind only the two events you consume.** The IdP publishes `iam.session.revoked`
   and `iam.user.claims.updated`; no other service events exist.
 - Messages are published `persistent: true`, `contentType: application/json`.
