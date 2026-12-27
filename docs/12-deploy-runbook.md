@@ -11,6 +11,7 @@ Target shape (`docker-compose.yml`):
             │  /.well-known/*          → idp:3000             │
             │  /api/* /oidc/*          → idp:3000             │
             │  /interaction/* /branding/* → idp:3000          │
+            │  /docs* (public Swagger) → idp:3000             │
             │  /*                      → admin-web:80 (SPA)   │
             └──────────────┬───────────────────┬──────────────┘
                      ┌─────┴─────┐      ┌──────┴──────┐

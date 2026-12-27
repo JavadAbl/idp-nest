@@ -21,17 +21,18 @@ import { SvcModule } from '#modules/svc/svc.module.js';
  * with includeNames('svc'), /admin/docs the full one. OpenAPI JSON lives at
  * /docs-json and /admin/docs-json for codegen pipelines.
  *
- * Dev-only (the same isProd() gate the old single swagger had): the admin
- * docs would be a production footgun even behind Basic — prod teams should
- * generate clients from the committed JSON, not a live UI.
+ * The PUBLIC variant is mounted in every environment: it is the client-facing
+ * service API reference promised by docs/14 and linked from the skills docs,
+ * and its document contains only the svc surface. The complete /admin/docs
+ * variant stays dev/staging-only (the same isProd() gate the old single
+ * swagger had): it would be a production footgun even behind Basic — prod
+ * teams should generate clients from the committed JSON, not a live UI.
  */
 const DEV_DOCS_USERNAME = 'docs';
 const DEV_DOCS_PASSWORD = 'docs-password';
 
 export function mountSwagger(app: INestApplication, opts: { isProd: boolean }): void {
-  if (opts.isProd) return;
-
-  // ── public: the /svc API only ────────────────────────────
+  // ── public: the /svc API only (all environments) ─────────
   const publicConfig = new DocumentBuilder()
     .setTitle('idp-nest Service API')
     .setDescription(
@@ -46,6 +47,10 @@ export function mountSwagger(app: INestApplication, opts: { isProd: boolean }): 
     .build();
   const publicDoc = () => SwaggerModule.createDocument(app, publicConfig, { include: [SvcModule] });
   SwaggerModule.setup('docs', app, publicDoc);
+
+  // The complete API (admin console + svc) is dev/staging-only. The public
+  // /docs variant above stays available in production.
+  if (opts.isProd) return;
 
   // ── protected: everything (admin console + svc) ───────────
   const adminConfig = new DocumentBuilder()

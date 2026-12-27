@@ -270,4 +270,18 @@ describe('Trusted clients + svc write API (e2e)', () => {
       expect(tags.has(expected)).toBe(true);
     }
   });
+
+  it('production mount keeps the public /docs but drops the complete /admin/docs surface', async () => {
+    const prodApp = await createIdpTestApp(undefined, { swaggerIsProd: true });
+    await prodApp.init();
+    try {
+      const json = await request(prodApp.getHttpServer()).get('/docs-json').expect(200);
+      expect(json.body.info.title).toBe('idp-nest Service API');
+      await request(prodApp.getHttpServer()).get('/docs').expect(200);
+      await request(prodApp.getHttpServer()).get('/admin/docs').expect(404);
+      await request(prodApp.getHttpServer()).get('/admin/docs-json').expect(404);
+    } finally {
+      await prodApp.close();
+    }
+  });
 });

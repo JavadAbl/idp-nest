@@ -69,6 +69,7 @@ export function mountIdpRoutes(app: INestApplication): void {
  */
 export async function createIdpTestApp(
   extra?: (builder: TestingModuleBuilder) => TestingModuleBuilder,
+  opts?: { swaggerIsProd?: boolean },
 ): Promise<INestApplication> {
   const builder = withTestBroker(withTestRedis(Test.createTestingModule({ imports: [AppModule] })));
   const moduleFixture = await (extra ? extra(builder) : builder).compile();
@@ -77,6 +78,6 @@ export async function createIdpTestApp(
   mountIdpRoutes(app);
   // Same swagger variants as main.ts: the /docs + /admin/docs suites must
   // exercise the REAL mounts, not a lookalike.
-  mountSwagger(app, { isProd: process.env.NODE_ENV === 'production' });
+  mountSwagger(app, { isProd: opts?.swaggerIsProd ?? process.env.NODE_ENV === 'production' });
   return app;
 }

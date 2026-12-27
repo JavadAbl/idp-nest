@@ -122,8 +122,9 @@ async function bootstrap() {
   });
 
   // Two swagger variants (docs/06): a PUBLIC one at /docs carrying only the
-  // service-facing /svc API, and a password-protected one at /admin/docs with
-  // every endpoint (console + svc). Dev/staging only, same as before.
+  // service-facing /svc API (client-facing, mounted in every environment), and
+  // a password-protected one at /admin/docs with the complete surface
+  // (dev/staging only).
   mountSwagger(app, { isProd: isProd() });
 
   app.useGlobalPipes(

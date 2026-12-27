@@ -41,6 +41,10 @@ RUN apk add --no-cache dumb-init
 COPY --from=builder --chown=node:node /app/node_modules /app/node_modules
 COPY --from=builder --chown=node:node /app/apps/idp-api/dist ./dist
 COPY --from=builder --chown=node:node /app/apps/idp-api/package.json ./package.json
+# Client skills served at /api/skills. SkillsController walks up from its
+# compiled location looking for a `skills/<name>/SKILL.md` directory; without
+# this the deployed page renders with an empty skill list.
+COPY --from=builder --chown=node:node /app/skills /app/skills
 
 # Runtime state lives in Redis and the external SQL Server. Logs are written
 # relative to the process cwd (this WORKDIR), so they need their own writable
