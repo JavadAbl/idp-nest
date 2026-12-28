@@ -271,6 +271,7 @@ export class AdSyncService implements OnModuleInit, OnApplicationBootstrap {
           } as never);
           rebound++;
           await this.adGroups.syncUserMembership(collision.id, parseAdGroups(entry.groups ?? []), startedAt);
+          await this.adGroups.applyGroupsForUser(collision.id, entry.username, entry.groups ?? []);
           this.logger.warn(
             `rebound '${entry.username}' to a new objectSid (${collision.externalId} → ${entry.externalId}) — ` +
               'the directory account was recreated',

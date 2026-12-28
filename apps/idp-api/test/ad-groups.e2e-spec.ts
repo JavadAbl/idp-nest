@@ -474,6 +474,61 @@ describe('AD groups (e2e)', () => {
     expect(observed).toHaveLength(0);
   });
 
+  it('editing an AD group rule re-applies immediately to observed members and shows in /svc/me/users', async () => {
+    // Alice logs in with the group already observed (no rules configured yet).
+    const created = await admin('post', '/api/ad-groups', { groupName: 'Inventory-Admins' });
+    const id = created.body.id as string;
+    const alice = await prisma.user.findUniqueOrThrow({
+      where: { source_externalId: { source: 'ad', externalId: ACCOUNT.sid } },
+    });
+    // Seed the observed membership directly (as a prior login/sync would have).
+    await prisma.userAdGroup.upsert({
+      where: { userId_groupKey: { userId: alice.id, groupKey: 'inventory-admins' } },
+      update: {},
+      create: { userId: alice.id, groupKey: 'inventory-admins', groupName: 'Inventory-Admins', dn: GROUP_DN },
+    });
+
+    // Still no namespace before the rule edit.
+    expect(
+      await prisma.userNamespace.findUnique({ where: { userId_service: { userId: alice.id, service: 'sales' } } }),
+    ).toBeNull();
+
+    // The admin attaches the sales namespace + claim to the AD group.
+    const patch = await admin('patch', `/api/ad-groups/${id}`, {
+      namespaces: [SALES_CLIENT.namespace],
+      claimKeys: ['sales.deals.list'],
+    });
+    expect(patch.status).toBe(200);
+
+    // Materialized immediately for the observed member — no login/sync needed.
+    const ns = await prisma.userNamespace.findUnique({
+      where: { userId_service: { userId: alice.id, service: SALES_CLIENT.namespace } },
+    });
+    expect(ns?.assignedBy).toBe('group-rule');
+    expect(
+      (await prisma.grant.findMany({ where: { userId: alice.id, claimKey: 'sales.deals.list' } })).some(
+        (g) => g.grantedBy === 'group-rule',
+      ),
+    ).toBe(true);
+
+    // And the group-only member is listed by the trusted client's user list.
+    await prisma.oidcClient.update({ where: { clientId: HR_CLIENT.clientId }, data: { trusted: false } });
+    const basic = `Basic ${Buffer.from(`${SALES_CLIENT.clientId}:${SALES_CLIENT.clientSecret}`).toString('base64')}`;
+    const users = await request(app.getHttpServer())
+      .get('/api/svc/me/users?pageSize=100')
+      .set('authorization', basic)
+      .expect(200);
+    const names = (users.body.items as Array<{ username: string }>).map((u) => u.username);
+    expect(names).toContain(ACCOUNT.username);
+
+    // Disabling the group removes the materialized row immediately too.
+    await admin('patch', `/api/ad-groups/${id}`, { status: 'disabled' });
+    expect(
+      await prisma.userNamespace.findUnique({ where: { userId_service: { userId: alice.id, service: 'sales' } } }),
+    ).toBeNull();
+    expect(await prisma.grant.count({ where: { userId: alice.id, claimKey: 'sales.deals.list', grantedBy: 'group-rule' } })).toBe(0);
+  });
+
   it('disabling a group removes its rules (namespace/claim) at the next login without blocking it', async () => {
     // Configure Inventory-Admins to grant the sales namespace + claim for alice.
     const created = await admin('post', '/api/ad-groups', { groupName: 'Inventory-Admins' });

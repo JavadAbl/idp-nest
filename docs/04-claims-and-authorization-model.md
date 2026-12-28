@@ -238,7 +238,7 @@ second click on a menu, so there isn't one.
 1. **The IdP owns the namespace** — clients send `controller/action`; the IdP prefixes it from the verified client row. A client cannot name, guess or spoof another service's namespace.
 2. **Signed events** — per-service HMAC keys (or mTLS) on every broker message; provenance is verified — and the verified row is what supplies the namespace — before applying.
 3. **Grants bind to canonical `sub`** — source-agnostic; AD and local users are handled identically.
-4. **Services never grant** — the console is the sole writer of `Grant` rows (plus AD group rules at login). `iam.user.claims.granted` is rejected at the broker boundary, not merely undocumented.
+4. **Services never grant** — the console is the sole writer of `Grant` rows (plus group rules materialized at login/sync or immediately on rule edits). `iam.user.claims.granted` is rejected at the broker boundary, not merely undocumented.
 
 ### Revocation events (IdP → services)
 

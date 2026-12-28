@@ -584,6 +584,8 @@ export class AdGroupService {
 
     if (group.source === 'local') {
       await this.reapplyLocalGroupMembers(id);
+    } else {
+      await this.reapplyAdGroupMembers(group.groupKey);
     }
     return this.viewById(id);
   }
@@ -592,6 +594,26 @@ export class AdGroupService {
   private async reapplyLocalGroupMembers(groupId: string): Promise<void> {
     const members = await this.prisma.localGroupMember.findMany({
       where: { adGroupId: groupId },
+      select: { user: { select: { id: true, username: true } } },
+    });
+    for (const m of members) {
+      try {
+        await this.reconcileUserGroups(m.user.id, m.user.username);
+      } catch (err) {
+        this.logger.warn(`group rules re-apply failed for '${m.user.username}': ${String(err)}`);
+      }
+    }
+  }
+
+  /**
+   * Re-apply group rules to every observed member of an AD group after a
+   * rule edit (namespace/role/claim or status). Membership comes from the
+   * UserAdGroup rows recorded at login/sync; users never seen yet have no
+   * rows and pick the rules up at their next login/sync as usual.
+   */
+  private async reapplyAdGroupMembers(groupKey: string): Promise<void> {
+    const members = await this.prisma.userAdGroup.findMany({
+      where: { groupKey },
       select: { user: { select: { id: true, username: true } } },
     });
     for (const m of members) {
