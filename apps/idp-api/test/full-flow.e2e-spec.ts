@@ -38,8 +38,10 @@ const NAMESPACE = 'flow-e2e';
 const REDIRECT = 'http://localhost:4300/callback';
 const RESOURCE = `${IDP}/rs/${NAMESPACE}`;
 const USERNAME = 'flow-e2e-user';
+const STORED_USERNAME = `${NAMESPACE}_${USERNAME}`;
 const PASSWORD = 'flow-e2e-pass-123';
 const ROLE_NAME = 'flow-e2e-editor';
+const STORED_ROLE_NAME = `${NAMESPACE}_${ROLE_NAME}`;
 
 const ADMIN_USERNAME = process.env.IDP_ADMIN_USERNAME ?? 'admin';
 const ADMIN_PASSWORD = process.env.IDP_ADMIN_PASSWORD ?? 'admin';
@@ -123,7 +125,7 @@ describe('Full client flow: register → catalog → grants → OIDC claims (e2e
 
   /** Remove every row this suite owns (idempotent across runs on the shared DB). */
   async function cleanup(): Promise<void> {
-    const user = await prisma.user.findUnique({ where: { username: USERNAME } });
+    const user = await prisma.user.findUnique({ where: { username: STORED_USERNAME } });
     if (user) {
       await prisma.grant.deleteMany({ where: { userId: user.id } });
       await prisma.userRole.deleteMany({ where: { userId: user.id } });
@@ -132,7 +134,7 @@ describe('Full client flow: register → catalog → grants → OIDC claims (e2e
       await prisma.userNamespace.deleteMany({ where: { userId: user.id } });
       await prisma.user.delete({ where: { id: user.id } });
     }
-    const role = await prisma.role.findUnique({ where: { name: ROLE_NAME } });
+    const role = await prisma.role.findUnique({ where: { name: STORED_ROLE_NAME } });
     if (role) {
       await prisma.roleClaim.deleteMany({ where: { roleId: role.id } });
       await prisma.userRole.deleteMany({ where: { roleId: role.id } });
@@ -203,6 +205,7 @@ describe('Full client flow: register → catalog → grants → OIDC claims (e2e
       .send({ username: USERNAME, password: PASSWORD, displayName: 'Flow E2E User' })
       .expect(201);
     userId = (user.body as { id: string }).id;
+    expect(user.body.username).toBe(STORED_USERNAME);
     expect(user.body.namespaces).toEqual([NAMESPACE]);
 
     // The login gate prerequisite: the user now holds the namespace.
@@ -266,6 +269,7 @@ describe('Full client flow: register → catalog → grants → OIDC claims (e2e
       .set('authorization', basicAuth())
       .send({ name: ROLE_NAME, claimKeys: [`${NAMESPACE}.orders.cancel`] })
       .expect(201);
+    expect(role.body.name).toBe(STORED_ROLE_NAME);
     expect(role.body.namespace).toBe(NAMESPACE);
 
     const assigned = await request(app.getHttpServer())
@@ -284,11 +288,11 @@ describe('Full client flow: register → catalog → grants → OIDC claims (e2e
       (view.body.claims as Array<{ claimKey: string; grantedBy: string }>).map((c) => [c.claimKey, c.grantedBy]),
     );
     expect(byKey.get(`${NAMESPACE}.orders.list`)).toBe(`svc:${CLIENT_ID}`);
-    expect(byKey.get(`${NAMESPACE}.orders.cancel`)).toBe(`role:${ROLE_NAME}`);
+    expect(byKey.get(`${NAMESPACE}.orders.cancel`)).toBe(`role:${STORED_ROLE_NAME}`);
   });
 
   it('6) the user logs in via OIDC and the access token carries exactly the granted claims', async () => {
-    const res = await login(USERNAME, PASSWORD);
+    const res = await login(STORED_USERNAME, PASSWORD);
     expect(res.status).toBe(200);
     expect(res.accessToken).toBeTruthy();
 

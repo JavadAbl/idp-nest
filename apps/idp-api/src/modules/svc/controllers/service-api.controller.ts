@@ -24,6 +24,7 @@ import { NamespaceService } from '#modules/claims/services/namespace.service.js'
 import { RoleService } from '#modules/claims/services/role.service.js';
 import { UsersServiceContract } from '#modules/user/contracts/user-service.contract.js';
 import { ServiceAuthGuard } from '#common/guards/service-auth.guard.js';
+import { qualifyClientName } from '#common/utils/client-name.js';
 import { mapSvcErrors } from './svc-errors.js';
 
 /**
@@ -177,19 +178,21 @@ export class ServiceApiController {
     summary: 'TRUSTED clients only: create a local user bound to my namespace',
     description:
       'Body: { username, password, email?, displayName? } — creates a local account with a permanent password and ' +
-      'exactly this client\u2019s namespace membership. Namespace is derived from the authenticated client row, never ' +
-      'the body. 403 when the client is not trusted; 409 when the username already exists.',
+      'exactly this client\u2019s namespace membership. The stored username is namespaced as ' +
+      '`<serviceNamespace>_<username>` (an already-prefixed username is not doubled). Namespace is derived from ' +
+      'the authenticated client row, never the body. 403 when the client is not trusted; 409 when the username ' +
+      'already exists.',
   })
   async createUser(
     @Req() req: SvcRequest,
     @Body() body: { username?: string; password?: string; email?: string; displayName?: string },
   ) {
     this.assertTrusted(req);
-    const username = typeof body?.username === 'string' ? body.username.trim() : '';
+    const rawUsername = typeof body?.username === 'string' ? body.username.trim() : '';
     const password = typeof body?.password === 'string' ? body.password : '';
     const email = typeof body?.email === 'string' ? body.email.trim() : undefined;
     const displayName = typeof body?.displayName === 'string' ? body.displayName.trim() : undefined;
-    if (username.length < 3 || username.length > 100) {
+    if (rawUsername.length < 3 || rawUsername.length > 100) {
       throw new BadRequestException('username must be 3–100 characters');
     }
     if (password.length < 10 || password.length > 128) {
@@ -203,6 +206,7 @@ export class ServiceApiController {
     }
 
     const actor = `svc:${req.service!.clientId}`;
+    const username = qualifyClientName(req.service!.serviceNamespace, rawUsername);
     const user = await this.users.userCreateLocal({
       username,
       password,
@@ -311,6 +315,7 @@ export class ServiceApiController {
     summary: 'TRUSTED clients only: create a role in my namespace',
     description:
       'Body: { name, claimKeys, description? } — every claim key must belong to this client\u2019s namespace and be in the approved catalog. ' +
+      'The stored role name is namespaced as `<serviceNamespace>_<name>` (an already-prefixed name is not doubled). ' +
       '403 when the client is not trusted.',
   })
   async createRole(

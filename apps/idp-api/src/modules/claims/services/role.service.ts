@@ -4,6 +4,7 @@ import { BrokerService } from '#common/infrastructure/broker/broker.service.js';
 import { BROKER_IDP_KEY } from '#common/infrastructure/broker/broker.module.js';
 import { ClaimNotFoundError, ClaimValidationError } from './claim-errors.js';
 import { assertGrantable, roleNamespaceOf } from './claim-validation.js';
+import { qualifyClientName } from '#common/utils/client-name.js';
 
 /**
  * Roles (docs/04): named, reusable collections of claim keys — the renamed
@@ -124,7 +125,10 @@ export class RoleService {
     return roles.filter((r) => r.namespace === namespace);
   }
 
-  /** Create a role in `namespace`; every claim key must live there. */
+  /** Create a role in `namespace`; every claim key must live there. The
+   *  stored role name is namespaced as `<namespace>_<name>` (idempotent) so
+   *  roles created by different clients can never collide on the global
+   *  unique name. */
   async createRoleInNamespace(
     namespace: string,
     name: string,
@@ -137,10 +141,12 @@ export class RoleService {
     }
     const claims = [...new Set(claimKeys.map((k) => (typeof k === 'string' ? k.trim() : '')).filter(Boolean))];
     this.assertKeysInNamespace(namespace, claims);
-    return this.createRole(name, claims, by, description);
+    const qualifiedName = qualifyClientName(namespace, name);
+    return this.createRole(qualifiedName, claims, by, description);
   }
 
-  /** Edit a role in `namespace`; replacing its claim set may not leave it. */
+  /** Edit a role in `namespace`; replacing its claim set may not leave it.
+   *  A renamed role is namespaced the same way as creation. */
   async updateRoleInNamespace(
     namespace: string,
     id: string,
@@ -157,7 +163,8 @@ export class RoleService {
       ];
       this.assertKeysInNamespace(namespace, claims);
     }
-    return this.updateRole(id, payload, by);
+    const qualified = payload.name !== undefined ? { ...payload, name: qualifyClientName(namespace, payload.name) } : payload;
+    return this.updateRole(id, qualified, by);
   }
 
   /** Delete a role in `namespace`; holders lose its keys (cascade). */

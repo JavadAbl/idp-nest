@@ -60,11 +60,11 @@ describe('Trusted clients + svc role API (e2e)', () => {
     salesUserId = (await prisma.user.findUniqueOrThrow({ where: { username: 'svc-role-sales-user' } })).id;
     hrOnlyUserId = (await prisma.user.findUniqueOrThrow({ where: { username: 'svc-role-hr-user' } })).id;
 
-    await cleanupRoles(['e2e-svc-sales-editor', 'e2e-svc-sales-editor-v2', 'e2e-svc-hr-admin']);
+    await cleanupRoles(['sales_e2e-svc-sales-editor', 'sales_e2e-svc-sales-editor-v2', 'sales_e2e-svc-sales-prefixed', 'e2e-svc-hr-admin']);
   });
 
   afterAll(async () => {
-    await cleanupRoles(['e2e-svc-sales-editor', 'e2e-svc-sales-editor-v2', 'e2e-svc-hr-admin']);
+    await cleanupRoles(['sales_e2e-svc-sales-editor', 'sales_e2e-svc-sales-editor-v2', 'sales_e2e-svc-sales-prefixed', 'e2e-svc-hr-admin']);
     await app?.close();
   });
 
@@ -102,7 +102,7 @@ describe('Trusted clients + svc role API (e2e)', () => {
     expect((res.body as Array<{ namespace: string }>).every((r) => r.namespace === 'sales')).toBe(true);
   });
 
-  it('trusted client: create role in own namespace; foreign keys and unknown catalog keys are 400', async () => {
+  it('trusted client: create role in own namespace; stored name is namespace-prefixed; foreign keys and unknown catalog keys are 400', async () => {
     const created = await request(app.getHttpServer())
       .post('/api/svc/me/roles')
       .set('authorization', sales())
@@ -112,8 +112,21 @@ describe('Trusted clients + svc role API (e2e)', () => {
         claimKeys: ['sales.deals.list', 'sales.deals.update'],
       })
       .expect(201);
+    expect(created.body.name).toBe('sales_e2e-svc-sales-editor');
     expect(created.body.namespace).toBe('sales');
     expect(created.body.claims).toEqual(['sales.deals.list', 'sales.deals.update']);
+
+    // An already-prefixed name is not doubled, and two namespaces cannot collide.
+    const prefixed = await request(app.getHttpServer())
+      .post('/api/svc/me/roles')
+      .set('authorization', sales())
+      .send({
+        name: 'sales_e2e-svc-sales-prefixed',
+        claimKeys: ['sales.deals.list'],
+      })
+      .expect(201);
+    expect(prefixed.body.name).toBe('sales_e2e-svc-sales-prefixed');
+    expect(await prisma.role.count({ where: { name: 'sales_sales_e2e-svc-sales-prefixed' } })).toBe(0);
 
     const foreign = await request(app.getHttpServer())
       .post('/api/svc/me/roles')
@@ -135,7 +148,7 @@ describe('Trusted clients + svc role API (e2e)', () => {
       .get('/api/svc/me/roles')
       .set('authorization', sales())
       .expect(200);
-    const role = (list.body as Array<{ id: string; name: string }>).find((r) => r.name === 'e2e-svc-sales-editor')!;
+    const role = (list.body as Array<{ id: string; name: string }>).find((r) => r.name === 'sales_e2e-svc-sales-editor')!;
     const hrRole = await prisma.role.findUniqueOrThrow({ where: { name: 'e2e-svc-hr-admin' } });
 
     // foreign role id → 404 (no existence oracle)
@@ -176,7 +189,7 @@ describe('Trusted clients + svc role API (e2e)', () => {
       .get('/api/svc/me/roles')
       .set('authorization', sales())
       .expect(200);
-    const role = (list.body as Array<{ id: string; name: string }>).find((r) => r.name === 'e2e-svc-sales-editor')!;
+    const role = (list.body as Array<{ id: string; name: string }>).find((r) => r.name === 'sales_e2e-svc-sales-editor')!;
 
     const ghost = '00000000-0000-4000-8000-000000000000';
     const res = await request(app.getHttpServer())
@@ -205,14 +218,14 @@ describe('Trusted clients + svc role API (e2e)', () => {
       c.grantedBy.startsWith('role:'),
     );
     expect(fromRole.map((c) => c.claimKey).sort()).toEqual(['sales.deals.list', 'sales.deals.update']);
-    expect(fromRole[0]?.grantedBy).toBe('role:e2e-svc-sales-editor');
+    expect(fromRole[0]?.grantedBy).toBe('role:sales_e2e-svc-sales-editor');
 
     // per-user roles read is open and scoped to related users
     const userRoles = await request(app.getHttpServer())
       .get(`/api/svc/me/users/${salesUserId}/roles`)
       .set('authorization', sales())
       .expect(200);
-    expect((userRoles.body as Array<{ name: string }>).map((r) => r.name)).toContain('e2e-svc-sales-editor');
+    expect((userRoles.body as Array<{ name: string }>).map((r) => r.name)).toContain('sales_e2e-svc-sales-editor');
 
     const nonRelated = await request(app.getHttpServer())
       .get(`/api/svc/me/users/${hrOnlyUserId}/roles`)
@@ -226,7 +239,7 @@ describe('Trusted clients + svc role API (e2e)', () => {
       .get('/api/svc/me/roles')
       .set('authorization', sales())
       .expect(200);
-    const role = (list.body as Array<{ id: string; name: string }>).find((r) => r.name === 'e2e-svc-sales-editor')!;
+    const role = (list.body as Array<{ id: string; name: string }>).find((r) => r.name === 'sales_e2e-svc-sales-editor')!;
 
     // non-related user → 404 before any assignment lookup
     const nonRelated = await request(app.getHttpServer())

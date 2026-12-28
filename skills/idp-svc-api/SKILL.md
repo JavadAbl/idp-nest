@@ -85,9 +85,11 @@ from the authenticated client row, never from the request body.
 - `POST /api/svc/me/users` — body `{ "username", "password", "email?",
   "displayName?" }` (username 3–100, password 10–128, valid email). Creates
   a **local** user with a permanent initial password and **exactly** your
-  `serviceNamespace` membership. `201` returns `{ id, username, email,
-  displayName, source, status, namespaces }`. Duplicate username → `409`.
-  Cannot set other namespaces or any other field.
+  `serviceNamespace` membership. The stored username is namespaced as
+  `<serviceNamespace>_<username>` (e.g. namespace `sales` + `admin` →
+  `sales_admin`; an already-prefixed username is not doubled). `201` returns
+  `{ id, username, email, displayName, source, status, namespaces }`.
+  Duplicate username → `409`. Cannot set other namespaces or any other field.
 - `PATCH /api/svc/me/users/:userId/password` — body `{ "password" }`
   (10–128). Changes a **local** user's password permanently (resets lockout).
   The target must hold your namespace: unknown and non-member ids both return
@@ -115,10 +117,13 @@ request input.
   user is not a member).
 - `POST /api/svc/me/roles` — body `{ "name", "claimKeys": [...], "description?" }`.
   Every key must be in your namespace and the approved catalog; a foreign
-  key is 400. Namespace is derived from the keys, so it is always yours.
-  Returns `201` with the role view.
+  key is 400. The stored role name is namespaced as
+  `<serviceNamespace>_<name>` (idempotent, e.g. `sales_editor`), so two
+  namespaces can never collide. Namespace is derived from the keys, so it is
+  always yours. Returns `201` with the role view.
 - `PATCH /api/svc/me/roles/:roleId` — replace `claimKeys` / `name` /
-  `description`; the edit may not leave your namespace. Returns the role view.
+  `description`; the edit may not leave your namespace. A renamed role is
+  namespaced the same way as creation. Returns the role view.
 - `DELETE /api/svc/me/roles/:roleId` — holders lose its keys (cascade). `204`.
 - `POST /api/svc/me/roles/:roleId/assign` — body `{ "userIds": [...], "reason?" }`.
   Response `{ assigned: number, assignedIds: string[], skipped: [{ userId,

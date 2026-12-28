@@ -99,7 +99,10 @@ Rules:
   delete and assign/unassign to its related users. The namespace is derived
   from the authenticated client row; foreign claim keys are 400, foreign
   role ids are 404 (no existence oracle), and role writes are gated on
-  `OidcClient.trusted` (untrusted → 403). Assignment still requires the
+  `OidcClient.trusted` (untrusted → 403). Client-created role names are
+  stored namespaced as `<serviceNamespace>_<name>` (idempotent), the same
+  rule as client-created users, so two namespaces can never collide on the
+  globally unique name. Assignment still requires the
   target user to hold the role's namespace, and non-related/unknown user
   ids share one skip reason. Trusted clients may also create **local** users
   bound to exactly their own namespace and change the password of a local

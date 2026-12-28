@@ -654,8 +654,8 @@ ids are `404` (they do not exist for this client).
 
 | Method | Path | Body / effect |
 | --- | --- | --- |
-| `POST` | `/api/svc/me/roles` | `{ name, claimKeys: string[], description? }` — every key must be your namespace + approved catalog. `201` |
-| `PATCH` | `/api/svc/me/roles/:roleId` | `{ name?, description? \| null, claimKeys? }` — replace; cannot leave your namespace |
+| `POST` | `/api/svc/me/roles` | `{ name, claimKeys: string[], description? }` — every key must be your namespace + approved catalog. The stored name is namespaced as `<serviceNamespace>_<name>` (idempotent). `201` |
+| `PATCH` | `/api/svc/me/roles/:roleId` | `{ name?, description? \| null, claimKeys? }` — replace; cannot leave your namespace. A renamed role is namespaced the same way. |
 | `DELETE` | `/api/svc/me/roles/:roleId` | Delete; holders lose its keys (assignments cascade). `204` |
 | `POST` | `/api/svc/me/roles/:roleId/assign` | `{ userIds: string[], reason? }` → `{ assigned, assignedIds, skipped: [{ userId, reason }] }` |
 | `DELETE` | `/api/svc/me/roles/:roleId/assign/:userId` | Unassign one related user. `204` |
@@ -686,12 +686,15 @@ client row — never from the request body.
 
 | Method | Path | Body / effect |
 | --- | --- | --- |
-| `POST` | `/api/svc/me/users` | `{ username, password, email?, displayName? }` — creates a LOCAL user with a permanent password and **exactly** this client's namespace membership. `201` returns `{ id, username, email, displayName, source, status, namespaces }`. Duplicate username → `409`. |
+| `POST` | `/api/svc/me/users` | `{ username, password, email?, displayName? }` — creates a LOCAL user with a permanent password and **exactly** this client's namespace membership. The stored username is namespaced as `<serviceNamespace>_<username>` (an already-prefixed name is not doubled). `201` returns `{ id, username, email, displayName, source, status, namespaces }`. Duplicate username → `409`. |
 | `PATCH` | `/api/svc/me/users/:userId/password` | `{ password }` — changes the password (permanent) of a LOCAL user holding this client's namespace. Unknown/non-member → `404` (identical message — no existence oracle); AD user → `409`. |
 
 Guardrails:
 - Creation always sets `source='local'`, `createdBy='svc:<clientId>'`, and one
   membership row in the client's namespace (`assignedBy='svc:<clientId>'`).
+  The stored username is prefixed with the client's namespace
+  (`<serviceNamespace>_<username>`; idempotent if already prefixed), so two
+  clients creating the same bare name never collide.
   Clients cannot add other namespaces, edit profile fields after creation, or
   change status.
 - Password change requires the target user to hold the client's namespace.

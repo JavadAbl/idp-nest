@@ -80,14 +80,15 @@ describe('Trusted clients: user creation + password change (e2e)', () => {
   }
 
   const TEST_USERNAMES = [
-    'svc-created-sales',
-    'svc-created-sales-dup',
-    'svc-dup-probe',
+    'sales_svc-created-sales',
+    'sales_svc-created-sales-dup',
+    'sales_svc-dup-probe',
+    'sales_svc-created-prefixed',
     'svc-shared-user',
     'svc-hr-only-user',
     'svc-ad-user',
     'admin-edit-local',
-    'svc-created-ns-probe',
+    'sales_svc-created-ns-probe',
   ];
 
   const cleanupUsers = async () => {
@@ -147,7 +148,7 @@ describe('Trusted clients: user creation + password change (e2e)', () => {
     expect(String(pwd.body.message)).toContain('not trusted');
   });
 
-  it('trusted client creates a local user bound to exactly its own namespace', async () => {
+  it('trusted client creates a local user bound to exactly its own namespace (name is namespaced)', async () => {
     const created = await request(app.getHttpServer())
       .post('/api/svc/me/users')
       .set('authorization', sales())
@@ -159,19 +160,30 @@ describe('Trusted clients: user creation + password change (e2e)', () => {
       })
       .expect(201);
 
-    expect(created.body.username).toBe('svc-created-sales');
+    expect(created.body.username).toBe(`${SALES_CLIENT.namespace}_svc-created-sales`);
     expect(created.body.source).toBe('local');
     expect(created.body.status).toBe('active');
     expect(created.body.namespaces).toEqual(['sales']);
 
     const row = await prisma.user.findUniqueOrThrow({
-      where: { username: 'svc-created-sales' },
+      where: { username: 'sales_svc-created-sales' },
       include: { namespaces: true, localCredential: true },
     });
     expect(row.createdBy).toBe(`svc:${SALES_CLIENT.clientId}`);
     expect(row.namespaces.map((n) => n.service)).toEqual([SALES_CLIENT.namespace]);
     expect(row.namespaces[0].assignedBy).toBe(`svc:${SALES_CLIENT.clientId}`);
     expect(row.localCredential).not.toBeNull();
+  });
+
+  it('client-supplied username that already carries the namespace prefix is not doubled', async () => {
+    const created = await request(app.getHttpServer())
+      .post('/api/svc/me/users')
+      .set('authorization', sales())
+      .send({ username: 'sales_svc-created-prefixed', password: 'password-12345' })
+      .expect(201);
+    expect(created.body.username).toBe('sales_svc-created-prefixed');
+    expect(await prisma.user.count({ where: { username: 'sales_svc-created-prefixed' } })).toBe(1);
+    expect(await prisma.user.count({ where: { username: 'sales_sales_svc-created-prefixed' } })).toBe(0);
   });
 
   it('trusted client cannot widen namespaces via the body — namespace comes from the client row only', async () => {
@@ -186,7 +198,7 @@ describe('Trusted clients: user creation + password change (e2e)', () => {
       .expect(201);
     expect(created.body.namespaces).toEqual(['sales']);
     const row = await prisma.user.findUniqueOrThrow({
-      where: { username: 'svc-created-ns-probe' },
+      where: { username: 'sales_svc-created-ns-probe' },
       include: { namespaces: true },
     });
     expect(row.namespaces.map((n) => n.service)).toEqual(['sales']);
@@ -236,7 +248,7 @@ describe('Trusted clients: user creation + password change (e2e)', () => {
       .expect(200);
 
     // A trusted HR client cannot touch a sales-only user (404, same as unknown).
-    const salesOnly = await prisma.user.findUniqueOrThrow({ where: { username: 'svc-created-sales' } });
+    const salesOnly = await prisma.user.findUniqueOrThrow({ where: { username: 'sales_svc-created-sales' } });
     const cross = await request(app.getHttpServer())
       .patch(`/api/svc/me/users/${salesOnly.id}/password`)
       .set('authorization', hr())
@@ -334,7 +346,7 @@ describe('Trusted clients: user creation + password change (e2e)', () => {
   });
 
   it('a client-created local user logs in directly (no password-change step)', async () => {
-    const login = await interactionLogin('svc-created-sales', 'password-12345');
+    const login = await interactionLogin('sales_svc-created-sales', 'password-12345');
     expect(login.status).toBe(200);
     expect(login.tokens?.access_token).toBeTruthy();
   });
@@ -361,13 +373,13 @@ describe('Trusted clients: user creation + password change (e2e)', () => {
   });
 
   it('an admin-disabled local user cannot log in', async () => {
-    const user = await prisma.user.findUniqueOrThrow({ where: { username: 'svc-created-sales' } });
+    const user = await prisma.user.findUniqueOrThrow({ where: { username: 'sales_svc-created-sales' } });
     await request(app.getHttpServer())
       .patch(`/api/Users/${user.id}`)
       .set('authorization', `Bearer ${adminToken}`)
       .send({ status: 'disabled' })
       .expect(200);
-    expect((await interactionLogin('svc-created-sales', 'password-12345')).tokens).toBeUndefined();
+    expect((await interactionLogin('sales_svc-created-sales', 'password-12345')).tokens).toBeUndefined();
     await request(app.getHttpServer())
       .patch(`/api/Users/${user.id}`)
       .set('authorization', `Bearer ${adminToken}`)

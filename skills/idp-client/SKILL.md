@@ -54,9 +54,9 @@ self-contained.
 
 A client that wants the IdP for **both** authentication and authorization
 follows the steps in this order. The order matters: a later step fails until
-the earlier one is done. The long-form version of this flow is
-`docs/14-external-client-integration.md` (authoritative; the skills are its
-condensed normative form).
+the earlier one is done. This skill family is the self-contained normative
+form of the flow — follow it. (The IdP repo keeps a longer internal spec
+alongside these skills; you don't need it.)
 
 1. **Register the client** (IdP admin — cannot be self-served). You supply
    `clientId`, `redirectUris` (exact), `serviceNamespace`; you are issued
