@@ -3,6 +3,8 @@ import { UserRepository } from '../repositories/user.repository.js';
 import { UsersServiceContract } from '../contracts/user-service.contract.js';
 import { User } from '#common/infrastructure/database/generated/prisma/client.js';
 import { hashPassword } from '#common/utils/password.js';
+import { buildFindManyArgs } from '#common/utils/prisma-util.js';
+import { GetManyQueryType } from '#common/dto/request/get-many-query.js';
 
 /** Local lockout policy mirrors AD: 5 attempts, 15-minute lockout (docs/08). */
 const MAX_FAILED_ATTEMPTS = 5;
@@ -250,37 +252,25 @@ export class UsersService extends UsersServiceContract {
     await this.userRep.update({ where: { id: userId }, data: { status } });
   }
 
-  async userGetMany(query: {
-    page?: number;
-    pageSize?: number;
-    search?: string;
+  async userGetMany(query: GetManyQueryType<'User'> & {
     source?: 'ad' | 'local';
     status?: 'active' | 'disabled';
-    }): Promise<{ items: Array<User & { namespaces: string[]; namespaceStatuses: Record<string, string> }>; totalCount: number }> {
-    const page = Math.max(query.page ?? 1, 1);
-    const pageSize = Math.min(query.pageSize ?? 20, 100);
+  }): Promise<{ items: Array<User & { namespaces: string[]; namespaceStatuses: Record<string, string> }>; totalCount: number }> {
     const where = {
       ...(query.source ? { source: query.source } : {}),
       ...(query.status ? { status: query.status } : {}),
-      ...(query.search
-        ? {
-            OR: [
-              { username: { contains: query.search } },
-              { email: { contains: query.search } },
-              { displayName: { contains: query.search } },
-            ],
-          }
-        : {}),
     };
-
-    const { items, totalCount } = await this.userRep.findMany({
-      // An empty object is equivalent to no filter; keep it simple (and let
-      // the repository's count use the same `where`).
-      where: Object.keys(where).length > 0 ? where : undefined,
-      skip: (page - 1) * pageSize,
-      take: pageSize,
-      orderBy: { createdAt: 'desc' },
+    const args = buildFindManyArgs<'User'>(query, {
+      where,
+      searchableFields: ['username', 'email', 'displayName'],
+      sortableFields: ['id', 'username', 'email', 'displayName', 'source', 'status', 'createdAt', 'updatedAt'],
+      defaultSortBy: 'createdAt',
+      defaultSortOrder: 'desc',
     });
+    const [items, totalCount] = await Promise.all([
+      this.userRep.prismaClient.user.findMany(args),
+      this.userRep.prismaClient.user.count({ where: args.where }),
+    ]);
     if (items.length === 0) return { items: [], totalCount };
 
     // One query for the whole page, then a per-user index — the console

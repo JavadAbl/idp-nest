@@ -1,5 +1,5 @@
 // get-many-query.request.ts
-import { IsOptional, IsIn, IsString } from 'class-validator';
+import { IsOptional, IsIn, IsString, IsInt, Min, Max } from 'class-validator';
 import { Type } from 'class-transformer';
 import { Prisma } from '#common/infrastructure/database/generated/prisma/client.js';
 import { applyDecorators } from '@nestjs/common';
@@ -8,10 +8,15 @@ import { ApiQuery } from '@nestjs/swagger';
 export class GetManyQuery {
   @IsOptional()
   @Type(() => Number)
+  @IsInt()
+  @Min(1)
   page?: number = 1;
 
   @IsOptional()
   @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
   pageSize?: number = 10;
 
   @IsOptional()
@@ -40,7 +45,7 @@ export function ApiGetManyQuery() {
 export type GetManyQueryType<T extends keyof Prisma.TypeMap['model']> = {
   page?: number;
   pageSize?: number;
-  sortBy?: keyof Prisma.TypeMap['model'][T]['fields'];
+  sortBy?: string;
   sortOrder?: 'asc' | 'desc';
   search?: string;
 };

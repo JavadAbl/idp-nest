@@ -3,6 +3,8 @@ import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.
 import { BrokerService } from '#common/infrastructure/broker/broker.service.js';
 import { BROKER_IDP_KEY } from '#common/infrastructure/broker/broker.module.js';
 import { parseClaimKey } from '#common/utils/claims.js';
+import { buildFindManyArgs } from '#common/utils/prisma-util.js';
+import { GetManyQueryType } from '#common/dto/request/get-many-query.js';
 import { ClaimNotFoundError, ClaimValidationError } from './claim-errors.js';
 
 /**
@@ -210,16 +212,28 @@ export class NamespaceService {
    */
   async membersOf(
     namespace: string,
-    page = 1,
-    pageSize = 20,
+    query: GetManyQueryType<'UserNamespace'>,
   ): Promise<{ items: Array<{ id: string; username: string; email: string | null; displayName: string | null; source: string; status: string; adEnabled: boolean; namespaceStatus: string; assignedAt: Date; assignedBy: string }>; totalCount: number }> {
-    const where = { service: namespace };
+    const args = buildFindManyArgs<'UserNamespace'>(query, {
+      where: { service: namespace },
+      searchableWhere: (search) => ({
+        user: {
+          is: {
+            OR: [
+              { username: { contains: search } },
+              { email: { contains: search } },
+              { displayName: { contains: search } },
+            ],
+          },
+        },
+      }) as never,
+      sortableFields: ['userId', 'service', 'status', 'createdAt', 'assignedBy'],
+      defaultSortBy: 'createdAt',
+      defaultSortOrder: 'asc',
+    });
     const [rows, totalCount] = await Promise.all([
       this.prisma.userNamespace.findMany({
-        where,
-        orderBy: { createdAt: 'asc' },
-        skip: (page - 1) * pageSize,
-        take: pageSize,
+        ...args,
         select: {
           createdAt: true,
           assignedBy: true,
@@ -227,7 +241,7 @@ export class NamespaceService {
           user: { select: { id: true, username: true, email: true, displayName: true, source: true, status: true, adEnabled: true } },
         },
       }),
-      this.prisma.userNamespace.count({ where }),
+      this.prisma.userNamespace.count({ where: args.where }),
     ]);
     return {
       items: rows.map((r) => ({ ...r.user, namespaceStatus: r.status, assignedAt: r.createdAt, assignedBy: r.assignedBy })),

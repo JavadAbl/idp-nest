@@ -5,6 +5,8 @@ import { BROKER_IDP_KEY } from '#common/infrastructure/broker/broker.module.js';
 import { ClaimNotFoundError, ClaimValidationError } from './claim-errors.js';
 import { assertGrantable, roleNamespaceOf } from './claim-validation.js';
 import { qualifyClientName } from '#common/utils/client-name.js';
+import { GetManyQueryType } from '#common/dto/request/get-many-query.js';
+import { buildFindManyArgs } from '#common/utils/prisma-util.js';
 
 /**
  * Roles (docs/04): named, reusable collections of claim keys — the renamed
@@ -61,16 +63,42 @@ export class RoleService {
 
   // ── read ──────────────────────────────────────────────────
 
-  /** All roles with their claim sets and holder counts. */
-  async listRoles(): Promise<RoleView[]> {
-    const roles = await this.prisma.role.findMany({
-      orderBy: { name: 'asc' },
-      include: {
-        claims: { select: { claimKey: true } },
-        _count: { select: { users: true } },
+  async listRolesGetMany(query: GetManyQueryType<'Role'>): Promise<{ items: RoleView[]; totalCount: number }> {
+    return this.getManyRoles(query);
+  }
+
+  async listRolesInNamespaceGetMany(
+    namespace: string,
+    query: GetManyQueryType<'Role'>,
+  ): Promise<{ items: RoleView[]; totalCount: number }> {
+    return this.getManyRoles(query, {
+      claims: {
+        some: {
+          OR: [{ claimKey: namespace }, { claimKey: { startsWith: `${namespace}.` } }],
+        },
       },
     });
-    return roles.map((r) => this.toView(r));
+  }
+
+  private async getManyRoles(
+    query: GetManyQueryType<'Role'>,
+    where?: { claims?: { some: { OR: Array<{ claimKey: string | { startsWith: string } }> } } },
+  ): Promise<{ items: RoleView[]; totalCount: number }> {
+    const args = buildFindManyArgs<'Role'>(query, {
+      where,
+      searchableFields: ['name', 'description'],
+      sortableFields: ['id', 'name', 'description', 'createdAt', 'updatedAt'],
+      defaultSortBy: 'name',
+      defaultSortOrder: 'asc',
+    });
+    const [roles, totalCount] = await Promise.all([
+      this.prisma.role.findMany({
+        ...args,
+        include: { claims: { select: { claimKey: true } }, _count: { select: { users: true } } },
+      }),
+      this.prisma.role.count({ where: args.where }),
+    ]);
+    return { items: roles.map((role) => this.toView(role)), totalCount };
   }
 
   async getRole(id: string): Promise<RoleView> {
@@ -118,12 +146,6 @@ export class RoleService {
   // rule above), so ownership is a comparison rather than a stored column.
   // Cross-namespace ids are reported as not-found — a client must not even
   // learn that a role in another namespace exists.
-
-  /** Roles whose derived namespace is `namespace`, newest name order. */
-  async listRolesInNamespace(namespace: string): Promise<RoleView[]> {
-    const roles = await this.listRoles();
-    return roles.filter((r) => r.namespace === namespace);
-  }
 
   /** Create a role in `namespace`; every claim key must live there. The
    *  stored role name is namespaced as `<namespace>_<name>` (idempotent) so

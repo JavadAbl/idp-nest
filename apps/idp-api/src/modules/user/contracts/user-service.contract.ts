@@ -1,4 +1,5 @@
 import { User } from '#common/infrastructure/database/generated/prisma/client.js';
+import { GetManyQueryType } from '#common/dto/request/get-many-query.js';
 
 export abstract class UsersServiceContract {
   /** Canonical user by id (the JWT sub), with memberships attached. */
@@ -65,10 +66,7 @@ export abstract class UsersServiceContract {
    *  Each item carries its namespace memberships — the console evaluates
    *  login eligibility and role-assignment eligibility (each role draws
    *  from a single namespace the user must hold) from this list. */
-  abstract userGetMany(query: {
-    page?: number;
-    pageSize?: number;
-    search?: string;
+  abstract userGetMany(query: GetManyQueryType<'User'> & {
     source?: 'ad' | 'local';
     status?: 'active' | 'disabled';
   }): Promise<{ items: Array<User & { namespaces: string[] }>; totalCount: number }>;

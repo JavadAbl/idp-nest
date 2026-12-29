@@ -7,7 +7,7 @@ import { AdminGuard, ADMIN_CLAIMS } from '#common/guards/admin.guard.js';
 import { RequireAdminClaim } from '#common/guards/require-admin-claim.decorator.js';
 import { ApiGetManyQuery, GetManyQuery } from '#common/dto/request/get-many-query.js';
 import { ApiGetManyResponse } from '#common/dto/response/get-many-reply.js';
-import { toGetMany } from '#common/utils/get-many.js';
+import { ScopeResponseDto } from '../dto/response/scope-response.dto.js';
 
 /**
  * Claim-scope administration (docs/06): scopes bundle service namespaces and
@@ -24,9 +24,9 @@ export class ScopeController {
   @Get()
   @ApiOperation({ summary: 'List claim scopes with their services and bound clients' })
   @ApiGetManyQuery()
-  @ApiGetManyResponse(Object)
+  @ApiGetManyResponse(ScopeResponseDto)
   async scopeGetMany(@Query() query: GetManyQuery) {
-    return toGetMany(await this.scopesService.scopeGetMany(), query);
+    return this.scopesService.scopeGetMany(query);
   }
 
   // BEFORE @Get(':id') — 'namespaces' would otherwise be read as an id

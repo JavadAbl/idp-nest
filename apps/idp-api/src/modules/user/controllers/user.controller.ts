@@ -17,8 +17,7 @@ import { UserDto } from '../dto/response/user.dto.js';
 import { UserCreateLocalDto } from '../dto/request/user-create.dto.js';
 import { UserUpdateDto } from '../dto/request/user-update.dto.js';
 import { UsersService } from '../services/user.service.js';
-import { GetManyReply } from '#common/dto/response/get-many-reply.js';
-import { ApiGetManyResponse } from '#common/dto/response/get-many-reply.js';
+import { ApiGetManyResponse, GetManyReply } from '#common/dto/response/get-many-reply.js';
 import { ApiGetManyQuery, GetManyQuery } from '#common/dto/request/get-many-query.js';
 import { UseGuards } from '@nestjs/common';
 import { AdminGuard, ADMIN_CLAIMS } from '#common/guards/admin.guard.js';
@@ -52,6 +51,8 @@ export class UserController {
         page: query.page,
         pageSize: query.pageSize,
         search: query.search,
+        sortBy: query.sortBy,
+        sortOrder: query.sortOrder,
         // Coerce defensively: the query string is untyped at runtime, and an
         // unknown value must not silently produce an empty list.
         ...(source === 'ad' || source === 'local' ? { source } : {}),

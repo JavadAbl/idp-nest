@@ -28,7 +28,7 @@ import { qualifyClientName } from '#common/utils/client-name.js';
 import { mapSvcErrors } from './svc-errors.js';
 import { ApiGetManyQuery, GetManyQuery } from '#common/dto/request/get-many-query.js';
 import { ApiGetManyResponse } from '#common/dto/response/get-many-reply.js';
-import { toGetMany } from '#common/utils/get-many.js';
+import { buildFindManyArgs } from '#common/utils/prisma-util.js';
 import {
   AssignRoleRequestDto,
   AssignRoleResponseDto,
@@ -103,7 +103,7 @@ export class ServiceApiController {
     @Req() req: SvcRequest,
     @Query() query: GetManyQuery,
   ) {
-    const result = await this.namespaces.membersOf(req.service!.serviceNamespace, 1, 100000);
+    const result = await this.namespaces.membersOf(req.service!.serviceNamespace, query);
     const items = result.items.map((u) => ({
         id: u.id,
         username: u.username,
@@ -119,7 +119,7 @@ export class ServiceApiController {
             : 'disabled',
         memberSince: u.assignedAt,
       }));
-    return toGetMany(items, query);
+    return { totalCount: result.totalCount, items };
   }
 
   // -- my catalog claims (READ) -----------------------------------
@@ -130,18 +130,24 @@ export class ServiceApiController {
   @ApiGetManyResponse(CatalogEntryDto)
   async myCatalog(@Req() req: SvcRequest, @Query() query: GetManyQuery) {
     const ns = req.service!.serviceNamespace;
-    const entries = await this.prisma.claimCatalogEntry.findMany({
+    const args = buildFindManyArgs<'ClaimCatalogEntry'>(query, {
       where: { service: ns, status: 'approved' },
-      orderBy: [{ controller: 'asc' }, { action: 'asc' }],
-      select: { key: true, controller: true, action: true, title: true, syncedAt: true },
+      searchableFields: ['key', 'title', 'controller', 'action'],
+      sortableFields: ['key', 'title', 'controller', 'action', 'syncedAt'],
+      defaultOrderBy: [{ controller: 'asc' }, { action: 'asc' }, { key: 'asc' }],
     });
-    return toGetMany(entries.map((e) => ({
-        key: e.key,
-        title: e.title,
-        controller: e.controller,
-        action: e.action,
-        declaredAt: e.syncedAt,
-    })), query);
+    const [entries, totalCount] = await Promise.all([
+      this.prisma.claimCatalogEntry.findMany(args),
+      this.prisma.claimCatalogEntry.count({ where: args.where }),
+    ]);
+    const items = entries.map((e) => ({
+      key: e.key,
+      title: e.title,
+      controller: e.controller,
+      action: e.action,
+      declaredAt: e.syncedAt,
+    }));
+    return { totalCount, items };
   }
 
   // -- my users' claims (READ) ------------------------------------
@@ -358,7 +364,7 @@ export class ServiceApiController {
   @ApiGetManyQuery()
   @ApiGetManyResponse(RoleResponseDto)
   async myRoles(@Req() req: SvcRequest, @Query() query: GetManyQuery) {
-    return mapSvcErrors(async () => toGetMany(await this.roles.listRolesInNamespace(req.service!.serviceNamespace), query));
+    return mapSvcErrors(() => this.roles.listRolesInNamespaceGetMany(req.service!.serviceNamespace, query));
   }
 
   @Get('users/:userId/roles')

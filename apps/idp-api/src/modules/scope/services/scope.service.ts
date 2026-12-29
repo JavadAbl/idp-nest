@@ -1,6 +1,8 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.js';
 import { parseClaimKey } from '#common/utils/claims.js';
+import { GetManyQueryType } from '#common/dto/request/get-many-query.js';
+import { buildFindManyArgs } from '#common/utils/prisma-util.js';
 
 export interface ScopeDto {
   id: string;
@@ -26,15 +28,24 @@ export class ScopesService {
 
   constructor(private readonly prisma: PrismaProvider) {}
 
-  async scopeGetMany(): Promise<ScopeDto[]> {
-    const scopes = await this.prisma.scope.findMany({
-      orderBy: { createdAt: 'asc' },
+  async scopeGetMany(query: GetManyQueryType<'Scope'>): Promise<{ items: ScopeDto[]; totalCount: number }> {
+    const args = buildFindManyArgs<'Scope'>(query, {
+      searchableFields: ['name', 'description'],
+      sortableFields: ['id', 'name', 'description', 'createdAt'],
+      defaultSortBy: 'createdAt',
+      defaultSortOrder: 'asc',
+    });
+    const [scopes, totalCount] = await Promise.all([
+      this.prisma.scope.findMany({
+        ...args,
       include: {
         services: { orderBy: { service: 'asc' } },
         clients: { select: { client: { select: { clientId: true } } }, orderBy: { createdAt: 'asc' } },
       },
-    });
-    return scopes.map((s) => ({
+      }),
+      this.prisma.scope.count({ where: args.where }),
+    ]);
+    const items = scopes.map((s) => ({
       id: s.id,
       name: s.name,
       description: s.description,
@@ -42,6 +53,7 @@ export class ScopesService {
       clientIds: s.clients.map((c) => c.client.clientId),
       createdAt: s.createdAt,
     }));
+    return { items, totalCount };
   }
 
   /**

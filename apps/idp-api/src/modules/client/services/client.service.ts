@@ -2,6 +2,8 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { randomBytes } from 'node:crypto';
 import { ClientRepository } from '../repositories/client.repository.js';
 import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.js';
+import { GetManyQueryType } from '#common/dto/request/get-many-query.js';
+import { buildFindManyArgs } from '#common/utils/prisma-util.js';
 
 /**
  * OIDC client administration (docs/06): the IdP admin decides which
@@ -21,12 +23,21 @@ export class ClientsService {
     private readonly prisma: PrismaProvider,
   ) {}
 
-  async clientGetMany() {
+  async clientGetMany(query: GetManyQueryType<'OidcClient'>) {
     // scopes joined for the console's scope picker (names next to the rows)
-    return this.prisma.oidcClient.findMany({
-      orderBy: { createdAt: 'asc' },
-      include: { scopes: { select: { scope: { select: { id: true, name: true } } }, orderBy: { createdAt: 'asc' } } },
+    const args = buildFindManyArgs<'OidcClient'>(query, {
+      searchableFields: ['clientId', 'clientName', 'serviceNamespace'],
+      sortableFields: ['id', 'clientId', 'clientName', 'serviceNamespace', 'trusted', 'createdAt'],
+      defaultSortBy: 'createdAt',
+      defaultSortOrder: 'asc',
     });
+    const [items, totalCount] = await Promise.all([
+      this.prisma.oidcClient.findMany({ ...args,
+      include: { scopes: { select: { scope: { select: { id: true, name: true } } }, orderBy: { createdAt: 'asc' } } },
+      }),
+      this.prisma.oidcClient.count({ where: args.where }),
+    ]);
+    return { items, totalCount };
   }
 
   /** Every scope id must reference an existing scope row (BadRequest, not

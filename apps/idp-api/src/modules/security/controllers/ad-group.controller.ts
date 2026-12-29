@@ -17,7 +17,7 @@ import { AdGroupService } from '../services/ad-group.service.js';
 import { mapClaimErrors } from '#modules/claims/controllers/claim-errors.js';
 import { ApiGetManyQuery, GetManyQuery } from '#common/dto/request/get-many-query.js';
 import { ApiGetManyResponse } from '#common/dto/response/get-many-reply.js';
-import { toGetMany } from '#common/utils/get-many.js';
+import { AdGroupResponseDto } from '../dto/ad-group-response.dto.js';
 
 /**
  * Group management (docs/03). AD groups are auto-provisioned from memberOf
@@ -43,12 +43,9 @@ export class AdGroupController {
   @Get()
   @ApiOperation({ summary: 'All groups (AD + local) with rules + member counts (admin)' })
   @ApiGetManyQuery()
-  @ApiGetManyResponse(Object)
+  @ApiGetManyResponse(AdGroupResponseDto)
   async list(@Query() query: GetManyQuery) {
-    return mapClaimErrors(async () => {
-      const result = await this.groups.listGroups();
-      return toGetMany(result.groups, query);
-    });
+    return mapClaimErrors(() => this.groups.listGroups(query));
   }
 
   @Post()

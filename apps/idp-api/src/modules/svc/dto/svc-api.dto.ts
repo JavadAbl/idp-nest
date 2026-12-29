@@ -13,25 +13,12 @@ export class SvcUserDto {
   @ApiProperty() memberSince!: Date;
 }
 
-export class SvcUsersPageDto {
-  @ApiProperty() totalCount!: number;
-  @ApiProperty() page!: number;
-  @ApiProperty() pageSize!: number;
-  @ApiProperty({ type: [SvcUserDto] }) items!: SvcUserDto[];
-}
-
 export class CatalogEntryDto {
   @ApiProperty() key!: string;
   @ApiProperty({ nullable: true }) title!: string | null;
   @ApiProperty() controller!: string;
   @ApiProperty() action!: string;
   @ApiProperty() declaredAt!: Date;
-}
-
-export class CatalogResponseDto {
-  @ApiProperty() namespace!: string;
-  @ApiProperty() count!: number;
-  @ApiProperty({ type: [CatalogEntryDto] }) entries!: CatalogEntryDto[];
 }
 
 export class UserClaimDto {

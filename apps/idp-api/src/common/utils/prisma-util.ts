@@ -1,46 +1,68 @@
+import { BadRequestException } from '@nestjs/common';
 import { GetManyQueryType } from '#common/dto/request/get-many-query.js';
 import { Prisma } from '#common/infrastructure/database/generated/prisma/client.js';
 
-/**
- * Builds Prisma findMany arguments based on query criteria.
- *
- * @param T The Prisma model name (e.g., "User", "Post").
- * @param criteria The query parameters from the request.
- * @param options Additional options, including searchable fields.
- * @returns A `PrismaFindManyArgs` object for the specified model.
- */
+type ModelArgs<T extends keyof Prisma.TypeMap['model']> =
+  Prisma.TypeMap['model'][T]['operations']['findMany']['args'];
+type ModelWhere<T extends keyof Prisma.TypeMap['model']> = NonNullable<ModelArgs<T>['where']>;
+
+/** Build validated, model-specific Prisma findMany arguments for a get-many query. */
 export function buildFindManyArgs<T extends keyof Prisma.TypeMap['model']>(
   criteria: GetManyQueryType<T>,
-  options?: { searchableFields?: (keyof Prisma.TypeMap['model'][T]['fields'])[] },
-): Prisma.TypeMap['model'][T]['operations']['findMany']['args'] {
-  // Default page is now 1 (first page)
-  const { page = 1, pageSize = 100, sortBy, sortOrder = 'asc', search } = criteria;
+  options?: {
+    where?: ModelWhere<T>;
+    searchableFields?: readonly (keyof Prisma.TypeMap['model'][T]['fields'] & string)[];
+    searchableWhere?: (term: string) => ModelWhere<T>;
+    sortableFields?: readonly (keyof Prisma.TypeMap['model'][T]['fields'] & string)[];
+    defaultSortBy?: keyof Prisma.TypeMap['model'][T]['fields'] & string;
+    defaultSortOrder?: 'asc' | 'desc';
+    defaultOrderBy?: ModelArgs<T>['orderBy'];
+  },
+): ModelArgs<T> {
+  const page = criteria.page ?? 1;
+  const pageSize = criteria.pageSize ?? 10;
+  const { sortBy, sortOrder = 'asc', search } = criteria;
 
-  // Guard against a zero or negative page value – treat it as the first page
-  const safePage = Math.max(page, 1);
-
-  const args: Prisma.TypeMap['model'][T]['operations']['findMany']['args'] = {
-    skip: (safePage - 1) * pageSize,
-    take: Math.min(pageSize, 100),
-  };
-
-  if (sortBy) {
-    args.orderBy = { [sortBy]: sortOrder };
+  if (!Number.isInteger(page) || page < 1) {
+    throw new BadRequestException('page must be a positive integer');
+  }
+  if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > 100) {
+    throw new BadRequestException('pageSize must be an integer between 1 and 100');
+  }
+  if (sortBy && (!options?.sortableFields || !options.sortableFields.includes(sortBy as never))) {
+    throw new BadRequestException(`sortBy '${sortBy}' is not supported`);
   }
 
-  // Initialize a where clause to build upon
-  const whereClause: Prisma.TypeMap['model'][T]['operations']['findMany']['args']['where'] = {};
-
-  if (search && options?.searchableFields?.length) {
-    whereClause.OR = options.searchableFields.map((field) => ({
-      [field]: { contains: search /* mode: 'insensitive'  */ },
-    }));
+  const conditions: ModelWhere<T>[] = [];
+  if (options?.where && Object.keys(options.where).length > 0) conditions.push(options.where);
+  if (search) {
+    if (options?.searchableFields?.length) {
+      const OR = options.searchableFields.map((field) => ({ [field]: { contains: search } }));
+      conditions.push({ OR } as ModelWhere<T>);
+    } else if (options?.searchableWhere) {
+      conditions.push(options.searchableWhere(search));
+    } else {
+      throw new BadRequestException('search is not supported for this collection');
+    }
   }
 
-  // If the whereClause has any conditions, attach it to the args
-  if (Object.keys(whereClause).length > 0) {
-    args.where = whereClause;
-  }
-
+  const orderField = sortBy ?? options?.defaultSortBy;
+  const orderDirection = sortBy ? sortOrder : (options?.defaultSortOrder ?? sortOrder);
+  const orderBy = sortBy
+    ? ([{ [sortBy]: sortOrder }, ...(sortBy === 'id' ? [] : [{ id: 'asc' }])] as never)
+    : options?.defaultOrderBy ??
+      (orderField
+        ? ([{ [orderField]: orderDirection }, ...(orderField === 'id' ? [] : [{ id: 'asc' }])] as never)
+        : undefined);
+  const args = {
+    skip: (page - 1) * pageSize,
+    take: pageSize,
+    ...(orderBy ? { orderBy } : {}),
+    ...(conditions.length === 1
+      ? { where: conditions[0] }
+      : conditions.length > 1
+        ? { where: { AND: conditions } as ModelWhere<T> }
+        : {}),
+  } as unknown as ModelArgs<T>;
   return args;
 }

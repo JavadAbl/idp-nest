@@ -12,6 +12,8 @@ import {
 import { assertGrantable, roleNamespaceOf } from '#modules/claims/services/claim-validation.js';
 import { assertKnownNamespaces } from '#modules/claims/services/namespace.service.js';
 import { ClaimNotFoundError, ClaimValidationError } from '#modules/claims/services/claim-errors.js';
+import { buildFindManyArgs } from '#common/utils/prisma-util.js';
+import { GetManyQueryType } from '#common/dto/request/get-many-query.js';
 
 export interface AdGroupRoleView {
   id: string;
@@ -361,18 +363,39 @@ export class AdGroupService {
 
   // ── admin CRUD ────────────────────────────────────────────
 
-  async listGroups(): Promise<{ groups: AdGroupView[] }> {
-    const [groups, memberships, localCounts] = await Promise.all([
+  async listGroups(query: GetManyQueryType<'AdGroup'>): Promise<{ items: AdGroupView[]; totalCount: number }> {
+    const args = buildFindManyArgs<'AdGroup'>(query, {
+      searchableFields: ['groupName', 'groupKey'],
+      sortableFields: ['id', 'groupName', 'groupKey', 'source', 'status', 'updatedAt'],
+      defaultSortBy: 'groupName',
+      defaultSortOrder: 'asc',
+    });
+    const [groups, totalCount] = await Promise.all([
       this.prisma.adGroup.findMany({
-        orderBy: { groupName: 'asc' },
+        ...args,
         include: {
           namespaces: { select: { service: true } },
           roles: { include: { role: { select: { id: true, name: true, claims: { select: { claimKey: true } } } } } },
           claims: { select: { claimKey: true } },
         },
       }),
-      this.prisma.userAdGroup.findMany({ select: { groupKey: true, seenAt: true } }),
-      this.prisma.localGroupMember.groupBy({ by: ['adGroupId'], _count: { _all: true } }),
+      this.prisma.adGroup.count({ where: args.where }),
+    ]);
+
+    if (groups.length === 0) return { items: [], totalCount };
+    const adGroupKeys = groups.filter((g) => g.source !== 'local').map((g) => g.groupKey);
+    const localGroupIds = groups.filter((g) => g.source === 'local').map((g) => g.id);
+    const [memberships, localCounts] = await Promise.all([
+      adGroupKeys.length > 0
+        ? this.prisma.userAdGroup.findMany({ where: { groupKey: { in: adGroupKeys } }, select: { groupKey: true } })
+        : Promise.resolve([]),
+      localGroupIds.length > 0
+        ? this.prisma.localGroupMember.groupBy({
+            by: ['adGroupId'],
+            where: { adGroupId: { in: localGroupIds } },
+            _count: { _all: true },
+          })
+        : Promise.resolve([]),
     ]);
 
     const memberCounts = new Map<string, number>();
@@ -387,7 +410,7 @@ export class AdGroupService {
         g.source === 'local' ? (localMemberCounts.get(g.id) ?? 0) : (memberCounts.get(g.groupKey) ?? 0),
       ),
     );
-    return { groups: views };
+    return { items: views, totalCount };
   }
 
   private toView(
