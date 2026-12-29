@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Patch, Body, Param, HttpCode, HttpStatus, UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, Patch, Body, Param, HttpCode, HttpStatus, UseGuards, Query } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiCreatedResponse, ApiOkResponse } from '@nestjs/swagger';
 import { plainToInstance } from 'class-transformer';
 import { ClientDto, ClientSecretDto, ClientBrokerKeyDto } from '../dto/response/client.dto.js';
@@ -7,6 +7,9 @@ import { ClientUpdateDto } from '../dto/request/client-update.dto.js';
 import { ClientsService } from '../services/client.service.js';
 import { AdminGuard, ADMIN_CLAIMS } from '#common/guards/admin.guard.js';
 import { RequireAdminClaim } from '#common/guards/require-admin-claim.decorator.js';
+import { ApiGetManyQuery, GetManyQuery } from '#common/dto/request/get-many-query.js';
+import { ApiGetManyResponse } from '#common/dto/response/get-many-reply.js';
+import { toGetMany } from '#common/utils/get-many.js';
 
 /**
  * OIDC client administration (docs/06): register relying services, issue
@@ -22,11 +25,12 @@ export class ClientController {
 
   @Get()
   @ApiOperation({ summary: 'List registered OIDC clients (admin)' })
-  @ApiOkResponse({ description: 'Clients (secrets never included)', type: [ClientDto] })
-  async clientGetMany() {
+  @ApiGetManyQuery()
+  @ApiGetManyResponse(ClientDto)
+  async clientGetMany(@Query() query: GetManyQuery) {
     const clients = await this.clientsService.clientGetMany();
     // strip the secret column before serialization; ClientDto marks it @Exclude
-    return clients.map((c) =>
+    const items = clients.map((c) =>
       plainToInstance(
         ClientDto,
         {
@@ -40,6 +44,7 @@ export class ClientController {
         { excludeExtraneousValues: true },
       ),
     );
+    return toGetMany(items, query);
   }
 
   @Post()

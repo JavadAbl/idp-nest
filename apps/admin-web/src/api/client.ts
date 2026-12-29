@@ -78,6 +78,11 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   return json as T;
 }
 
+type GetManyEnvelope<T> = { totalCount: number; items: T[] };
+function unwrapMany<T>(value: T[] | GetManyEnvelope<T>): T[] {
+  return Array.isArray(value) ? value : value.items;
+}
+
 // ── shapes (verified against the running IdP) ──
 
 export interface AdminUser {
@@ -434,7 +439,10 @@ export const api = {
     ),
   /** All known namespaces (for the assignment UI): from the clients list. */
   allNamespaces: () =>
-    request<OidcClientView[]>('GET', '/Clients').then((cs) => [...new Set(cs.map((c) => c.serviceNamespace))].sort()),
+    request<OidcClientView[] | GetManyEnvelope<OidcClientView>>('GET', '/Clients').then((value) => {
+      const cs = unwrapMany(value);
+      return [...new Set(cs.map((c) => c.serviceNamespace))].sort();
+    }),
   // create a local (non-AD) user — password must be 10+ chars and is
   // permanent until an admin changes it
   createUser: (payload: { username: string; password: string; email?: string; displayName?: string }) =>
@@ -458,7 +466,7 @@ export const api = {
 
   // oidc clients (AdminGuard: idp.admin.clients) — the secret appears ONLY
   // in the create / rotate responses (GitHub-PAT style); list never has it
-  clients: () => request<OidcClientView[]>('GET', '/Clients'),
+  clients: () => request<OidcClientView[] | GetManyEnvelope<OidcClientView>>('GET', '/Clients').then(unwrapMany),
   createClient: (payload: { clientId: string; clientName: string; serviceNamespace: string; redirectUris: string[]; postLogoutRedirectUris?: string[]; backchannelLogoutUris?: string[]; scopeIds?: string[] }) =>
     request<ClientSecretView>('POST', '/Clients', payload),
   rotateClientSecret: (id: string) => request<ClientSecretView>('POST', `/Clients/${id}/rotate-secret`),
@@ -468,7 +476,7 @@ export const api = {
 
   // claim scopes (AdminGuard: idp.admin.clients) — a scope bundles service
   // namespaces a client may REQUEST to widen its token claims (M:N)
-  scopes: () => request<ScopeView[]>('GET', '/Scopes'),
+  scopes: () => request<ScopeView[] | GetManyEnvelope<ScopeView>>('GET', '/Scopes').then(unwrapMany),
   scopeNamespaces: () => request<NamespaceView[]>('GET', '/Scopes/namespaces'),
   createScope: (payload: { name: string; description?: string; services: string[] }) =>
     request<ScopeView>('POST', '/Scopes', payload),
@@ -490,7 +498,7 @@ export const api = {
   // roles (idp.admin.claims) — named reusable claim collections bound to
   // a single namespace, assigned to many users instead of per-user grants
   // (docs/04)
-  roles: () => request<RoleView[]>('GET', '/roles'),
+  roles: () => request<RoleView[] | GetManyEnvelope<RoleView>>('GET', '/roles').then(unwrapMany),
   createRole: (payload: { name: string; claimKeys: string[]; description?: string }) =>
     request<RoleView>('POST', '/roles', payload),
   updateRole: (id: string, payload: { name?: string; description?: string | null; claimKeys?: string[] }) =>
@@ -521,7 +529,9 @@ export const api = {
   securityEvents: (limit = 100) => request<SecurityEvent[]>('GET', `/security/events?limit=${limit}`),
 
   // groups (idp.admin — AD groups auto-provisioned from memberOf; local groups manual)
-  adGroups: () => request<AdGroupList>('GET', '/ad-groups'),
+  adGroups: () => request<AdGroupList | GetManyEnvelope<AdGroupView>>('GET', '/ad-groups').then((value) =>
+    'groups' in value ? value : { groups: value.items },
+  ),
   createLocalGroup: (groupName: string) => request<AdGroupView>('POST', '/ad-groups/local', { groupName }),
   updateAdGroup: (
     id: string,

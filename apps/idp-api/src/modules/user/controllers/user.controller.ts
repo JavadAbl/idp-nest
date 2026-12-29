@@ -18,7 +18,8 @@ import { UserCreateLocalDto } from '../dto/request/user-create.dto.js';
 import { UserUpdateDto } from '../dto/request/user-update.dto.js';
 import { UsersService } from '../services/user.service.js';
 import { GetManyReply } from '#common/dto/response/get-many-reply.js';
-import { GetManyQuery } from '#common/dto/request/get-many-query.js';
+import { ApiGetManyResponse } from '#common/dto/response/get-many-reply.js';
+import { ApiGetManyQuery, GetManyQuery } from '#common/dto/request/get-many-query.js';
 import { UseGuards } from '@nestjs/common';
 import { AdminGuard, ADMIN_CLAIMS } from '#common/guards/admin.guard.js';
 import { RequireAdminClaim } from '#common/guards/require-admin-claim.decorator.js';
@@ -37,9 +38,8 @@ export class UserController {
 
   @Get()
   @ApiOperation({ summary: 'List canonical users (admin)' })
-  @ApiQuery({ name: 'page', required: false, schema: { type: 'integer', minimum: 1, default: 1 }, description: '1-based page number' })
-  @ApiQuery({ name: 'pageSize', required: false, schema: { type: 'integer', minimum: 1, maximum: 100, default: 20 }, description: 'Items per page (capped at 100)' })
-  @ApiQuery({ name: 'search', required: false, schema: { type: 'string' }, description: 'Substring match on username / email / displayName' })
+  @ApiGetManyQuery()
+  @ApiGetManyResponse(UserDto)
   @ApiQuery({ name: 'source', required: false, enum: ['ad', 'local'], description: 'Filter by identity source' })
   @ApiQuery({ name: 'status', required: false, enum: ['active', 'disabled'], description: 'Filter by IdP status' })
   userGetMany(

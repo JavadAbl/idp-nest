@@ -8,12 +8,16 @@ import {
   Param,
   Patch,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { AdminGuard } from '#common/guards/admin.guard.js';
 import { AdGroupService } from '../services/ad-group.service.js';
 import { mapClaimErrors } from '#modules/claims/controllers/claim-errors.js';
+import { ApiGetManyQuery, GetManyQuery } from '#common/dto/request/get-many-query.js';
+import { ApiGetManyResponse } from '#common/dto/response/get-many-reply.js';
+import { toGetMany } from '#common/utils/get-many.js';
 
 /**
  * Group management (docs/03). AD groups are auto-provisioned from memberOf
@@ -38,8 +42,13 @@ export class AdGroupController {
 
   @Get()
   @ApiOperation({ summary: 'All groups (AD + local) with rules + member counts (admin)' })
-  async list() {
-    return mapClaimErrors(() => this.groups.listGroups());
+  @ApiGetManyQuery()
+  @ApiGetManyResponse(Object)
+  async list(@Query() query: GetManyQuery) {
+    return mapClaimErrors(async () => {
+      const result = await this.groups.listGroups();
+      return toGetMany(result.groups, query);
+    });
   }
 
   @Post()

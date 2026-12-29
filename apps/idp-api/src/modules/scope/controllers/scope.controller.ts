@@ -1,10 +1,13 @@
-import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, Patch, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { ScopesService } from '../services/scope.service.js';
 import { ScopeCreateDto } from '../dto/request/scope-create.dto.js';
 import { ScopeUpdateDto } from '../dto/request/scope-update.dto.js';
 import { AdminGuard, ADMIN_CLAIMS } from '#common/guards/admin.guard.js';
 import { RequireAdminClaim } from '#common/guards/require-admin-claim.decorator.js';
+import { ApiGetManyQuery, GetManyQuery } from '#common/dto/request/get-many-query.js';
+import { ApiGetManyResponse } from '#common/dto/response/get-many-reply.js';
+import { toGetMany } from '#common/utils/get-many.js';
 
 /**
  * Claim-scope administration (docs/06): scopes bundle service namespaces and
@@ -20,8 +23,10 @@ export class ScopeController {
 
   @Get()
   @ApiOperation({ summary: 'List claim scopes with their services and bound clients' })
-  async scopeGetMany() {
-    return this.scopesService.scopeGetMany();
+  @ApiGetManyQuery()
+  @ApiGetManyResponse(Object)
+  async scopeGetMany(@Query() query: GetManyQuery) {
+    return toGetMany(await this.scopesService.scopeGetMany(), query);
   }
 
   // BEFORE @Get(':id') — 'namespaces' would otherwise be read as an id

@@ -26,10 +26,12 @@ import { UsersServiceContract } from '#modules/user/contracts/user-service.contr
 import { ServiceAuthGuard } from '#common/guards/service-auth.guard.js';
 import { qualifyClientName } from '#common/utils/client-name.js';
 import { mapSvcErrors } from './svc-errors.js';
+import { ApiGetManyQuery, GetManyQuery } from '#common/dto/request/get-many-query.js';
+import { ApiGetManyResponse } from '#common/dto/response/get-many-reply.js';
+import { toGetMany } from '#common/utils/get-many.js';
 import {
   AssignRoleRequestDto,
   AssignRoleResponseDto,
-  CatalogResponseDto,
   ChangePasswordRequestDto,
   ChangePasswordResponseDto,
   CreateRoleRequestDto,
@@ -40,7 +42,8 @@ import {
   SetUserClaimsResponseDto,
   SetUserStatusRequestDto,
   SetUserStatusResponseDto,
-  SvcUsersPageDto,
+  SvcUserDto,
+  CatalogEntryDto,
   UpdateRoleRequestDto,
   UserClaimsResponseDto,
 } from '../dto/svc-api.dto.js';
@@ -94,20 +97,14 @@ export class ServiceApiController {
 
   @Get('users')
   @ApiOperation({ summary: 'Users related to this client (members of its namespace), paged' })
-  @ApiOkResponse({ type: SvcUsersPageDto })
+  @ApiGetManyQuery()
+  @ApiGetManyResponse(SvcUserDto)
   async myUsers(
     @Req() req: SvcRequest,
-    @Query('page') pageRaw?: string,
-    @Query('pageSize') pageSizeRaw?: string,
+    @Query() query: GetManyQuery,
   ) {
-    const page = Math.max(1, Number.parseInt(pageRaw ?? '1', 10) || 1);
-    const pageSize = Math.min(100, Math.max(1, Number.parseInt(pageSizeRaw ?? '20', 10) || 20));
-    const result = await this.namespaces.membersOf(req.service!.serviceNamespace, page, pageSize);
-    return {
-      totalCount: result.totalCount,
-      page,
-      pageSize,
-      items: result.items.map((u) => ({
+    const result = await this.namespaces.membersOf(req.service!.serviceNamespace, 1, 100000);
+    const items = result.items.map((u) => ({
         id: u.id,
         username: u.username,
         email: u.email,
@@ -121,33 +118,30 @@ export class ServiceApiController {
             ? 'active'
             : 'disabled',
         memberSince: u.assignedAt,
-      })),
-    };
+      }));
+    return toGetMany(items, query);
   }
 
   // -- my catalog claims (READ) -----------------------------------
 
   @Get('catalog')
   @ApiOperation({ summary: "This client's own catalog claims (its namespace only, approved)" })
-  @ApiOkResponse({ type: CatalogResponseDto })
-  async myCatalog(@Req() req: SvcRequest) {
+  @ApiGetManyQuery()
+  @ApiGetManyResponse(CatalogEntryDto)
+  async myCatalog(@Req() req: SvcRequest, @Query() query: GetManyQuery) {
     const ns = req.service!.serviceNamespace;
     const entries = await this.prisma.claimCatalogEntry.findMany({
       where: { service: ns, status: 'approved' },
       orderBy: [{ controller: 'asc' }, { action: 'asc' }],
       select: { key: true, controller: true, action: true, title: true, syncedAt: true },
     });
-    return {
-      namespace: ns,
-      count: entries.length,
-      entries: entries.map((e) => ({
+    return toGetMany(entries.map((e) => ({
         key: e.key,
         title: e.title,
         controller: e.controller,
         action: e.action,
         declaredAt: e.syncedAt,
-      })),
-    };
+    })), query);
   }
 
   // -- my users' claims (READ) ------------------------------------
@@ -361,9 +355,10 @@ export class ServiceApiController {
 
   @Get('roles')
   @ApiOperation({ summary: "This client's roles (its namespace only)" })
-  @ApiOkResponse({ type: [RoleResponseDto] })
-  async myRoles(@Req() req: SvcRequest) {
-    return mapSvcErrors(() => this.roles.listRolesInNamespace(req.service!.serviceNamespace));
+  @ApiGetManyQuery()
+  @ApiGetManyResponse(RoleResponseDto)
+  async myRoles(@Req() req: SvcRequest, @Query() query: GetManyQuery) {
+    return mapSvcErrors(async () => toGetMany(await this.roles.listRolesInNamespace(req.service!.serviceNamespace), query));
   }
 
   @Get('users/:userId/roles')

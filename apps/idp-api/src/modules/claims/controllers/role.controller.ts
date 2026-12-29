@@ -1,9 +1,12 @@
-import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Patch, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { AdminGuard, ADMIN_CLAIMS } from '#common/guards/admin.guard.js';
 import { RequireAdminClaim } from '#common/guards/require-admin-claim.decorator.js';
 import { RoleService } from '../services/role.service.js';
 import { mapClaimErrors } from './claim-errors.js';
+import { ApiGetManyQuery, GetManyQuery } from '#common/dto/request/get-many-query.js';
+import { ApiGetManyResponse } from '#common/dto/response/get-many-reply.js';
+import { toGetMany } from '#common/utils/get-many.js';
 
 /**
  * Roles (docs/04): named reusable claim collections bound to a single
@@ -21,8 +24,10 @@ export class RoleController {
 
   @Get()
   @ApiOperation({ summary: 'All roles with claim sets, namespaces and holder counts (admin)' })
-  async list() {
-    return mapClaimErrors(() => this.roles.listRoles());
+  @ApiGetManyQuery()
+  @ApiGetManyResponse(Object)
+  async list(@Query() query: GetManyQuery) {
+    return mapClaimErrors(async () => toGetMany(await this.roles.listRoles(), query));
   }
 
   @Post()
