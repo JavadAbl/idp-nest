@@ -27,11 +27,38 @@ public Swagger of exactly this API is at `GET /docs`.
 | POST | `/api/svc/me/roles/:roleId/assign` | **Trusted clients only**: assign a role to related users |
 | DELETE | `/api/svc/me/roles/:roleId/assign/:userId` | **Trusted clients only**: unassign one related user |
 
+## Shared get-many contract
+
+Collection GET endpoints use these query parameters:
+
+```ts
+type GetManyQuery = {
+  page?: number;       // 1-based, default 1
+  pageSize?: number;   // default 10, maximum 100
+  sortBy?: string;
+  sortOrder?: "asc" | "desc";
+  search?: string;
+};
+```
+
+Their response model is:
+
+```ts
+type GetManyResponse<T> = {
+  totalCount: number;
+  items: T[];
+};
+```
+
+The item type is endpoint-specific. Detail GET routes return one resource
+object rather than this envelope.
+
 ## GET /api/svc/me/users
 
-Query: `page`, `pageSize` (≤ 100). Response:
+Query: `page`, `pageSize` (≤ 100), optional `sortBy`, `sortOrder` (`asc` or
+`desc`), and `search`. The response uses the shared get-many envelope:
 ```json
-{ "totalCount": 42, "page": 1, "pageSize": 20,
+{ "totalCount": 42,
   "items": [ { "id": "…", "username": "jdoe", "email": "jdoe@corp.local",
               "displayName": "Jane Doe", "source": "ad", "status": "active",
               "adEnabled": true, "namespaceStatus": "active",
@@ -47,8 +74,9 @@ membership status. Treat a user as allowed only when
 
 ## GET /api/svc/me/catalog
 
-Your own **approved** catalog entries (namespace-prefixed):
-`{ namespace, count, entries: [{ key, title, controller, action, declaredAt }] }`.
+Query: `page`, `pageSize` (≤ 100), optional `sortBy`, `sortOrder`, and `search`.
+Response: `{ totalCount, items: [{ key, title, controller, action, declaredAt }] }`
+for your own **approved** catalog entries (namespace-prefixed).
 Catalog is **published via the broker**, not REST — this endpoint is read-only
 (the `idp-broker` skill for publishing).
 
@@ -119,10 +147,11 @@ Trusted clients manage roles only inside their own namespace —
 the namespace is derived from the authenticated client row, never from
 request input.
 
-- `GET /api/svc/me/roles` — array of roles in your namespace:
-  `{ id, name, namespace, description, claims: string[], userCount,
-  createdAt, updatedAt }` (open to every registered client; other
-  namespaces are invisible).
+- `GET /api/svc/me/roles` — queryable get-many response for roles in your
+  namespace. Query: `page`, `pageSize` (≤ 100), optional `sortBy`, `sortOrder`,
+  and `search`. Response: `{ totalCount, items: [{ id, name, namespace,
+  description, claims: string[], userCount, createdAt, updatedAt }] }` (open to
+  every registered client; other namespaces are invisible).
 - `GET /api/svc/me/users/:userId/roles` — a related user's roles in your
   namespace, each `{ id, name, namespace, claims: string[] }` (401 if the
   user is not a member).
