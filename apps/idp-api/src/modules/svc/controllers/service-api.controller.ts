@@ -17,7 +17,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import type { Request } from 'express';
-import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiBody, ApiCreatedResponse, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.js';
 import { ClaimsServiceContract } from '#modules/claims/contracts/claims-service.contract.js';
 import { NamespaceService } from '#modules/claims/services/namespace.service.js';
@@ -26,6 +26,24 @@ import { UsersServiceContract } from '#modules/user/contracts/user-service.contr
 import { ServiceAuthGuard } from '#common/guards/service-auth.guard.js';
 import { qualifyClientName } from '#common/utils/client-name.js';
 import { mapSvcErrors } from './svc-errors.js';
+import {
+  AssignRoleRequestDto,
+  AssignRoleResponseDto,
+  CatalogResponseDto,
+  ChangePasswordRequestDto,
+  ChangePasswordResponseDto,
+  CreateRoleRequestDto,
+  CreateUserRequestDto,
+  CreateUserResponseDto,
+  RoleResponseDto,
+  SetUserClaimsRequestDto,
+  SetUserClaimsResponseDto,
+  SetUserStatusRequestDto,
+  SetUserStatusResponseDto,
+  SvcUsersPageDto,
+  UpdateRoleRequestDto,
+  UserClaimsResponseDto,
+} from '../dto/svc-api.dto.js';
 
 /**
  * The service-facing REST surface (docs/06). Auth: HTTP Basic over TLS —
@@ -76,6 +94,7 @@ export class ServiceApiController {
 
   @Get('users')
   @ApiOperation({ summary: 'Users related to this client (members of its namespace), paged' })
+  @ApiOkResponse({ type: SvcUsersPageDto })
   async myUsers(
     @Req() req: SvcRequest,
     @Query('page') pageRaw?: string,
@@ -110,6 +129,7 @@ export class ServiceApiController {
 
   @Get('catalog')
   @ApiOperation({ summary: "This client's own catalog claims (its namespace only, approved)" })
+  @ApiOkResponse({ type: CatalogResponseDto })
   async myCatalog(@Req() req: SvcRequest) {
     const ns = req.service!.serviceNamespace;
     const entries = await this.prisma.claimCatalogEntry.findMany({
@@ -134,6 +154,7 @@ export class ServiceApiController {
 
   @Get('users/:userId/claims')
   @ApiOperation({ summary: "A related user's claims — 401 if the user is not a member of my namespace" })
+  @ApiOkResponse({ type: UserClaimsResponseDto })
   async userClaims(@Req() req: SvcRequest, @Param('userId') userId: string) {
     // Membership check FIRST: a client must not learn anything (not even
     // claim counts) about users outside its namespace.
@@ -190,9 +211,11 @@ export class ServiceApiController {
       'the authenticated client row, never the body. 403 when the client is not trusted; 409 when the username ' +
       'already exists.',
   })
+  @ApiBody({ type: CreateUserRequestDto })
+  @ApiCreatedResponse({ type: CreateUserResponseDto })
   async createUser(
     @Req() req: SvcRequest,
-    @Body() body: { username?: string; password?: string; email?: string; displayName?: string },
+    @Body() body: CreateUserRequestDto,
   ) {
     this.assertTrusted(req);
     const rawUsername = typeof body?.username === 'string' ? body.username.trim() : '';
@@ -242,10 +265,12 @@ export class ServiceApiController {
       'Body: { password } (10–128). The target must hold this client\u2019s namespace; unknown and non-member users ' +
       'both return 404 (no existence oracle). AD users return 409 — their password is managed in the directory.',
   })
+  @ApiBody({ type: ChangePasswordRequestDto })
+  @ApiOkResponse({ type: ChangePasswordResponseDto })
   async changeUserPassword(
     @Req() req: SvcRequest,
     @Param('userId') userId: string,
-    @Body() body: { password?: string },
+    @Body() body: ChangePasswordRequestDto,
   ) {
     this.assertTrusted(req);
     const password = typeof body?.password === 'string' ? body.password : '';
@@ -271,10 +296,12 @@ export class ServiceApiController {
       'enabling a membership never overrides User.status=\'disabled\' or adEnabled=false. ' +
       '403 when the client is not trusted.',
   })
+  @ApiBody({ type: SetUserStatusRequestDto })
+  @ApiOkResponse({ type: SetUserStatusResponseDto })
   async setUserStatus(
     @Req() req: SvcRequest,
     @Param('userId') userId: string,
-    @Body() body: { status?: string },
+    @Body() body: SetUserStatusRequestDto,
   ) {
     this.assertTrusted(req);
     const status = body?.status;
@@ -306,7 +333,9 @@ export class ServiceApiController {
       'Guardrails: own-namespace keys only, approved catalog only, related (member) users only, active users only. ' +
       '403 when the client is not trusted — trust is granted in the admin console and can never be self-assigned.',
   })
-  async setUserClaims(@Req() req: SvcRequest, @Param('userId') userId: string, @Body() body: { claims?: string[] }) {
+  @ApiBody({ type: SetUserClaimsRequestDto })
+  @ApiOkResponse({ type: SetUserClaimsResponseDto })
+  async setUserClaims(@Req() req: SvcRequest, @Param('userId') userId: string, @Body() body: SetUserClaimsRequestDto) {
     // Trust gate first: for an untrusted client the 403 must not depend on
     // whether the user exists — no existence oracle.
     if (!req.service!.trusted) {
@@ -332,12 +361,14 @@ export class ServiceApiController {
 
   @Get('roles')
   @ApiOperation({ summary: "This client's roles (its namespace only)" })
+  @ApiOkResponse({ type: [RoleResponseDto] })
   async myRoles(@Req() req: SvcRequest) {
     return mapSvcErrors(() => this.roles.listRolesInNamespace(req.service!.serviceNamespace));
   }
 
   @Get('users/:userId/roles')
   @ApiOperation({ summary: "A related user's roles in my namespace" })
+  @ApiOkResponse({ type: [RoleResponseDto] })
   async userRoles(@Req() req: SvcRequest, @Param('userId') userId: string) {
     await this.assertRelated(req, userId);
     return mapSvcErrors(() => this.roles.rolesForUserInNamespace(req.service!.serviceNamespace, userId));
@@ -360,9 +391,11 @@ export class ServiceApiController {
       'The stored role name is namespaced as `<serviceNamespace>_<name>` (an already-prefixed name is not doubled). ' +
       '403 when the client is not trusted.',
   })
+  @ApiBody({ type: CreateRoleRequestDto })
+  @ApiCreatedResponse({ type: RoleResponseDto })
   async createRole(
     @Req() req: SvcRequest,
-    @Body() body: { name?: string; claimKeys?: string[]; description?: string },
+    @Body() body: CreateRoleRequestDto,
   ) {
     this.assertTrusted(req);
     return mapSvcErrors(() =>
@@ -378,10 +411,12 @@ export class ServiceApiController {
 
   @Patch('roles/:roleId')
   @ApiOperation({ summary: 'TRUSTED clients only: edit a role in my namespace' })
+  @ApiBody({ type: UpdateRoleRequestDto })
+  @ApiOkResponse({ type: RoleResponseDto })
   async updateRole(
     @Req() req: SvcRequest,
     @Param('roleId') roleId: string,
-    @Body() body: { name?: string; description?: string | null; claimKeys?: string[] },
+    @Body() body: UpdateRoleRequestDto,
   ) {
     this.assertTrusted(req);
     return mapSvcErrors(() =>
@@ -409,10 +444,12 @@ export class ServiceApiController {
     description:
       'Body: { userIds: string[], reason? }. Per-user skips are reported, not thrown; non-members get the same skip reason as unknown ids (no user-existence oracle).',
   })
+  @ApiBody({ type: AssignRoleRequestDto })
+  @ApiOkResponse({ type: AssignRoleResponseDto })
   async assignRole(
     @Req() req: SvcRequest,
     @Param('roleId') roleId: string,
-    @Body() body: { userIds?: string[]; reason?: string },
+    @Body() body: AssignRoleRequestDto,
   ) {
     this.assertTrusted(req);
     return mapSvcErrors(() =>
