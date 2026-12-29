@@ -62,7 +62,7 @@ export class LoginInteractionController {
   private async namespaceGate(
     interaction: Interaction,
     accountId: string,
-  ): Promise<{ ok: true } | { ok: false; reason: 'no-client' | 'not-a-member' }> {
+  ): Promise<{ ok: true } | { ok: false; reason: 'no-client' | 'not-a-member' | 'disabled' }> {
     const clientId = interaction.params?.client_id as string | undefined;
     if (!clientId) return { ok: false, reason: 'no-client' };
     const client = await this.prisma.oidcClient.findUnique({
@@ -70,8 +70,10 @@ export class LoginInteractionController {
       select: { serviceNamespace: true },
     });
     if (!client) return { ok: false, reason: 'no-client' };
-    const member = await this.namespaces.isMember(accountId, client.serviceNamespace);
-    return member ? { ok: true } : { ok: false, reason: 'not-a-member' };
+    const membership = await this.namespaces.membershipStatus(accountId, client.serviceNamespace);
+    if (!membership) return { ok: false, reason: 'not-a-member' };
+    if (membership.status !== 'active') return { ok: false, reason: 'disabled' };
+    return { ok: true };
   }
 
   @Get(':uid')
@@ -165,6 +167,22 @@ export class LoginInteractionController {
       );
       return;
     }
+    if (!gate.ok && gate.reason === 'disabled') {
+      void this.securityEvents.record({
+        type: 'login_failed',
+        userId: login.user.id,
+        username,
+        ip,
+        detail: { reason: 'namespace membership disabled', clientId: String((await this.provider.Interaction.find(uid))?.params?.client_id ?? '') },
+      });
+      res.status(200).send(
+        renderLoginPage({
+          uid,
+          error: 'حساب شما به این سامانه دسترسی ندارد — با پشتیبانی تماس بگیرید.',
+        }),
+      );
+      return;
+    }
 
     await this.finishLogin(req, res, login.user.id);
   }
@@ -219,9 +237,11 @@ export class LoginInteractionController {
     // Same AND rule as the credential path: admin status AND directory state.
     if (!user || user.status !== 'active' || user.adEnabled === false) return null;
 
-    // Namespace gate for the silent path (see method doc).
+    // Namespace gate for the silent path (see method doc). A missing or
+    // disabled membership both force the login form — re-checking there
+    // produces the same localized refusal message.
     const gate = await this.namespaceGate(interaction, snapshot.accountId);
-    if (!gate.ok && gate.reason === 'not-a-member') return null;
+    if (!gate.ok) return null;
 
     return snapshot.accountId;
   }

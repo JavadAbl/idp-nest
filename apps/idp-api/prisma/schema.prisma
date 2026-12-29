@@ -64,6 +64,12 @@ model UserNamespace {
   service    String   @db.NVarChar(100)
   /// Who assigned it: an admin sub, 'seed', or 'group-rule'.
   assignedBy String   @default("admin") @db.NVarChar(100)
+  /// Per-namespace activation: active | disabled. A user disabled in one
+  /// namespace stays active in the others; global User.status stays the
+  /// account-level override (docs/06).
+  status          String    @default("active") @db.NVarChar(20)
+  statusUpdatedBy String?   @db.NVarChar(100)
+  statusUpdatedAt DateTime?
   createdAt  DateTime @default(now())
 
   @@unique([userId, service])

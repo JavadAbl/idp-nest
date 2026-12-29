@@ -31,6 +31,7 @@ interface OidcTokenPayload {
   sub?: string;
   sid?: string;
   scope?: string;
+  aud?: string | string[];
 }
 
 const PROFILE_CLAIMS = ['preferred_username', 'name', 'auth_source'] as const;
@@ -101,6 +102,21 @@ export class OidcUserinfoService {
       return;
     }
 
+    // Per-namespace gate (docs/06): the access token is aud-bound to the
+    // service namespace it was minted for. A disabled membership in THAT
+    // namespace must reject userinfo just like a globally disabled account.
+    const namespace = resourceNamespace(payload.aud);
+    if (namespace) {
+      const membership = await this.prisma.userNamespace.findUnique({
+        where: { userId_service: { userId: user.id, service: namespace } },
+        select: { status: true },
+      });
+      if (membership?.status !== 'active') {
+        unauthorized(res, this.issuer, 'invalid_token', 'associated account not found');
+        return;
+      }
+    }
+
     const body: Record<string, unknown> = { sub: user.id };
     if (scopes.has('profile')) {
       for (const claim of PROFILE_CLAIMS) {
@@ -125,6 +141,20 @@ export class OidcUserinfoService {
         return user.source;
     }
   }
+}
+
+/** Extract the service namespace from an access-token audience
+ *  (`<issuer>/rs/<namespace>`). Null when the token carries no resource
+ *  audience (nothing to gate on). */
+function resourceNamespace(aud: string | string[] | undefined): string | null {
+  if (aud === undefined) return null;
+  const values = Array.isArray(aud) ? aud : [aud];
+  for (const value of values) {
+    const marker = '/rs/';
+    const idx = value.indexOf(marker);
+    if (idx >= 0) return value.slice(idx + marker.length);
+  }
+  return null;
 }
 
 /** Extract the bearer token from an Authorization header (or form body). */

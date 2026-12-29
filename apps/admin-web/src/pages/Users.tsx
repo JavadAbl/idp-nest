@@ -301,6 +301,48 @@ export function UsersPage() {
       .finally(() => setNsBusy(false));
   }
 
+  /** Toggle one namespace membership's active/disabled status. */
+  function setNamespaceStatus(service: string, status: 'active' | 'disabled') {
+    if (!selected) return;
+    setNsBusy(true);
+    api
+      .userSetNamespaceStatus(selected.id, service, status)
+      .then(() => {
+        toast(`${service} ${status}`, 'ok');
+        return Promise.all([api.userNamespaces(selected.id), api.user(selected.id)]);
+      })
+      .then(([view, user]) => {
+        setNsView(view);
+        setSelected(user);
+      })
+      .catch((e) => toast(String(e), 'error'))
+      .finally(() => setNsBusy(false));
+  }
+
+  /** Apply one status to every namespace the user currently holds. */
+  function setAllNamespaceStatuses(status: 'active' | 'disabled') {
+    if (!selected) return;
+    const services = nsView?.namespaces ?? [];
+    if (services.length === 0) return;
+    setNsBusy(true);
+    const statuses = Object.fromEntries(services.map((s) => [s, status])) as Record<
+      string,
+      'active' | 'disabled'
+    >;
+    api
+      .userSetNamespaces(selected.id, services, statuses)
+      .then(() => {
+        toast(`all namespaces ${status}`, 'ok');
+        return Promise.all([api.userNamespaces(selected.id), api.user(selected.id)]);
+      })
+      .then(([view, user]) => {
+        setNsView(view);
+        setSelected(user);
+      })
+      .catch((e) => toast(String(e), 'error'))
+      .finally(() => setNsBusy(false));
+  }
+
   /** Role assign/unassign from the modal; refresh held rows + effective. */
   function toggleRole(r: RoleView, held: boolean) {
     if (!selected) return;
@@ -650,6 +692,8 @@ export function UsersPage() {
           onRevoke={(k) => void revoke(k)}
           onNsDraftChange={setNsDraft}
           onNsSave={saveNamespaces}
+          onNsStatusChange={setNamespaceStatus}
+          onNsStatusAll={setAllNamespaceStatuses}
           onRoleToggle={toggleRole}
           onRevokeAllSessions={revokeAllSessions}
           onEditFormChange={setEditForm}

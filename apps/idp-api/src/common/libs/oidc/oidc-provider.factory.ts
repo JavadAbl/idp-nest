@@ -262,6 +262,24 @@ export function createOidcProvider(deps: ProviderDeps): Provider {
       // id_token/userinfo issuance would keep serving a disabled account.
       if (user.status !== 'active' || user.adEnabled === false) return undefined;
 
+      // Per-namespace gate: account resolution for a client must require an
+      // ACTIVE membership in that client's namespace (a disabled membership
+      // means the user may not log in / receive tokens for this namespace).
+      const clientId = (ctx as { oidc?: { client?: { clientId?: string } } }).oidc?.client?.clientId;
+      if (clientId) {
+        const client = await prisma.oidcClient.findUnique({
+          where: { clientId },
+          select: { serviceNamespace: true },
+        });
+        if (client) {
+          const membership = await prisma.userNamespace.findUnique({
+            where: { userId_service: { userId: user.id, service: client.serviceNamespace } },
+            select: { status: true },
+          });
+          if (membership?.status !== 'active') return undefined;
+        }
+      }
+
       return {
         accountId: user.id,
         async claims(_use, _scope) {
@@ -315,6 +333,14 @@ export function createOidcProvider(deps: ProviderDeps): Provider {
       const resource = at.resourceServer?.identifier?.();
       const namespace = resource?.split('/rs/')[1];
       if (namespace && at.accountId) {
+        // Per-namespace gate: a disabled membership in the resource namespace
+        // stops enrichment/claims for that namespace even if the global
+        // account is still active.
+        const membership = await prisma.userNamespace.findUnique({
+          where: { userId_service: { userId: at.accountId, service: namespace } },
+          select: { status: true },
+        });
+        if (membership?.status !== 'active') return undefined;
         const requestedScopes = (at.scope ?? '').split(' ').filter((s) => !STATIC_SCOPES.has(s));
         const claims = await claimsService.claimsGetForUser(at.accountId, namespace, at.clientId, requestedScopes);
         if (claims.length > 0) extra.claims = claims;

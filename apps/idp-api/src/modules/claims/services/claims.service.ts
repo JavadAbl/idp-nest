@@ -80,14 +80,15 @@ export class ClaimsService extends ClaimsServiceContract {
         : new Set([namespace]);
 
     // Namespace-membership gate: whatever the scopes say, a claim only
-    // travels if the user still HOLDS its namespace. Dropping a namespace is
-    // a hard revoke that needs no grant bookkeeping — rows survive for
-    // audit but stop appearing in tokens immediately.
+    // travels if the user still HOLDS its namespace with an ACTIVE membership
+    // (per-namespace disable). Dropping a namespace is a hard revoke that
+    // needs no grant bookkeeping — rows survive for audit but stop appearing
+    // in tokens immediately.
     const held = await this.prisma.userNamespace.findMany({
       where: { userId },
-      select: { service: true },
+      select: { service: true, status: true },
     });
-    const memberOf = new Set(held.map((r) => r.service));
+    const memberOf = new Set(held.filter((r) => r.status === 'active').map((r) => r.service));
     if (memberOf.size === 0) return [];
 
     // Direct grants ∪ the user's roles' claim sets (docs/04): a role is
@@ -169,14 +170,16 @@ export class ClaimsService extends ClaimsServiceContract {
     const byId = new Map(users.map((u) => [u.id, u]));
 
     // Namespace-membership gate for the batch: one query, not N. A user who
-    // does not hold the claim's namespace is SKIPPED (reported, not thrown)
-    // like the unknown/disabled cases — one bad id must not discard the batch.
+    // does not hold the claim's namespace (or whose membership in it is
+    // disabled) is SKIPPED (reported, not thrown) like the unknown/disabled
+    // cases — one bad id must not discard the batch.
     const claimService = claimKey.split('.')[0]!;
     const members = await this.prisma.userNamespace.findMany({
       where: { userId: { in: unique }, service: claimService },
-      select: { userId: true },
+      select: { userId: true, status: true },
     });
     const memberIds = new Set(members.map((m) => m.userId));
+    const activeMemberIds = new Set(members.filter((m) => m.status === 'active').map((m) => m.userId));
 
     const skipped: Array<{ userId: string; reason: string }> = [];
     const granted: string[] = [];
@@ -192,6 +195,10 @@ export class ClaimsService extends ClaimsServiceContract {
       }
       if (!memberIds.has(userId)) {
         skipped.push({ userId, reason: `user does not hold the '${claimService}' namespace` });
+        continue;
+      }
+      if (!activeMemberIds.has(userId)) {
+        skipped.push({ userId, reason: `user is disabled in the '${claimService}' namespace` });
         continue;
       }
       await this.prisma.grant.upsert({
@@ -233,6 +240,11 @@ export class ClaimsService extends ClaimsServiceContract {
     if (!row) {
       throw new ClaimValidationError(
         `user '${userId}' does not hold the '${service}' namespace — assign the namespace first`,
+      );
+    }
+    if (row.status !== 'active') {
+      throw new ClaimValidationError(
+        `user '${userId}' is disabled in the '${service}' namespace`,
       );
     }
   }
@@ -284,12 +296,16 @@ export class ClaimsService extends ClaimsServiceContract {
       }
     }
 
-    // 3) Related users only: the target must hold this namespace membership.
+    // 3) Related users only: the target must hold this namespace membership,
+    //    and the membership must be ACTIVE (per-namespace disable blocks writes).
     const membership = await this.prisma.userNamespace.findUnique({
       where: { userId_service: { userId, service: namespace } },
     });
     if (!membership) {
       throw new ClaimNotFoundError(`user '${userId}' is not related to this service (no '${namespace}' membership)`);
+    }
+    if (membership.status !== 'active') {
+      throw new ClaimValidationError(`user '${userId}' is disabled in the '${namespace}' namespace`);
     }
 
     // 4) Active user — same rule as admin grants.

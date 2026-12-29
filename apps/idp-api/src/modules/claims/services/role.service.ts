@@ -192,16 +192,25 @@ export class RoleService {
 
     const memberships = await this.prisma.userNamespace.findMany({
       where: { userId: { in: unique }, service: namespace },
-      select: { userId: true },
+      select: { userId: true, status: true },
     });
     const members = new Set(memberships.map((m) => m.userId));
+    const activeMembers = new Set(memberships.filter((m) => m.status === 'active').map((m) => m.userId));
     const related = unique.filter((id) => members.has(id));
     const skipped: Array<{ userId: string; reason: string }> = unique
       .filter((id) => !members.has(id))
       .map((userId) => ({ userId, reason: 'user is not related to this service' }));
+    // Disabled memberships are reported like non-members (no existence oracle
+    // for outsiders) but with a distinct reason so the client can explain it.
+    for (const id of related) {
+      if (!activeMembers.has(id)) {
+        skipped.push({ userId: id, reason: `user is disabled in the '${namespace}' namespace` });
+      }
+    }
+    const eligible = related.filter((id) => activeMembers.has(id));
 
-    if (related.length === 0) return { assigned: 0, assignedIds: [], skipped };
-    const result = await this.assignRole(roleId, related, by, reason);
+    if (eligible.length === 0) return { assigned: 0, assignedIds: [], skipped };
+    const result = await this.assignRole(roleId, eligible, by, reason);
     return {
       assigned: result.assigned,
       assignedIds: result.assignedIds,
@@ -388,9 +397,10 @@ export class RoleService {
     // per-user diff decides who is missing it.
     const memberships = await this.prisma.userNamespace.findMany({
       where: { userId: { in: unique }, service: { in: needed } },
-      select: { userId: true, service: true },
+      select: { userId: true, service: true, status: true },
     });
     const holdsNamespace = new Set(memberships.map((m) => m.userId));
+    const activeMembers = new Set(memberships.filter((m) => m.status === 'active').map((m) => m.userId));
 
     const assigned: string[] = [];
     const skipped: Array<{ userId: string; reason: string }> = [];
@@ -408,6 +418,13 @@ export class RoleService {
         skipped.push({
           userId,
           reason: `user does not hold the role's namespace '${needed[0]}' — assign the namespace first`,
+        });
+        continue;
+      }
+      if (!activeMembers.has(userId)) {
+        skipped.push({
+          userId,
+          reason: `user is disabled in the role's namespace '${needed[0]}'`,
         });
         continue;
       }

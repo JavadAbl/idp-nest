@@ -97,6 +97,10 @@ export interface AdminUser {
    *  client login and claim grants; role assignment additionally requires
    *  the role's namespace to be held (evaluated from this list). */
   namespaces?: string[];
+  /** Per-namespace activation status ('active' | 'disabled') keyed by
+   *  namespace. A disabled membership blocks that namespace only; global
+   *  status still overrides all of them (docs/06). */
+  namespaceStatuses?: Record<string, string>;
 }
 
 export interface UserPage {
@@ -110,6 +114,10 @@ export interface UserNamespaceRow {
   service: string;
   assignedBy: string;
   assignedAt: string;
+  /** Per-namespace activation status. */
+  status: string;
+  statusUpdatedBy: string | null;
+  statusUpdatedAt: string | null;
 }
 
 export interface UserNamespacesView {
@@ -413,8 +421,17 @@ export const api = {
   user: (id: string) => request<AdminUser>('GET', `/Users/${id}`),
   // namespace memberships (idp.admin.users) — login + claim gates (docs/06)
   userNamespaces: (id: string) => request<UserNamespacesView>('GET', `/Users/${id}/namespaces`),
-  userSetNamespaces: (id: string, namespaces: string[]) =>
-    request<SetNamespacesResult>('PATCH', `/Users/${id}/namespaces`, { namespaces }),
+  userSetNamespaces: (id: string, namespaces: string[], statuses?: Record<string, 'active' | 'disabled'>) =>
+    request<SetNamespacesResult>('PATCH', `/Users/${id}/namespaces`, {
+      namespaces,
+      ...(statuses ? { statuses } : {}),
+    }),
+  userSetNamespaceStatus: (id: string, service: string, status: 'active' | 'disabled') =>
+    request<{ userId: string; service: string; status: string }>(
+      'PATCH',
+      `/Users/${id}/namespaces/${encodeURIComponent(service)}/status`,
+      { status },
+    ),
   /** All known namespaces (for the assignment UI): from the clients list. */
   allNamespaces: () =>
     request<OidcClientView[]>('GET', '/Clients').then((cs) => [...new Set(cs.map((c) => c.serviceNamespace))].sort()),

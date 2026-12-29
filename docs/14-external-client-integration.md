@@ -629,16 +629,22 @@ Two capability tiers:
 {
   "id": "0c8f…", "username": "jdoe", "email": "jdoe@corp.local",
   "displayName": "Jane Doe", "source": "ad",
-  "status": "active", "adEnabled": true, "memberSince": "2026-12-01T…"
+  "status": "active", "adEnabled": true,
+  "namespaceStatus": "active", "effectiveStatus": "active",
+  "memberSince": "2026-12-01T…"
 }
 ```
 
 Treat a user as allowed only when `status === "active"` **and** `adEnabled`
-is not `false` — the IdP's login path refuses either failure. A non-member
-user id on any per-user read returns `401` (no existence oracle).
+is not `false` **and** `namespaceStatus === "active"` (equivalently
+`effectiveStatus === "active"`). `status` is the global account flag;
+`namespaceStatus` is this client's own membership status. A per-namespace
+disable blocks only that namespace — the user stays usable in other
+namespaces. A non-member user id on any per-user read returns `401` (no
+existence oracle).
 
 `GET /api/svc/me/users/:userId/claims` returns
-`{ userId, username, displayName, status, claims: [{ claimKey, grantedBy,
+`{ userId, username, displayName, status, namespaceStatus, claims: [{ claimKey, grantedBy,
 reason, createdAt }] }` — your namespace only. Role-sourced keys carry
 `grantedBy: "role:<name>"`.
 
@@ -688,6 +694,7 @@ client row — never from the request body.
 | --- | --- | --- |
 | `POST` | `/api/svc/me/users` | `{ username, password, email?, displayName? }` — creates a LOCAL user with a permanent password and **exactly** this client's namespace membership. The stored username is namespaced as `<serviceNamespace>_<username>` (an already-prefixed name is not doubled). `201` returns `{ id, username, email, displayName, source, status, namespaces }`. Duplicate username → `409`. |
 | `PATCH` | `/api/svc/me/users/:userId/password` | `{ password }` — changes the password (permanent) of a LOCAL user holding this client's namespace. Unknown/non-member → `404` (identical message — no existence oracle); AD user → `409`. |
+| `PATCH` | `/api/svc/me/users/:userId/status` | `{ status: "active" \| "disabled" }` — **changes ONLY this client's namespace membership status**. Other namespaces and the global account status are untouched. Returns `{ userId, namespace, status }`. Unknown/non-member → `404` (same message). A global/AD disable always wins: enabling a membership never overrides `status="disabled"` or `adEnabled=false`. |
 
 Guardrails:
 - Creation always sets `source='local'`, `createdBy='svc:<clientId>'`, and one
@@ -695,12 +702,16 @@ Guardrails:
   The stored username is prefixed with the client's namespace
   (`<serviceNamespace>_<username>`; idempotent if already prefixed), so two
   clients creating the same bare name never collide.
-  Clients cannot add other namespaces, edit profile fields after creation, or
-  change status.
+  Clients cannot add other namespaces or edit profile fields after creation.
 - Password change requires the target user to hold the client's namespace.
   Any trusted client whose namespace the user holds may change it — including
   namespaces shared with another client or the admin console.
-- AD accounts are read-only on this surface (password managed in AD).
+- Status changes are scoped to the client's own namespace membership. The
+  client cannot change `User.status`, cannot touch another namespace, and
+  cannot override a global/AD disable. Re-disabling is allowed only while the
+  user is globally active.
+- AD accounts are read-only here for profile/password (password managed in
+  AD), but per-namespace status applies to both sources.
 - Only the console admin can move namespaces or edit a user afterwards.
 
 ### 3.5 Error summary

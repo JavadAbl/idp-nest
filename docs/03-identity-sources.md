@@ -94,6 +94,12 @@ refused. Keeping them separate is what lets an admin
 disable an AD user without the next sync flipping them back on, and lets AD
 disable an account without erasing the admin's grants.
 
+On top of those two account-level flags, each `UserNamespace` membership has
+its own `status` (`active` | `disabled`, docs/06): a user disabled in one
+namespace still logs in and carries claims in the others; disabling every held
+namespace makes the user behave like a globally disabled account. Global /
+AD disable always wins over a namespace re-activation.
+
 **Never destructive.** The sync creates and updates; it never deletes.
 An account that is disabled in AD flips `adEnabled=false` in the same run.
 An account that disappeared from the directory is flipped by a sweep over

@@ -96,6 +96,11 @@ export class ServiceApiController {
         source: u.source,
         status: u.status,
         adEnabled: u.adEnabled,
+        namespaceStatus: u.namespaceStatus,
+        effectiveStatus:
+          u.status === 'active' && u.adEnabled !== false && u.namespaceStatus === 'active'
+            ? 'active'
+            : 'disabled',
         memberSince: u.assignedAt,
       })),
     };
@@ -158,12 +163,14 @@ export class ServiceApiController {
         createdAt: r.assignedAt,
       })),
     );
+    const namespaceStatus = await this.namespaces.membershipStatus(userId, req.service!.serviceNamespace);
     const all = [...grants, ...roleClaims].sort((a, b) => a.claimKey.localeCompare(b.claimKey));
     return {
       userId,
       username: user?.username,
       displayName: user?.displayName,
       status: user?.status,
+      namespaceStatus: namespaceStatus?.status ?? null,
       // Only MY namespace's claims — the set this client would be able to
       // mint for the user, not other services' business.
       claims: all.filter((g) => g.claimKey.split('.')[0] === req.service!.serviceNamespace),
@@ -251,6 +258,41 @@ export class ServiceApiController {
       password,
     );
     return { userId, passwordChanged: true };
+  }
+
+  @Patch('users/:userId/status')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'TRUSTED clients only: set a related user\u2019s status inside my namespace',
+    description:
+      'Body: { status: \'active\' | \'disabled\' }. Changes ONLY the caller\u2019s namespace membership status; ' +
+      'other namespaces and the global account status are untouched. The target must hold this client\u2019s namespace; ' +
+      'unknown and non-member users both return 404 (no existence oracle). A global or AD disable always wins: ' +
+      'enabling a membership never overrides User.status=\'disabled\' or adEnabled=false. ' +
+      '403 when the client is not trusted.',
+  })
+  async setUserStatus(
+    @Req() req: SvcRequest,
+    @Param('userId') userId: string,
+    @Body() body: { status?: string },
+  ) {
+    this.assertTrusted(req);
+    const status = body?.status;
+    if (status !== 'active' && status !== 'disabled') {
+      throw new BadRequestException("status must be 'active' or 'disabled'");
+    }
+    const namespace = req.service!.serviceNamespace;
+    const actor = `svc:${req.service!.clientId}`;
+    // Own-namespace only: the namespace comes from the authenticated client
+    // row, never the request. Unknown and non-member users map to the same 404
+    // so the client cannot probe user existence.
+    const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { id: true } });
+    const membership = await this.namespaces.membershipStatus(userId, namespace);
+    if (!user || !membership) {
+      throw new NotFoundException('user not found');
+    }
+    await this.namespaces.setNamespaceStatus(userId, namespace, status, actor);
+    return { userId, namespace, status };
   }
 
   // -- my users' claims (WRITE — trusted only) ---------------------

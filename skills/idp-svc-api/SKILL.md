@@ -20,6 +20,7 @@ public Swagger of exactly this API is at `GET /docs`.
 | POST | `/api/svc/me/users/:userId/claims` | **Trusted clients only**: replace-exact grant set |
 | POST | `/api/svc/me/users` | **Trusted clients only**: create a local user bound to your namespace |
 | PATCH | `/api/svc/me/users/:userId/password` | **Trusted clients only**: change a related local user's password |
+| PATCH | `/api/svc/me/users/:userId/status` | **Trusted clients only**: disable/re-enable a related user in your namespace only |
 | POST | `/api/svc/me/roles` | **Trusted clients only**: create a role in your namespace |
 | PATCH | `/api/svc/me/roles/:roleId` | **Trusted clients only**: edit a role in your namespace |
 | DELETE | `/api/svc/me/roles/:roleId` | **Trusted clients only**: delete a role in your namespace |
@@ -33,14 +34,16 @@ Query: `page`, `pageSize` (≤ 100). Response:
 { "totalCount": 42, "page": 1, "pageSize": 20,
   "items": [ { "id": "…", "username": "jdoe", "email": "jdoe@corp.local",
               "displayName": "Jane Doe", "source": "ad", "status": "active",
-              "adEnabled": true, "memberSince": "…" } ] }
+              "adEnabled": true, "namespaceStatus": "active",
+              "effectiveStatus": "active", "memberSince": "…" } ] }
 ```
 This is the user list a client pulls to build its **local rules** (map to
 local roles, add constraints, store in its own DB). `status` reflects admin
 intent; `adEnabled` reflects the last directory sync (`false` for an
-AD-disabled or vanished account). Treat a user as allowed only when
-`status === "active"` AND `adEnabled !== false` — the IdP login path
-refuses either failure.
+AD-disabled or vanished account); `namespaceStatus` is this client's own
+membership status. Treat a user as allowed only when
+`status === "active"` AND `adEnabled !== false` AND
+`namespaceStatus === "active"` (i.e. `effectiveStatus === "active"`).
 
 ## GET /api/svc/me/catalog
 
@@ -51,12 +54,12 @@ Catalog is **published via the broker**, not REST — this endpoint is read-only
 
 ## GET /api/svc/me/users/:userId/claims
 
-Response: `{ userId, username, displayName, status, claims: [{ claimKey,
-grantedBy, reason, createdAt }] }` — own-namespace claims only; role-sourced
-keys carry `grantedBy: "role:<name>"`. A non-member user returns **401** (no
-existence oracle). Use this for the exact grant state (provenance included)
-when building local rules, rather than parsing tokens. Note the response
-does not include `adEnabled`; take that from the user list.
+Response: `{ userId, username, displayName, status, namespaceStatus, claims:
+[{ claimKey, grantedBy, reason, createdAt }] }` — own-namespace claims only;
+role-sourced keys carry `grantedBy: "role:<name>"`. A non-member user returns
+**401** (no existence oracle). Use this for the exact grant state (provenance
+included) when building local rules, rather than parsing tokens. Note the
+response does not include `adEnabled`; take that from the user list.
 
 ## POST /api/svc/me/users/:userId/claims
 
@@ -97,9 +100,17 @@ from the authenticated client row, never from the request body.
   password is managed in AD). Any trusted client whose namespace the user
   holds may change it (including namespaces shared with another client or
   the admin console).
+- `PATCH /api/svc/me/users/:userId/status` — body `{ "status": "active" |
+  "disabled" }`. Sets ONLY your namespace's membership status; other
+  namespaces and the global `User.status` are untouched. Returns `{ userId,
+  namespace, status }`; unknown/non-member → `404` (same message). Global/AD
+  disable always wins — enabling a membership never overrides
+  `status="disabled"` or `adEnabled=false`, and a user disabled in every held
+  namespace behaves like a globally disabled user.
 
-Only the console admin can edit other profile fields, status, or namespaces
-after creation. Membership after creation remains console-only.
+Only the console admin can edit other profile fields, the global status, or
+namespaces after creation. Membership after creation remains console-only;
+the per-namespace status endpoint does not change membership.
 
 ## Roles (namespace-scoped)
 

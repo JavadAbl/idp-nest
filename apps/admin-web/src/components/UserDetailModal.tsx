@@ -107,6 +107,8 @@ export function UserDetailModal({
   onRevoke,
   onNsDraftChange,
   onNsSave,
+  onNsStatusChange,
+  onNsStatusAll,
   onRoleToggle,
   onRevokeAllSessions,
   onEditFormChange,
@@ -140,6 +142,8 @@ export function UserDetailModal({
   onRevoke: (key: string) => void;
   onNsDraftChange: (next: string[]) => void;
   onNsSave: () => void;
+  onNsStatusChange: (service: string, status: 'active' | 'disabled') => void;
+  onNsStatusAll: (status: 'active' | 'disabled') => void;
   onRoleToggle: (role: RoleView, held: boolean) => void;
   onRevokeAllSessions: () => void;
   onEditFormChange: (next: {
@@ -343,9 +347,30 @@ export function UserDetailModal({
               <div className="flex flex-col gap-3">
                 <p className="hint">
                   a user may only log in to clients whose namespace they hold, and claims may only be granted
-                  inside held namespaces — removing one is an instant revoke
+                  inside held namespaces — removing one is an instant revoke. Each held namespace also has its
+                  own active/disabled status; a disabled namespace blocks only that namespace.
                 </p>
-                <div className="flex flex-wrap items-center gap-2">
+                {nsView && nsView.namespaces.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      variant="outlined"
+                      size="small"
+                      disabled={nsBusy}
+                      onClick={() => onNsStatusAll('active')}
+                    >
+                      activate all
+                    </Button>
+                    <Button
+                      variant="outlined"
+                      color="error"
+                      size="small"
+                      disabled={nsBusy}
+                      onClick={() => onNsStatusAll('disabled')}
+                    >
+                      disable all
+                    </Button>
+                  </div>
+                )}<div className="flex flex-wrap items-center gap-2">
                   {nsOptions.map((ns) => {
                     const on = nsDraft.includes(ns);
                     const saved = nsView?.namespaces.includes(ns);
@@ -378,6 +403,37 @@ export function UserDetailModal({
                   </Button>
                   {nsDirty && <Chip size="small" color="warning" label="unsaved changes" />}
                 </div>
+                {nsView && nsView.rows.length > 0 && (
+                  <div className="flex flex-col gap-2">
+                    {nsView.rows.map((row) => (
+                      <div
+                        key={row.service}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-base-200 px-3 py-2"
+                      >
+                        <span className="flex items-center gap-2 text-sm">
+                          <Chip size="small" label={row.service} />
+                          <Chip
+                            size="small"
+                            color={row.status === 'active' ? 'success' : 'error'}
+                            label={row.status}
+                          />
+                        </span>
+                        <Button
+                          variant="outlined"
+                          size="small"
+                          color={row.status === 'active' ? 'error' : 'success'}
+                          disabled={nsBusy}
+                          aria-label={`${row.status === 'active' ? 'disable' : 'activate'} ${row.service}`}
+                          onClick={() =>
+                            onNsStatusChange(row.service, row.status === 'active' ? 'disabled' : 'active')
+                          }
+                        >
+                          {row.status === 'active' ? 'disable' : 'activate'}
+                        </Button>
+                      </div>
+                    ))}
+                  </div>
+                )}
                 {nsView && (
                   <p className="hint">
                     current: {nsView.namespaces.length > 0 ? nsView.namespaces.join(' · ') : 'none — cannot log in anywhere'}
@@ -412,15 +468,18 @@ export function UserDetailModal({
                   {allRoles.map((r) => {
                     const held = userRoles.some((ur) => ur.id === r.id);
                     // Rule (docs/06): the user may receive the role only if
-                    // they hold its single namespace — mirrors the per-claim
-                    // gate: the IdP refuses the write, so the button is
-                    // disabled and says why instead of letting the admin hit
-                    // the server-side rejection.
+                    // they hold its single namespace AND that membership is
+                    // active — mirrors the per-claim gate: the IdP refuses the
+                    // write, so the button is disabled and says why instead of
+                    // letting the admin hit the server-side rejection.
                     const needed = [r.namespace];
                     const missing = held
                       ? []
                       : needed.filter((ns) => !(user.namespaces ?? []).includes(ns));
-                    const ineligible = !held && (user.status !== 'active' || missing.length > 0);
+                    const namespaceDisabled = needed.some(
+                      (ns) => user.namespaceStatuses?.[ns] === 'disabled',
+                    );
+                    const ineligible = !held && (user.status !== 'active' || missing.length > 0 || namespaceDisabled);
                     return (
                       <div
                         key={r.id}
@@ -439,6 +498,9 @@ export function UserDetailModal({
                             <Chip size="small" variant="outlined" className="font-mono" label={r.namespace} title="every claim key in the role shares this first segment" />
                             {missing.length > 0 && (
                               <Chip size="small" color="warning" title={`needs: ${missing.join(', ')}`} label={`needs ${missing.join(', ')}`} />
+                            )}
+                            {namespaceDisabled && (
+                              <Chip size="small" color="error" label={`disabled in ${needed.join(', ')}`} />
                             )}
                           </p>
                           <p className="hint">

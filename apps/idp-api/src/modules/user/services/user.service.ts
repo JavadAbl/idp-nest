@@ -16,14 +16,18 @@ export class UsersService extends UsersServiceContract {
 
   /** Canonical user by id with memberships attached — mirrors userGetMany:
    *  the drawer's role-eligibility logic reads `namespaces` off this. */
-  async userGetById(id: string): Promise<(User & { namespaces: string[] }) | null> {
+  async userGetById(id: string): Promise<(User & { namespaces: string[]; namespaceStatuses: Record<string, string> }) | null> {
     const user = await this.userRep.findUnique({ where: { id } });
     if (!user) return null;
     const memberships = await this.userRep.prismaClient.userNamespace.findMany({
       where: { userId: id },
-      select: { service: true },
+      select: { service: true, status: true },
     });
-    return { ...user, namespaces: memberships.map((m) => m.service).sort() };
+    return {
+      ...user,
+      namespaces: memberships.map((m) => m.service).sort(),
+      namespaceStatuses: Object.fromEntries(memberships.map((m) => [m.service, m.status])),
+    };
   }
 
   async userFindLocalByUsername(username: string): Promise<User | null> {
@@ -252,7 +256,7 @@ export class UsersService extends UsersServiceContract {
     search?: string;
     source?: 'ad' | 'local';
     status?: 'active' | 'disabled';
-  }): Promise<{ items: Array<User & { namespaces: string[] }>; totalCount: number }> {
+    }): Promise<{ items: Array<User & { namespaces: string[]; namespaceStatuses: Record<string, string> }>; totalCount: number }> {
     const page = Math.max(query.page ?? 1, 1);
     const pageSize = Math.min(query.pageSize ?? 20, 100);
     const where = {
@@ -284,16 +288,24 @@ export class UsersService extends UsersServiceContract {
     // alternative (per-user /namespaces round-trips) would be N of them.
     const memberships = await this.userRep.prismaClient.userNamespace.findMany({
       where: { userId: { in: items.map((u) => u.id) } },
-      select: { userId: true, service: true },
+      select: { userId: true, service: true, status: true },
     });
     const byUser = new Map<string, string[]>();
+    const statusesByUser = new Map<string, Record<string, string>>();
     for (const m of memberships) {
       const list = byUser.get(m.userId) ?? [];
       list.push(m.service);
       byUser.set(m.userId, list);
+      const map = statusesByUser.get(m.userId) ?? {};
+      map[m.service] = m.status;
+      statusesByUser.set(m.userId, map);
     }
     return {
-      items: items.map((u) => ({ ...u, namespaces: (byUser.get(u.id) ?? []).sort() })),
+      items: items.map((u) => ({
+        ...u,
+        namespaces: (byUser.get(u.id) ?? []).sort(),
+        namespaceStatuses: statusesByUser.get(u.id) ?? {},
+      })),
       totalCount,
     };
   }

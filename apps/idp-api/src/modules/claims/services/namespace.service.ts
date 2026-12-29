@@ -3,7 +3,7 @@ import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.
 import { BrokerService } from '#common/infrastructure/broker/broker.service.js';
 import { BROKER_IDP_KEY } from '#common/infrastructure/broker/broker.module.js';
 import { parseClaimKey } from '#common/utils/claims.js';
-import { ClaimValidationError } from './claim-errors.js';
+import { ClaimNotFoundError, ClaimValidationError } from './claim-errors.js';
 
 /**
  * User ↔ namespace membership (docs/06).
@@ -37,12 +37,114 @@ export class NamespaceService {
     return new Set(rows.map((r) => r.service));
   }
 
+  /** The namespaces a user holds with status === 'active'. */
+  async activeNamespacesOf(userId: string): Promise<Set<string>> {
+    const rows = await this.prisma.userNamespace.findMany({
+      where: { userId, status: 'active' },
+      select: { service: true },
+    });
+    return new Set(rows.map((r) => r.service));
+  }
+
   /** Does `userId` hold `namespace`? */
   async isMember(userId: string, namespace: string): Promise<boolean> {
     const row = await this.prisma.userNamespace.findUnique({
       where: { userId_service: { userId, service: namespace } },
     });
     return row !== null;
+  }
+
+  /** Does `userId` have an ACTIVE `namespace` membership? */
+  async isActiveMember(userId: string, namespace: string): Promise<boolean> {
+    const row = await this.prisma.userNamespace.findUnique({
+      where: { userId_service: { userId, service: namespace } },
+      select: { status: true },
+    });
+    return row?.status === 'active';
+  }
+
+  /** The membership row + status for a user/namespace (null when not a member). */
+  async membershipStatus(
+    userId: string,
+    namespace: string,
+  ): Promise<{ status: string; statusUpdatedBy: string | null; statusUpdatedAt: Date | null } | null> {
+    const row = await this.prisma.userNamespace.findUnique({
+      where: { userId_service: { userId, service: namespace } },
+      select: { status: true, statusUpdatedBy: true, statusUpdatedAt: true },
+    });
+    return row;
+  }
+
+  /**
+   * Set a user's status inside ONE namespace (per-namespace activation).
+   * Membership must already exist; callers that need no-existence-oracle
+   * semantics map a missing row to the same response as an unknown user.
+   * Publishes iam.user.claims.updated when the status actually changes so
+   * services flush cached profiles immediately.
+   */
+  async setNamespaceStatus(
+    userId: string,
+    namespace: string,
+    status: 'active' | 'disabled',
+    actor: string,
+  ): Promise<void> {
+    const row = await this.prisma.userNamespace.findUnique({
+      where: { userId_service: { userId, service: namespace } },
+      select: { id: true, status: true },
+    });
+    if (!row) {
+      throw new ClaimNotFoundError(`user '${userId}' is not related to this service (no '${namespace}' membership)`);
+    }
+    if (row.status === status) return;
+    await this.prisma.userNamespace.update({
+      where: { id: row.id },
+      data: { status, statusUpdatedBy: actor, statusUpdatedAt: new Date() },
+    });
+    // Both disable and re-enable change which claims can travel for this
+    // namespace, so services must flush cached profiles either way.
+    await this.notifyClaimsUpdated(userId);
+  }
+
+  /** Bulk helper for the admin "all namespaces" convenience action. */
+  async setNamespaceStatuses(
+    userId: string,
+    status: 'active' | 'disabled',
+    services: string[],
+    actor: string,
+  ): Promise<{ updated: string[]; unchanged: string[] }> {
+    const wanted = [...new Set(services)];
+    if (wanted.length === 0) return { updated: [], unchanged: [] };
+    const rows = await this.prisma.userNamespace.findMany({
+      where: { userId, service: { in: wanted } },
+      select: { id: true, service: true, status: true },
+    });
+    const byService = new Map(rows.map((r) => [r.service, r]));
+    const missing = wanted.filter((s) => !byService.has(s));
+    if (missing.length > 0) {
+      throw new ClaimNotFoundError(`user '${userId}' does not hold namespace(s): ${missing.join(', ')}`);
+    }
+    const updated: string[] = [];
+    const unchanged: string[] = [];
+    for (const service of wanted) {
+      const row = byService.get(service)!;
+      if (row.status === status) {
+        unchanged.push(service);
+        continue;
+      }
+      await this.prisma.userNamespace.update({
+        where: { id: row.id },
+        data: { status, statusUpdatedBy: actor, statusUpdatedAt: new Date() },
+      });
+      updated.push(service);
+    }
+    if (updated.length > 0) await this.notifyClaimsUpdated(userId);
+    return { updated, unchanged };
+  }
+
+  private async notifyClaimsUpdated(userId: string): Promise<void> {
+    await this.broker
+      .publish('iam.user.claims.updated', { sub: userId }, this.brokerIdpKey)
+      .catch((err) => this.logger.warn(`iam.user.claims.updated publish failed: ${err}`));
   }
 
   /**
@@ -75,7 +177,9 @@ export class NamespaceService {
       // client — create per row is fine at admin-action scale.
       await Promise.all(
         added.map((service) =>
-          this.prisma.userNamespace.create({ data: { userId, service, assignedBy } }).catch((err) => {
+          this.prisma.userNamespace.create({
+            data: { userId, service, assignedBy, status: 'active' },
+          }).catch((err) => {
             if (String(err).includes('Unique constraint')) return undefined;
             throw err;
           }),
@@ -108,7 +212,7 @@ export class NamespaceService {
     namespace: string,
     page = 1,
     pageSize = 20,
-  ): Promise<{ items: Array<{ id: string; username: string; email: string | null; displayName: string | null; source: string; status: string; adEnabled: boolean; assignedAt: Date; assignedBy: string }>; totalCount: number }> {
+  ): Promise<{ items: Array<{ id: string; username: string; email: string | null; displayName: string | null; source: string; status: string; adEnabled: boolean; namespaceStatus: string; assignedAt: Date; assignedBy: string }>; totalCount: number }> {
     const where = { service: namespace };
     const [rows, totalCount] = await Promise.all([
       this.prisma.userNamespace.findMany({
@@ -119,13 +223,14 @@ export class NamespaceService {
         select: {
           createdAt: true,
           assignedBy: true,
+          status: true,
           user: { select: { id: true, username: true, email: true, displayName: true, source: true, status: true, adEnabled: true } },
         },
       }),
       this.prisma.userNamespace.count({ where }),
     ]);
     return {
-      items: rows.map((r) => ({ ...r.user, assignedAt: r.createdAt, assignedBy: r.assignedBy })),
+      items: rows.map((r) => ({ ...r.user, namespaceStatus: r.status, assignedAt: r.createdAt, assignedBy: r.assignedBy })),
       totalCount,
     };
   }

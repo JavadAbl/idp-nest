@@ -216,6 +216,36 @@ model Session {
 }
 
 // ─────────────────────────────────────────────────────────────
+// Per-namespace user activation
+// ─────────────────────────────────────────────────────────────
+
+/// User ↔ service namespace membership. A user may hold ZERO or many
+/// namespaces. Besides gating login and claims, each membership carries its
+/// own active/disabled status so a namespace can disable ONE user without
+/// affecting the others:
+///   - `status = 'disabled'` blocks login, token claims, userinfo and writes
+///     for THIS namespace only;
+///   - `User.status = 'disabled'` (and `adEnabled = false`) still overrides
+///     every namespace — global disable always wins;
+///   - if every held membership is disabled the user behaves like a globally
+///     disabled user.
+model UserNamespace {
+  id              String    @id @default(uuid())
+  userId          String
+  service         String              // serviceNamespace
+  assignedBy      String    @default("admin") // admin sub | 'seed' | 'group-rule' | 'svc:<clientId>'
+  status          String    @default("active") // active | disabled (per namespace)
+  statusUpdatedBy String?             // admin sub | 'svc:<clientId>'
+  statusUpdatedAt DateTime?
+  createdAt       DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, service])
+  @@index([service])
+}
+
+// ─────────────────────────────────────────────────────────────
 // Audit
 // ─────────────────────────────────────────────────────────────
 

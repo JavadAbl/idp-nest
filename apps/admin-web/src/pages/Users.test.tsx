@@ -14,6 +14,7 @@ const apiMock = vi.hoisted(() => ({
   catalog: vi.fn(),
   userNamespaces: vi.fn().mockResolvedValue({ userId: 'user-1', namespaces: [], rows: [] }),
   userSetNamespaces: vi.fn(),
+  userSetNamespaceStatus: vi.fn(),
   allNamespaces: vi.fn().mockResolvedValue(['hr', 'sales']),
   // roles (docs/04) — none held, none defined, by default
   userRoles: vi.fn().mockResolvedValue([]),
@@ -660,5 +661,56 @@ describe('UsersPage create user (local)', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('already exists');
     // form stays open so the admin can fix the input
     expect(screen.getByRole('form', { name: 'create user' })).toBeInTheDocument();
+  });
+
+  it('toggles a namespace membership status and applies status to all namespaces', async () => {
+    setup();
+    apiMock.userNamespaces.mockResolvedValue({
+      userId: 'user-1',
+      namespaces: ['hr', 'inventory'],
+      rows: [
+        { service: 'hr', assignedBy: 'admin', assignedAt: '2026-12-01T00:00:00Z', status: 'active', statusUpdatedBy: null, statusUpdatedAt: null },
+        { service: 'inventory', assignedBy: 'admin', assignedAt: '2026-12-01T00:00:00Z', status: 'disabled', statusUpdatedBy: 'admin', statusUpdatedAt: '2026-12-02T00:00:00Z' },
+      ],
+    });
+    apiMock.userSetNamespaceStatus.mockResolvedValue({ userId: 'user-1', service: 'hr', status: 'disabled' });
+    apiMock.userSetNamespaces.mockResolvedValue({ userId: 'user-1', added: [], removed: [], kept: ['hr', 'inventory'], namespaces: ['hr', 'inventory'] });
+    renderPage();
+
+    await openUserAtTab('jdoe', 'Namespaces');
+
+    // per-namespace toggle: hr is active → button offers disable
+    const disableHr = await screen.findByRole('button', { name: 'disable hr' });
+    await userEvent.click(disableHr);
+    await waitFor(() => expect(apiMock.userSetNamespaceStatus).toHaveBeenCalledWith('user-1', 'hr', 'disabled'));
+
+    // bulk: disable all held namespaces
+    apiMock.userSetNamespaceStatus.mockClear();
+    await userEvent.click(screen.getByRole('button', { name: 'disable all' }));
+    await waitFor(() =>
+      expect(apiMock.userSetNamespaces).toHaveBeenCalledWith('user-1', ['hr', 'inventory'], {
+        hr: 'disabled',
+        inventory: 'disabled',
+      }),
+    );
+  });
+
+  it('role assignment is ineligible when the role namespace membership is disabled', async () => {
+    setup();
+    apiMock.user.mockResolvedValue({
+      ...USER,
+      namespaces: ['hr'],
+      namespaceStatuses: { hr: 'disabled' },
+    });
+    apiMock.roles.mockResolvedValue([
+      { id: 'b-hr', name: 'hr-editor', namespace: 'hr', description: null, claims: ['hr.employees.list'], userCount: 0, createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z' },
+    ]);
+    apiMock.userRoles.mockResolvedValue([]);
+    renderPage();
+
+    await openUserAtTab('jdoe', 'Roles');
+    const assign = await screen.findByRole('button', { name: 'assign hr-editor' });
+    expect(assign).toBeDisabled();
+    expect(screen.getByText('disabled in hr')).toBeInTheDocument();
   });
 });

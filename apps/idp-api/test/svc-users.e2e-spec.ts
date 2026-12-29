@@ -89,6 +89,9 @@ describe('Trusted clients: user creation + password change (e2e)', () => {
     'svc-ad-user',
     'admin-edit-local',
     'sales_svc-created-ns-probe',
+    'svc-ns-status-user',
+    'admin-ns-status-user',
+    'global-wins-status-user',
   ];
 
   const cleanupUsers = async () => {
@@ -385,5 +388,188 @@ describe('Trusted clients: user creation + password change (e2e)', () => {
       .set('authorization', `Bearer ${adminToken}`)
       .send({ status: 'active' })
       .expect(200);
+  });
+
+  it('trusted client disables a user only inside its own namespace; another namespace is unaffected', async () => {
+    // A local user holding BOTH namespaces, created by the admin so neither
+    // client owns the account itself.
+    await prisma.user.create({
+      data: {
+        source: 'local',
+        username: 'svc-ns-status-user',
+        status: 'active',
+        localCredential: { create: { passwordHash: await hashPassword('password-12345') } },
+      },
+    });
+    await ensureFixtureNamespaces(prisma, 'svc-ns-status-user', [SALES_CLIENT.namespace, HR_CLIENT.namespace]);
+    const user = await prisma.user.findUniqueOrThrow({ where: { username: 'svc-ns-status-user' } });
+    TEST_USERNAMES.push('svc-ns-status-user');
+
+    // Baseline: sales client can log the user in.
+    expect((await interactionLogin('svc-ns-status-user', 'password-12345')).tokens).toBeTruthy();
+
+    // Sales disables the user in its own namespace only.
+    const disabled = await request(app.getHttpServer())
+      .patch(`/api/svc/me/users/${user.id}/status`)
+      .set('authorization', sales())
+      .send({ status: 'disabled' })
+      .expect(200);
+    expect(disabled.body).toMatchObject({ userId: user.id, namespace: 'sales', status: 'disabled' });
+
+    // Membership row carries the disabled state; User.status is untouched.
+    const rows = await prisma.userNamespace.findMany({ where: { userId: user.id }, orderBy: { service: 'asc' } });
+    expect(rows.find((r) => r.service === 'sales')?.status).toBe('disabled');
+    expect(rows.find((r) => r.service === 'hr')?.status).toBe('active');
+    const global = await prisma.user.findUniqueOrThrow({ where: { id: user.id } });
+    expect(global.status).toBe('active');
+
+    // Sales login is now refused.
+    expect((await interactionLogin('svc-ns-status-user', 'password-12345')).tokens).toBeUndefined();
+
+    // The svc read surface distinguishes namespace status from global status.
+    const list = await request(app.getHttpServer())
+      .get('/api/svc/me/users')
+      .set('authorization', sales())
+      .expect(200);
+    const item = (list.body.items as Array<{ id: string; namespaceStatus: string; status: string }>).find(
+      (u) => u.id === user.id,
+    );
+    expect(item?.namespaceStatus).toBe('disabled');
+    expect(item?.status).toBe('active');
+
+    // Re-enabling restores sales login.
+    await request(app.getHttpServer())
+      .patch(`/api/svc/me/users/${user.id}/status`)
+      .set('authorization', sales())
+      .send({ status: 'active' })
+      .expect(200);
+    expect((await interactionLogin('svc-ns-status-user', 'password-12345')).tokens).toBeTruthy();
+  });
+
+  it('svc status endpoint enforces trust, validation, and no-oracle 404s', async () => {
+    const salesOnly = await prisma.user.findUniqueOrThrow({ where: { username: 'sales_svc-created-sales' } });
+
+    // Untrusted client: 403 before anything else.
+    const untrusted = await request(app.getHttpServer())
+      .patch(`/api/svc/me/users/${salesOnly.id}/status`)
+      .set('authorization', hr())
+      .send({ status: 'disabled' })
+      .expect(403);
+    expect(String(untrusted.body.message)).toContain('not trusted');
+
+    // Invalid status body: 400.
+    await request(app.getHttpServer())
+      .patch(`/api/svc/me/users/${salesOnly.id}/status`)
+      .set('authorization', sales())
+      .send({ status: 'paused' })
+      .expect(400);
+
+    // HR is trusted here, but the user is outside its namespace: same 404 as unknown.
+    await prisma.oidcClient.update({ where: { clientId: HR_CLIENT.clientId }, data: { trusted: true } });
+    const cross = await request(app.getHttpServer())
+      .patch(`/api/svc/me/users/${salesOnly.id}/status`)
+      .set('authorization', hr())
+      .send({ status: 'disabled' });
+    const unknown = await request(app.getHttpServer())
+      .patch('/api/svc/me/users/00000000-0000-4000-8000-000000000000/status')
+      .set('authorization', sales())
+      .send({ status: 'disabled' });
+    expect(cross.status).toBe(404);
+    expect(unknown.status).toBe(404);
+    expect(cross.body.message).toBe(unknown.body.message);
+    await prisma.oidcClient.update({ where: { clientId: HR_CLIENT.clientId }, data: { trusted: false } });
+  });
+
+  it('admin can set per-namespace status and bulk status across all memberships', async () => {
+    await prisma.user.create({
+      data: {
+        source: 'local',
+        username: 'admin-ns-status-user',
+        status: 'active',
+        localCredential: { create: { passwordHash: await hashPassword('password-12345') } },
+      },
+    });
+    await ensureFixtureNamespaces(prisma, 'admin-ns-status-user', [SALES_CLIENT.namespace, HR_CLIENT.namespace]);
+    const user = await prisma.user.findUniqueOrThrow({ where: { username: 'admin-ns-status-user' } });
+    TEST_USERNAMES.push('admin-ns-status-user');
+
+    // Per-namespace endpoint.
+    const one = await request(app.getHttpServer())
+      .patch(`/api/Users/${user.id}/namespaces/sales/status`)
+      .set('authorization', `Bearer ${adminToken}`)
+      .send({ status: 'disabled' })
+      .expect(200);
+    expect(one.body).toEqual({ userId: user.id, service: 'sales', status: 'disabled' });
+
+    // GET exposes status per row and namespaceStatuses on the user.
+    const memberships = await request(app.getHttpServer())
+      .get(`/api/Users/${user.id}/namespaces`)
+      .set('authorization', `Bearer ${adminToken}`)
+      .expect(200);
+    const salesRow = (memberships.body.rows as Array<{ service: string; status: string }>).find(
+      (r) => r.service === 'sales',
+    );
+    expect(salesRow?.status).toBe('disabled');
+
+    const userView = await request(app.getHttpServer())
+      .get(`/api/Users/${user.id}`)
+      .set('authorization', `Bearer ${adminToken}`)
+      .expect(200);
+    expect(userView.body.namespaceStatuses).toMatchObject({ sales: 'disabled', hr: 'active' });
+
+    // Bulk all-namespace disable via the replace endpoint.
+    await request(app.getHttpServer())
+      .patch(`/api/Users/${user.id}/namespaces`)
+      .set('authorization', `Bearer ${adminToken}`)
+      .send({
+        namespaces: ['sales', 'hr'],
+        statuses: { sales: 'disabled', hr: 'disabled' },
+      })
+      .expect(200);
+
+    // Both memberships disabled.
+    const rows = await prisma.userNamespace.findMany({ where: { userId: user.id } });
+    expect(rows.every((r) => r.status === 'disabled')).toBe(true);
+
+    // Existing membership edit preserves status for kept rows.
+    await request(app.getHttpServer())
+      .patch(`/api/Users/${user.id}/namespaces`)
+      .set('authorization', `Bearer ${adminToken}`)
+      .send({ namespaces: ['sales'] })
+      .expect(200);
+    const kept = await prisma.userNamespace.findUniqueOrThrow({
+      where: { userId_service: { userId: user.id, service: 'sales' } },
+    });
+    expect(kept.status).toBe('disabled');
+  });
+
+  it('global disable still wins over namespace activation', async () => {
+    await prisma.user.create({
+      data: {
+        source: 'local',
+        username: 'global-wins-status-user',
+        status: 'active',
+        localCredential: { create: { passwordHash: await hashPassword('password-12345') } },
+      },
+    });
+    await ensureFixtureNamespaces(prisma, 'global-wins-status-user', [SALES_CLIENT.namespace]);
+    const user = await prisma.user.findUniqueOrThrow({ where: { username: 'global-wins-status-user' } });
+    TEST_USERNAMES.push('global-wins-status-user');
+
+    // Trusted client disables then re-enables its namespace membership.
+    await request(app.getHttpServer())
+      .patch(`/api/svc/me/users/${user.id}/status`)
+      .set('authorization', sales())
+      .send({ status: 'disabled' })
+      .expect(200);
+    await request(app.getHttpServer())
+      .patch(`/api/svc/me/users/${user.id}/status`)
+      .set('authorization', sales())
+      .send({ status: 'active' })
+      .expect(200);
+
+    // Global disable still blocks login even though the membership is active.
+    await prisma.user.update({ where: { id: user.id }, data: { status: 'disabled' } });
+    expect((await interactionLogin('global-wins-status-user', 'password-12345')).tokens).toBeUndefined();
   });
 });
