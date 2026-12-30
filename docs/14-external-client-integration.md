@@ -255,7 +255,11 @@ confirming what your own client should receive.
 
 ### 1.5 Claims in the token
 The `claims` array carries what this user was granted, **already filtered to
-your namespace**. Example:
+your namespace** and **reduced to its minimal equivalent form** at token mint:
+when the user's effective grants cover every approved catalog action of a
+controller, the token carries `service.controller`; when they cover every
+approved controller of a service, it carries `service`; incomplete coverage
+stays as individual action keys. Example:
 
 ```json
 {
@@ -277,6 +281,11 @@ match(granted, required):
     if parts[0..depth].join('.') in granted: return true
   return false
 ```
+
+Because the reduction is equivalent under this matcher, **no client change is
+needed**: check actions as usual and they match whether the token carries a
+wildcard or the individual leaves. A wildcard additionally covers actions you
+deploy later without an admin regrant.
 
 The `claims` array reflects grants **at token-issue time**. A grant or
 revocation in the admin console takes effect on the user's next token — either

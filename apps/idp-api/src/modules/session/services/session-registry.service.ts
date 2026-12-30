@@ -121,7 +121,10 @@ export class SessionRegistryService extends SessionRegistryContract implements O
     if (!session) return;
     const clientIds: string[] = JSON.parse(session.clientIds);
     const next = clientIds.includes(clientId) ? clientIds : [...clientIds, clientId];
-    await this.prisma.session.update({
+    // updateMany tolerates the row vanishing between the read and this write
+    // (admin delete / test teardown) — a gone session needs no touch, and the
+    // provider hook calls this fire-and-forget (never an unhandled rejection).
+    await this.prisma.session.updateMany({
       where: { id: sessionId },
       data: { clientIds: JSON.stringify(next), lastRefreshAt: new Date() },
     });

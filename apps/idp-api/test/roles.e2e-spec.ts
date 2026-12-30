@@ -172,14 +172,36 @@ describe('Roles (e2e)', () => {
       await ensureFixtureNamespaces(prisma, username, [HR_CLIENT.namespace]);
     }
     const u1 = await prisma.user.findUniqueOrThrow({ where: { username: LOGIN_USER } });
+    // the fixture used to seed a root 'hr' grant — drop any leftover row so
+    // the mint assertions see the leaf + role keys (not a collapsed root)
+    await prisma.grant.deleteMany({ where: { userId: u1.id, claimKey: 'hr' } });
     await prisma.grant.upsert({
-      where: { userId_claimKey: { userId: u1.id, claimKey: 'hr' } },
+      where: { userId_claimKey: { userId: u1.id, claimKey: 'hr.employees.list' } },
       update: {},
-      create: { userId: u1.id, claimKey: 'hr', grantedBy: 'seed' },
+      create: { userId: u1.id, claimKey: 'hr.employees.list', grantedBy: 'seed' },
+    });
+    // Third approved action under hr.employees so the role's (list+update)
+    // pair stays PARTIAL against the approved catalog and never collapses to
+    // the controller wildcard at mint (docs/04 claims reduction).
+    await prisma.claimCatalogEntry.upsert({
+      where: { key: 'hr.employees.export' },
+      update: { status: 'approved' },
+      create: {
+        key: 'hr.employees.export',
+        service: 'hr',
+        controller: 'employees',
+        action: 'export',
+        title: 'Export employee records',
+        status: 'approved',
+        source: 'admin',
+        registeredBy: 'e2e-fixture',
+        registeredAt: new Date(),
+      },
     });
   });
 
   afterAll(async () => {
+    await prisma.claimCatalogEntry.deleteMany({ where: { key: 'hr.employees.export' } });
     await app.close();
   });
 
@@ -303,15 +325,17 @@ describe('Roles (e2e)', () => {
     const role = (list.body.items as Array<{ id: string; name: string }>).find((r) => r.name === 'e2e-hr-editor')!;
     const u1 = await prisma.user.findUniqueOrThrow({ where: { username: LOGIN_USER } });
 
-    // baseline: direct grant 'hr' + role keys (list+update)
+    // baseline: direct leaf + role keys (list+update) — the catalog's third
+    // approved action (export) keeps the controller PARTIAL, so the leaves
+    // travel raw instead of collapsing to the hr.employees wildcard.
     const first = await login(LOGIN_USER, LOGIN_PASS);
     expect(first.status).toBe(200);
     const claims1 = claimsOf(first.accessToken);
-    expect(claims1).toEqual(expect.arrayContaining(['hr', 'hr.employees.list', 'hr.employees.update']));
+    expect(claims1).toEqual(expect.arrayContaining(['hr.employees.list', 'hr.employees.update']));
 
     // NO grant rows were written for the role keys
     const grantRows = await prisma.grant.findMany({ where: { userId: u1.id } });
-    expect(grantRows.map((g) => g.claimKey).sort()).toEqual(['hr']);
+    expect(grantRows.map((g) => g.claimKey).sort()).toEqual(['hr.employees.list']);
 
     // edit the role: drop 'update' — the NEXT token follows, no user row touched
     await admin('patch', `/api/roles/${role.id}`, { claimKeys: ['hr.employees.list'] });
@@ -319,14 +343,14 @@ describe('Roles (e2e)', () => {
     const claims2 = claimsOf(second.accessToken);
     expect(claims2).toContain('hr.employees.list');
     expect(claims2).not.toContain('hr.employees.update');
-    expect(claims2).toContain('hr'); // direct grant untouched
+    expect(claims2).toContain('hr.employees.list'); // direct grant untouched
 
-    // delete the role: the holder's keys vanish entirely
+    // delete the role: the holder's role keys vanish; the direct grant survives
     const del = await admin('delete', `/api/roles/${role.id}`);
     expect(del.status).toBe(204);
     const third = await login(LOGIN_USER, LOGIN_PASS);
     const claims3 = claimsOf(third.accessToken);
-    expect(claims3).toEqual(['hr']);
+    expect(claims3).toEqual(['hr.employees.list']);
     expect(await prisma.userRole.count({ where: { userId: u1.id } })).toBe(0);
   });
 

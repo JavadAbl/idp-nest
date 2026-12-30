@@ -3,7 +3,7 @@ import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.
 import { BrokerService } from '#common/infrastructure/broker/broker.service.js';
 import { BROKER_IDP_KEY } from '#common/infrastructure/broker/broker.module.js';
 import { ClaimsServiceContract } from '../contracts/claims-service.contract.js';
-import { parseClaimKey } from '#common/utils/claims.js';
+import { parseClaimKey, reduceClaims } from '#common/utils/claims.js';
 import { ClaimNotFoundError, ClaimValidationError } from './claim-errors.js';
 import { assertGrantable } from './claim-validation.js';
 
@@ -108,10 +108,23 @@ export class ClaimsService extends ClaimsServiceContract {
     // Only claims in the token's allowed namespaces travel — the token is
     // aud-bound to `namespace`, so cross-namespace claims are additive
     // widening the client asked for, never a replacement audience.
-    return [...keys].filter((key) => {
+    const applicable = [...keys].filter((key) => {
       const service = key.split('.')[0];
       return memberOf.has(service) && allowed.has(service);
     });
+    if (applicable.length === 0) return [];
+
+    // Canonical reduction (docs/04): collapse complete controllers into
+    // `service.controller` and complete services into `service`, so a user
+    // granted every action/controller of a node gets the single wildcard
+    // claim instead of the leaves. Completeness is judged against the
+    // APPROVED catalog only; stored grant rows stay raw (provenance/audit).
+    const services = [...new Set(applicable.map((key) => key.split('.')[0]!))];
+    const catalogEntries = await this.prisma.claimCatalogEntry.findMany({
+      where: { service: { in: services }, status: 'approved' },
+      select: { service: true, controller: true, action: true },
+    });
+    return reduceClaims(applicable, catalogEntries);
   }
 
   /** The user's claim keys as the console shows them: direct grants ∪

@@ -111,9 +111,40 @@ Rules:
   console-only. Admin console `/api/roles` remains the cross-namespace
   surface.
 
-## What goes in the JWT — raw grants, not expanded actions
+## What goes in the JWT — the canonical (reduced) grant set
 
-The token stores what the admin granted, not the expansion:
+Stored grants stay **raw**: `Grant.claimKey`, `RoleClaim.claimKey`,
+`AdGroupClaim.claimKey` keep exactly what was granted (service, controller or
+action level) — provenance, audit and the console stay untouched. At **token
+mint** (`ClaimsService.claimsGetForUser`), after the namespace gates, the
+effective union (`direct grants ∪ role keys`, group-rule grants being ordinary
+`Grant` rows) is reduced to the **minimal equivalent claim set** by
+`reduceClaims(keys, approvedCatalog)` (`src/common/utils/claims.ts`):
+
+| Effective coverage | Token claim emitted |
+| --- | --- |
+| every **approved** action of a controller | `service.controller` |
+| every **approved** controller of a service | `service` |
+| partial coverage (e.g. all but one action) | the individual granted keys, untouched |
+| raw key with no approved catalog node (legacy/retired) | passed through untouched |
+
+Worked example — `testclient_user1`:
+
+- grant all four actions of `testclient.demo` individually →
+  `"claims": ["testclient.demo"]`
+- grant every controller of `testclient` → `"claims": ["testclient"]`
+- grant all but one action (`create`, `delete`, `read`) →
+  `"claims": ["testclient.demo.create", "testclient.demo.delete", "testclient.demo.read"]`
+- grant every controller **except one** → the covered controllers collapse to
+  their `svc.ctrl` wildcards, the incomplete controller stays as leaves, and
+  the service does **not** collapse.
+
+Completeness is judged against the **approved** catalog only; retired entries
+do not count. Collapsing is safe because a wildcard claims exactly what the
+leaves claimed (dot-boundary `hasClaim`), plus actions deployed later — the
+documented "covers future actions too" behaviour. The token therefore carries
+what the admin effectively granted, not the expansion, and stays small as
+catalogs grow.
 
 ```jsonc
 {
@@ -131,8 +162,6 @@ The token stores what the admin granted, not the expansion:
 ```
 
 `preferred_username` is set by `extraTokenClaims` in the provider factory — the same `user.username` value `findAccount` serves for id_token / userinfo — so resource services and portals can read "signed in as jdoe" straight from the access token, no userinfo round-trip needed.
-
-Why raw: expanding `inventory` into all actions would bloat tokens as catalogs grow and make every deploy invalidate token contents. Raw grants keep tokens tiny (a handful of strings), and the guard's 3-step check resolves coverage in microseconds.
 
 **Audience is per-service** (RFC 8707 resource indicators): the `inventory` token contains only `inventory.*` claims (plus nothing from other services' namespaces) — small *and* private.
 

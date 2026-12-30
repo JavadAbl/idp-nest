@@ -54,3 +54,104 @@ export function parseClaimKey(key: string): { service: string; controller?: stri
   const [service, controller, action] = key.split('.');
   return { service, controller, action };
 }
+
+/** An approved catalog leaf (one action of one controller of one service). */
+export interface ClaimCatalogLeaf {
+  service: string;
+  controller: string;
+  action: string;
+}
+
+/**
+ * Collapse a user's RAW grant keys into the minimal equivalent claim set for a
+ * token (docs/04):
+ *
+ * - all approved actions of a controller covered → `service.controller`
+ * - all approved controllers of a service covered → `service`
+ * - anything incomplete stays as its granted keys (never invents coverage)
+ *
+ * Completeness is judged against the APPROVED catalog (`catalog`): retired
+ * entries do not count, so a service/controller is never collapsed because a
+ * retired action was granted. Raw keys that match no approved catalog node
+ * (legacy/retired keys) pass through untouched. Every collapsed wildcard
+ * lowers to the same dot-boundary coverage via hasClaim, and additionally
+ * covers actions deployed later (docs/04 "covers future actions too").
+ */
+export function reduceClaims(keys: string[], catalog: ClaimCatalogLeaf[]): string[] {
+  const unique = [...new Set(keys)].sort();
+  if (unique.length === 0) return [];
+
+  // approved catalog leaves grouped service → controller → actions
+  const catalogByService = new Map<string, Map<string, Set<string>>>();
+  for (const leaf of catalog) {
+    let controllers = catalogByService.get(leaf.service);
+    if (!controllers) {
+      controllers = new Map();
+      catalogByService.set(leaf.service, controllers);
+    }
+    let actions = controllers.get(leaf.controller);
+    if (!actions) {
+      actions = new Set();
+      controllers.set(leaf.controller, actions);
+    }
+    actions.add(leaf.action);
+  }
+
+  // raw keys grouped by service (the first segment)
+  const byService = new Map<string, string[]>();
+  for (const key of unique) {
+    const service = key.split('.')[0]!;
+    const list = byService.get(service) ?? [];
+    list.push(key);
+    byService.set(service, list);
+  }
+
+  const out = new Set<string>();
+  for (const [service, serviceKeys] of byService) {
+    // an explicit service root already subsumes every descendant
+    if (serviceKeys.includes(service)) {
+      out.add(service);
+      continue;
+    }
+
+    const controllers = catalogByService.get(service);
+    if (!controllers || controllers.size === 0) {
+      // no approved catalog under this service: nothing can be collapsed
+      for (const key of serviceKeys) out.add(key);
+      continue;
+    }
+
+    // which approved controllers are fully covered by the effective keys?
+    const completeControllers = new Set<string>();
+    for (const [controller, actions] of controllers) {
+      let complete = true;
+      for (const action of actions) {
+        if (!hasClaim(serviceKeys, `${service}.${controller}.${action}`)) {
+          complete = false;
+          break;
+        }
+      }
+      if (complete) completeControllers.add(controller);
+    }
+
+    if (completeControllers.size === controllers.size) {
+      // every approved controller is complete → the whole service is covered
+      out.add(service);
+      continue;
+    }
+
+    // partial service: complete controllers become wildcards, the rest stay raw
+    for (const controller of completeControllers) out.add(`${service}.${controller}`);
+    for (const key of serviceKeys) {
+      const controller = key.split('.')[1];
+      if (controller !== undefined && completeControllers.has(controller)) continue; // subsumed
+      out.add(key);
+    }
+  }
+
+  // drop any key a shorter emitted ancestor already subsumes (dot boundary)
+  const sorted = [...out].sort();
+  return sorted.filter(
+    (key) => !sorted.some((other) => other !== key && key.startsWith(`${other}.`)),
+  );
+}

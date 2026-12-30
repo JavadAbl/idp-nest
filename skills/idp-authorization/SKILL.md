@@ -14,7 +14,10 @@ This skill is self-contained and normative for claim authorization.
   registration; controllers/actions are the client's own vocabulary.
 - The access token carries `claims[]` — the user's granted claims, filtered to
   the token's namespaces (the client's own namespace, plus any claim-scopes
-  the client requested and is assigned).
+  the client requested and is assigned) and reduced at mint to the minimal
+  equivalent set: complete controller → `service.controller`, complete
+  service → `service`, partial → individual keys. Match with `hasClaim`
+  either way — no client change is needed.
 - Grants are **admin actions in the IdP console** (or role-sourced
   `role:<name>`, or group-rule-driven from AD groups). A service can publish
   what claims *exist* (the catalog) but never who *holds* them —

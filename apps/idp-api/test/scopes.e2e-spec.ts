@@ -276,8 +276,9 @@ describe('Claim scopes (e2e)', () => {
     const res = await login(LOGIN_USER, LOGIN_PASS, RESOURCE);
     expect(res.status).toBe(200);
     const claims = claimsOf(res.accessToken);
-    expect(claims).toContain('hr');
-    expect(claims).toContain('hr.employees.list');
+    // the direct root grants collapse everything under them (docs/04):
+    // only the canonical 'hr' travels — never the leaves, never sales.*
+    expect(claims).toEqual(['hr']);
     expect(claims.some((c) => c.startsWith('sales'))).toBe(false);
   });
 
@@ -307,10 +308,8 @@ describe('Claim scopes (e2e)', () => {
     const claims = claimsOf(res.accessToken);
     // own namespace still travels…
     expect(claims).toContain('hr');
-    expect(claims).toContain('hr.employees.list');
     // …and the scope's services are ADDED (the widening)
     expect(claims).toContain('sales');
-    expect(claims).toContain('sales.deals.list');
     // the token's scope claim carries the exercised scope name
     const scopeClaim = (decodeJwt(res.accessToken!) as { scope?: string }).scope ?? '';
     expect(scopeClaim.split(' ')).toContain('e2e-combined');
@@ -333,7 +332,6 @@ describe('Claim scopes (e2e)', () => {
     const refreshedClaims = claimsOf(rt.access_token);
     expect(refreshedClaims).toContain('hr');
     expect(refreshedClaims).toContain('sales');
-    expect(refreshedClaims).toContain('sales.deals.list');
 
     // restore: unassign for the next test
     await admin('patch', `/api/Clients/${hrClient.id}`, { scopeIds: [] }).expect(200);
@@ -401,11 +399,8 @@ describe('Claim scopes (e2e)', () => {
     const claims = claimsOf(res.accessToken);
     // own namespace + e2e-combined's services + e2e-reports' services — UNION
     expect(claims).toContain('hr');
-    expect(claims).toContain('hr.employees.list');
     expect(claims).toContain('sales');
-    expect(claims).toContain('sales.deals.list');
     expect(claims).toContain('reports');
-    expect(claims).toContain('reports.dashboard.view');
     // the AT's scope claim carries BOTH exercised names
     const scopeClaim = (decodeJwt(res.accessToken!) as { scope?: string }).scope ?? '';
     expect(scopeClaim.split(' ')).toContain('e2e-combined');
@@ -428,7 +423,6 @@ describe('Claim scopes (e2e)', () => {
     const claims = claimsOf(res.accessToken);
     expect(claims).toContain('hr'); // own namespace always travels
     expect(claims).toContain('reports');
-    expect(claims).toContain('reports.dashboard.view');
     expect(claims.some((c) => c.startsWith('sales'))).toBe(false);
 
     // restore: unassign everything
@@ -443,7 +437,6 @@ describe('Claim scopes (e2e)', () => {
     expect(res.status).toBe(200);
     const claims = claimsOf(res.accessToken);
     expect(claims).toContain('hr');
-    expect(claims).toContain('hr.employees.list');
     expect(claims.some((c) => c.startsWith('sales'))).toBe(false);
     expect(claims.some((c) => c.startsWith('reports'))).toBe(false);
   });
