@@ -50,10 +50,14 @@ import {
  */
 export function AdGroupsPage() {
   const { toast } = useToast();
+  const PAGE_SIZE = 20;
   const [groups, setGroups] = useState<AdGroupView[]>([]);
+  const [page, setPage] = useState(1);
+  const [totalCount, setTotalCount] = useState(0);
   const [roles, setRoles] = useState<RoleView[]>([]);
   const [namespaces, setNamespaces] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [syncing, setSyncing] = useState(false);
 
@@ -85,23 +89,44 @@ export function AdGroupsPage() {
   // delete confirm
   const [deleting, setDeleting] = useState<AdGroupView | null>(null);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (requestedPage = page) => {
+    setLoading(true);
+    setError(null);
     try {
-      const [list, roleList] = await Promise.all([api.adGroups(), api.roles()]);
+      const [list, roleList] = await Promise.all([
+        api.adGroups({ page: requestedPage, pageSize: PAGE_SIZE }),
+        api.roles(),
+      ]);
+      const count = list.totalCount ?? list.groups.length;
+      const lastPage = Math.max(Math.ceil(count / PAGE_SIZE), 1);
+      if (requestedPage > lastPage) {
+        setTotalCount(count);
+        setPage(lastPage);
+        return;
+      }
       setGroups(list.groups);
+      setTotalCount(count);
       setRoles(roleList);
     } catch (err) {
       setError((err as Error).message);
+      setGroups([]);
+    } finally {
+      setLoading(false);
     }
-  }, []);
+  }, [page]);
+
+  const pageCount = Math.max(Math.ceil(totalCount / PAGE_SIZE), 1);
 
   useEffect(() => {
     void load();
+  }, [load]);
+
+  useEffect(() => {
     api
       .allNamespaces()
       .then(setNamespaces)
       .catch(() => setNamespaces([]));
-  }, [load]);
+  }, []);
 
   async function createLocalGroup() {
     if (!newName.trim()) return;
@@ -450,8 +475,26 @@ export function AdGroupsPage() {
         columns={columns}
         rows={groups}
         rowKey={(g) => g.id}
+        busy={loading}
         emptyTitle="no groups yet"
         emptyHint="AD groups appear automatically after the next directory sync or AD login — or create a local group"
+        footer={
+          <div className="flex flex-wrap items-center gap-2" role="navigation" aria-label="groups pagination">
+            <span className="meta">{totalCount} total</span>
+            <span className="meta">·</span>
+            <Button size="small" disabled={loading || page <= 1} onClick={() => setPage((current) => current - 1)}>
+              « prev
+            </Button>
+            <span className="meta">page {page} / {pageCount}</span>
+            <Button
+              size="small"
+              disabled={loading || page >= pageCount}
+              onClick={() => setPage((current) => current + 1)}
+            >
+              next »
+            </Button>
+          </div>
+        }
         aria-label="AD groups"
       />
 

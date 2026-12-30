@@ -367,6 +367,7 @@ export interface AdGroupView {
 
 export interface AdGroupList {
   groups: AdGroupView[];
+  totalCount: number;
 }
 
 export interface AdGroupMember {
@@ -536,7 +537,15 @@ export const api = {
   securityEvents: (limit = 100) => request<SecurityEvent[]>('GET', `/security/events?limit=${limit}`),
 
   // groups (idp.admin — AD groups auto-provisioned from memberOf; local groups manual)
-  adGroups: () => requestAll<AdGroupView>('/ad-groups').then((groups) => ({ groups })),
+  adGroups: (opts: { page?: number; pageSize?: number } = {}) => {
+    const qs = new URLSearchParams();
+    if (opts.page) qs.set('page', String(opts.page));
+    if (opts.pageSize) qs.set('pageSize', String(opts.pageSize));
+    const q = qs.toString();
+    return request<{ totalCount: number; items: AdGroupView[] }>('GET', `/ad-groups${q ? `?${q}` : ''}`).then(
+      ({ items, totalCount }) => ({ groups: items, totalCount }),
+    );
+  },
   createLocalGroup: (groupName: string) => request<AdGroupView>('POST', '/ad-groups/local', { groupName }),
   updateAdGroup: (
     id: string,
