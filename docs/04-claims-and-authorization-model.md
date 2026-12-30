@@ -165,13 +165,15 @@ catalogs grow.
 
 **Visibility of synthesized wildcards.** Because the stored rows stay the raw
 leaves while the token carries the collapsed wildcard, the console's
-effective-permissions view reports `tokenClaims` (the canonical reduced set
-the next token will carry) and `synthesizedClaims` (token claims not stored
-verbatim — wildcards born from complete leaf coverage). When either is
-non-empty the Effective tab shows a warning chip + banner listing the
-synthesized wildcards and noting they cover actions deployed later. An admin
-who wants leaf-only semantics leaves at least one approved action of the
-controller ungranted.
+effective-permissions view reports `reducedClaims` (the user-wide canonical
+reduced union of all held grants — **not** a next-token preview: minting
+further filters by active namespace membership and the token's audience /
+requested scopes) and `synthesizedClaims` (reduced claims not stored verbatim
+— wildcards born from complete leaf coverage). When `synthesizedClaims` is
+non-empty the Effective tab shows a warning chip + banner listing them and
+noting they cover actions deployed later, whenever a token carrying that
+namespace is minted. An admin who wants leaf-only semantics leaves at least
+one approved action of the controller ungranted.
 
 **Audience is per-service** (RFC 8707 resource indicators): the `inventory` token contains only `inventory.*` claims (plus nothing from other services' namespaces) — small *and* private.
 

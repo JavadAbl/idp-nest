@@ -615,23 +615,24 @@ export function UserDetailModal({
                     <Chip
                       size="small"
                       color="warning"
-                      label="token carries synthesized wildcards"
+                      label="synthesized wildcards"
                       title="complete leaf grants collapse into wildcard claims at token mint — they cover actions deployed later"
                     />
                   )}
                 </h4>
                 {effective !== null && (effective.synthesizedClaims ?? []).length > 0 && (
                   <Alert severity="warning">
-                    The next access token carries{' '}
+                    Across all held grants, these leaf grants reduce to wildcards{' '}
                     {effective.synthesizedClaims!.map((k) => (
                       <code key={k} className="kbd kbd-sm mx-0.5">
                         {k}
                       </code>
                     ))}
                     <br />
-                    synthesized at mint: these leaf grants complete the catalog node, so the token gets the
-                    wildcard, which also covers actions deployed later. Grant the stored leaves individually
-                    (leave one action out) if you do not want future-action coverage.
+                    When a token carrying this namespace is minted, it gets the wildcard, which also covers
+                    actions deployed later. The preview is user-wide — membership and the token's audience/
+                    requested scopes decide what actually travels. Grant the stored leaves individually
+                    (leave one action out) if you do not want wildcard coverage.
                   </Alert>
                 )}
                 {effective === null ? (

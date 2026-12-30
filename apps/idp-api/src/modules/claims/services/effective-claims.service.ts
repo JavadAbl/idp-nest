@@ -14,12 +14,14 @@ import { reduceClaims } from '#common/utils/claims.js';
  * the "effective" part comes from the grant rows themselves (group rules
  * are applied at every AD login, so the rows ARE current directory state).
  *
- * `tokenClaims` is the CANONICAL reduced set the next access token will
- * carry (docs/04 claims reduction): complete controllers collapse to
- * `service.controller` and complete services to `service`. `synthesizedClaims`
- * lists token claims that are NOT stored verbatim — they exist only because
- * leaf grants complete a catalog node, so the console can surface that the
- * token carries a wildcard covering future actions.
+ * `reducedClaims` is the user-wide CANONICAL reduced union of the user's
+ * effective grants (docs/04 claims reduction): complete controllers collapse
+ * to `service.controller` and complete services to `service`. It is computed
+ * over ALL held grants — NOT a next-token preview: actual minting additionally
+ * filters by active namespace membership and the token's audience/requested
+ * scopes (`claimsGetForUser`). `synthesizedClaims` lists reduced claims that
+ * are NOT stored verbatim — they exist only because leaf grants complete a
+ * catalog node, so the console can surface the expanded coverage.
  */
 @Injectable()
 export class EffectiveClaimsService {
@@ -35,14 +37,14 @@ export class EffectiveClaimsService {
       provenance: 'admin' | 'group-rule' | 'broker' | 'role';
       catalogStatus: 'approved' | 'pending' | 'retired' | 'absent';
     }>;
-    tokenClaims: string[];
+    reducedClaims: string[];
     synthesizedClaims: string[];
   }> {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
       select: { id: true, username: true, source: true, status: true },
     });
-    if (!user) return { user: null, grants: [], tokenClaims: [], synthesizedClaims: [] };
+    if (!user) return { user: null, grants: [], reducedClaims: [], synthesizedClaims: [] };
 
     const grants = await this.prisma.grant.findMany({
       where: { userId },
@@ -88,11 +90,13 @@ export class EffectiveClaimsService {
             ? 'broker'
             : 'admin';
 
-    // tokenClaims = the canonical reduced union the next token carries
-    // (same reduceClaims as claimsGetForUser, judged against approved
-    // catalog leaves). synthesizedClaims = token claims that are NOT stored
-    // verbatim (a wildcard born from complete leaf coverage) — the console
-    // surfaces them so admins SEE the expanded future-action coverage.
+    // reducedClaims = the user-wide canonical reduced union of all held
+    // grants (same reduceClaims as claimsGetForUser, judged against approved
+    // catalog leaves) — NOT token-specific: minting further filters by active
+    // namespace membership + audience/requested scopes. synthesizedClaims =
+    // reduced claims that are NOT stored verbatim (a wildcard born from
+    // complete leaf coverage) — the console surfaces them so admins SEE the
+    // expanded coverage.
     const services = [...new Set(all.map((g) => g.claimKey.split('.')[0]!))];
     const catalogLeaves =
       services.length > 0
@@ -101,12 +105,12 @@ export class EffectiveClaimsService {
             select: { service: true, controller: true, action: true },
           })
         : [];
-    const tokenClaims = reduceClaims(
+    const reducedClaims = reduceClaims(
       all.map((g) => g.claimKey),
       catalogLeaves,
     );
     const storedKeys = new Set(all.map((g) => g.claimKey));
-    const synthesizedClaims = tokenClaims.filter((key) => !storedKeys.has(key));
+    const synthesizedClaims = reducedClaims.filter((key) => !storedKeys.has(key));
 
     return {
       user,
@@ -122,7 +126,7 @@ export class EffectiveClaimsService {
           | 'retired'
           | 'absent',
       })),
-      tokenClaims,
+      reducedClaims,
       synthesizedClaims,
     };
   }

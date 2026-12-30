@@ -299,21 +299,21 @@ describe('Claims reduction at mint (e2e)', () => {
     expect(claimsOf(await login())).toEqual([NAMESPACE]);
   });
 
-  it('effective view exposes the reduced tokenClaims + synthesized wildcards', async () => {
+  it('effective view exposes the user-wide reducedClaims + synthesized wildcards', async () => {
     await clearGrants();
     for (const key of DEMO_ALL) {
       await admin('post', `/api/users/${userId}/claims`, { claimKey: key }).expect(204);
     }
     const view = await admin('get', `/api/users/${userId}/claims/effective`).expect(200);
     const body = view.body as {
-      tokenClaims: string[];
+      reducedClaims: string[];
       synthesizedClaims: string[];
       grants: Array<{ claimKey: string }>;
     };
     // the stored leaves are unchanged (4 rows) …
     expect(body.grants.map((g) => g.claimKey).sort()).toEqual([...DEMO_ALL].sort());
-    // … while the token carries the collapsed controller wildcard
-    expect(body.tokenClaims).toEqual([`${NAMESPACE}.demo`]);
+    // … while the reduced union collapses to the controller wildcard
+    expect(body.reducedClaims).toEqual([`${NAMESPACE}.demo`]);
     expect(body.synthesizedClaims).toEqual([`${NAMESPACE}.demo`]);
   });
 
@@ -321,9 +321,34 @@ describe('Claims reduction at mint (e2e)', () => {
     await clearGrants();
     await admin('post', `/api/users/${userId}/claims`, { claimKey: `${NAMESPACE}.demo` }).expect(204);
     const view = await admin('get', `/api/users/${userId}/claims/effective`).expect(200);
-    const body = view.body as { tokenClaims: string[]; synthesizedClaims: string[] };
-    expect(body.tokenClaims).toEqual([`${NAMESPACE}.demo`]);
+    const body = view.body as { reducedClaims: string[]; synthesizedClaims: string[] };
+    expect(body.reducedClaims).toEqual([`${NAMESPACE}.demo`]);
     expect(body.synthesizedClaims).toEqual([]);
+  });
+
+  it('effective view is user-wide, not a next-token preview: disabled membership still appears', async () => {
+    // A disabled namespace membership means claimsGetForUser (and the token
+    // mint gate) drops this namespace entirely — yet the effective view is a
+    // USER-WIDE union of held grants, so the reduced wildcard still shows.
+    await clearGrants();
+    for (const key of DEMO_ALL) {
+      await admin('post', `/api/users/${userId}/claims`, { claimKey: key }).expect(204);
+    }
+    await prisma.userNamespace.update({
+      where: { userId_service: { userId, service: NAMESPACE } },
+      data: { status: 'disabled' },
+    });
+    try {
+      const view = await admin('get', `/api/users/${userId}/claims/effective`).expect(200);
+      const body = view.body as { reducedClaims: string[]; synthesizedClaims: string[] };
+      expect(body.reducedClaims).toContain(`${NAMESPACE}.demo`);
+      expect(body.synthesizedClaims).toContain(`${NAMESPACE}.demo`);
+    } finally {
+      await prisma.userNamespace.update({
+        where: { userId_service: { userId, service: NAMESPACE } },
+        data: { status: 'active' },
+      });
+    }
   });
 
   it('after collapse, an action deployed later is covered by the wildcard claim', async () => {

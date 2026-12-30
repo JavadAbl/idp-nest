@@ -344,14 +344,17 @@ export interface EffectiveClaimsView {
   user: { id: string; username: string; source: string; status: string } | null;
   grants: EffectiveGrant[];
   /**
-   * The canonical reduced claim set the next access token will carry
-   * (complete controllers collapse to service.controller, complete services
-   * to service). Absent on older API responses.
+   * User-wide canonical reduced union of all held grants (complete
+   * controllers collapse to service.controller, complete services to
+   * service). NOT a next-token preview — minting further filters by active
+   * namespace membership and the token's audience/requested scopes. Absent on
+   * older API responses.
    */
-  tokenClaims?: string[];
+  reducedClaims?: string[];
   /**
-   * tokenClaims that are NOT stored verbatim — wildcards synthesized at mint
-   * from complete leaf coverage. They cover actions deployed later.
+   * reducedClaims that are NOT stored verbatim — wildcards synthesized from
+   * complete leaf coverage. They cover actions deployed later, when a token
+   * carrying that namespace is minted.
    */
   synthesizedClaims?: string[];
 }
