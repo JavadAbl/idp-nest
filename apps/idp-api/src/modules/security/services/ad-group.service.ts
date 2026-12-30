@@ -363,7 +363,7 @@ export class AdGroupService {
 
   // ── admin CRUD ────────────────────────────────────────────
 
-  async listGroups(query: GetManyQueryType<'AdGroup'>): Promise<{ items: AdGroupView[]; totalCount: number }> {
+  async listGroups(query: GetManyQueryType): Promise<{ items: AdGroupView[]; totalCount: number }> {
     const args = buildFindManyArgs<'AdGroup'>(query, {
       searchableFields: ['groupName', 'groupKey'],
       sortableFields: ['id', 'groupName', 'groupKey', 'source', 'status', 'updatedAt'],

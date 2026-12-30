@@ -1,5 +1,5 @@
 import { Test, type TestingModuleBuilder } from '@nestjs/testing';
-import type { INestApplication } from '@nestjs/common';
+import { ValidationPipe, type INestApplication } from '@nestjs/common';
 import type { Provider } from 'oidc-provider';
 import RedisMock from 'ioredis-mock';
 import { AppModule } from '../../src/app.module.js';
@@ -40,6 +40,15 @@ export function withTestBroker(builder: TestingModuleBuilder): TestingModuleBuil
 }
 
 /**
+ * Mirror main.ts: query/body DTOs (e.g. GetManyQuery's numeric page/pageSize
+ * coercion) only behave like production with the global ValidationPipe.
+ * Exported for suites that boot the app manually instead of createIdpTestApp.
+ */
+export function useTestPipes(app: INestApplication): void {
+  app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
+}
+
+/**
  * Attach the oidc-provider exactly the way main.ts does — the SAME helper, so
  * the suites exercise the real mount (including the issuer-root discovery
  * alias) rather than a lookalike — then set the 'api' prefix with the
@@ -76,6 +85,7 @@ export async function createIdpTestApp(
 
   const app = moduleFixture.createNestApplication();
   mountIdpRoutes(app);
+  useTestPipes(app);
   // Same swagger variants as main.ts: the /docs + /admin/docs suites must
   // exercise the REAL mounts, not a lookalike.
   mountSwagger(app, { isProd: opts?.swaggerIsProd ?? process.env.NODE_ENV === 'production' });

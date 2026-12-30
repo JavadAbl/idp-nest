@@ -1,7 +1,6 @@
 // get-many-query.request.ts
 import { IsOptional, IsIn, IsString, IsInt, Min, Max } from 'class-validator';
 import { Type } from 'class-transformer';
-import { Prisma } from '#common/infrastructure/database/generated/prisma/client.js';
 import { applyDecorators } from '@nestjs/common';
 import { ApiQuery } from '@nestjs/swagger';
 
@@ -32,17 +31,27 @@ export class GetManyQuery {
   search?: string;
 }
 
-export function ApiGetManyQuery() {
+/** Shared get-many query parameters (runtime-validated against each collection's whitelist). */
+export function ApiGetManyQuery(options?: { sortBy?: readonly string[] }) {
   return applyDecorators(
     ApiQuery({ name: 'page', required: false, type: Number, schema: { type: 'integer', minimum: 1, default: 1 } }),
     ApiQuery({ name: 'pageSize', required: false, type: Number, schema: { type: 'integer', minimum: 1, maximum: 100, default: 10 } }),
-    ApiQuery({ name: 'sortBy', required: false, type: String }),
+    ApiQuery(
+      options?.sortBy
+        ? { name: 'sortBy', required: false, enum: [...options.sortBy] }
+        : { name: 'sortBy', required: false, type: String },
+    ),
     ApiQuery({ name: 'sortOrder', required: false, enum: ['asc', 'desc'], default: 'asc' }),
     ApiQuery({ name: 'search', required: false, type: String }),
   );
 }
 
-export type GetManyQueryType<T extends keyof Prisma.TypeMap['model']> = {
+/**
+ * Shared get-many query params as seen by services. `sortBy` stays `string`
+ * at this boundary (it arrives untyped over HTTP) and is validated at runtime
+ * against the collection's `sortableFields` whitelist by buildFindManyArgs.
+ */
+export type GetManyQueryType = {
   page?: number;
   pageSize?: number;
   sortBy?: string;

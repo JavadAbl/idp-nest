@@ -209,9 +209,9 @@ describe('Roles (e2e)', () => {
     expect(dup.status).toBe(400);
 
     // list
-    const list = await admin('get', '/api/roles');
+    const list = await admin('get', '/api/roles?pageSize=100');
     expect(list.status).toBe(200);
-    const rows = list.body as Array<{ name: string; namespace: string; claims: string[] }>;
+    const rows = list.body.items as Array<{ name: string; namespace: string; claims: string[] }>;
     const mine = rows.find((r) => r.name === 'e2e-hr-editor');
     expect(mine?.claims).toEqual(['hr.employees.list', 'hr.employees.update']);
     expect(mine?.namespace).toBe('hr');
@@ -243,21 +243,21 @@ describe('Roles (e2e)', () => {
 
     // edit: widening an existing hr role with a sales key → 400 too, and
     // the role's claim set is left untouched
-    const list = await admin('get', '/api/roles');
-    const role = (list.body as Array<{ id: string; name: string }>).find((r) => r.name === 'e2e-hr-editor')!;
+    const list = await admin('get', '/api/roles?pageSize=100');
+    const role = (list.body.items as Array<{ id: string; name: string }>).find((r) => r.name === 'e2e-hr-editor')!;
     const patch = await admin('patch', `/api/roles/${role.id}`, {
       claimKeys: ['hr.employees.list', 'sales.deals.update'],
     });
     expect(patch.status).toBe(400);
     expect((patch.body as { message: string }).message).toMatch(/single namespace/i);
-    const after = await admin('get', '/api/roles');
-    const still = (after.body as Array<{ name: string; claims: string[] }>).find((r) => r.name === 'e2e-hr-editor')!;
+    const after = await admin('get', '/api/roles?pageSize=100');
+    const still = (after.body.items as Array<{ name: string; claims: string[] }>).find((r) => r.name === 'e2e-hr-editor')!;
     expect(still.claims).toEqual(['hr.employees.list', 'hr.employees.update']);
   });
 
   it('assignment: batch with per-user skips; unassign removes only the role', async () => {
-    const list = await admin('get', '/api/roles');
-    const role = (list.body as Array<{ id: string; name: string; userCount: number }>).find(
+    const list = await admin('get', '/api/roles?pageSize=100');
+    const role = (list.body.items as Array<{ id: string; name: string; userCount: number }>).find(
       (r) => r.name === 'e2e-hr-editor',
     )!;
     const users = await prisma.user.findMany({
@@ -299,8 +299,8 @@ describe('Roles (e2e)', () => {
   });
 
   it('token minting: role keys union with direct grants; edit re-propagates', async () => {
-    const list = await admin('get', '/api/roles');
-    const role = (list.body as Array<{ id: string; name: string }>).find((r) => r.name === 'e2e-hr-editor')!;
+    const list = await admin('get', '/api/roles?pageSize=100');
+    const role = (list.body.items as Array<{ id: string; name: string }>).find((r) => r.name === 'e2e-hr-editor')!;
     const u1 = await prisma.user.findUniqueOrThrow({ where: { username: LOGIN_USER } });
 
     // baseline: direct grant 'hr' + role keys (list+update)

@@ -97,7 +97,7 @@ export class ServiceApiController {
 
   @Get('users')
   @ApiOperation({ summary: 'Users related to this client (members of its namespace), paged' })
-  @ApiGetManyQuery()
+  @ApiGetManyQuery({ sortBy: ['userId', 'service', 'status', 'createdAt', 'assignedBy'] })
   @ApiGetManyResponse(SvcUserDto)
   async myUsers(
     @Req() req: SvcRequest,
@@ -126,7 +126,7 @@ export class ServiceApiController {
 
   @Get('catalog')
   @ApiOperation({ summary: "This client's own catalog claims (its namespace only, approved)" })
-  @ApiGetManyQuery()
+  @ApiGetManyQuery({ sortBy: ['key', 'title', 'controller', 'action', 'syncedAt'] })
   @ApiGetManyResponse(CatalogEntryDto)
   async myCatalog(@Req() req: SvcRequest, @Query() query: GetManyQuery) {
     const ns = req.service!.serviceNamespace;
@@ -361,7 +361,7 @@ export class ServiceApiController {
 
   @Get('roles')
   @ApiOperation({ summary: "This client's roles (its namespace only)" })
-  @ApiGetManyQuery()
+  @ApiGetManyQuery({ sortBy: ['id', 'name', 'description', 'createdAt', 'updatedAt'] })
   @ApiGetManyResponse(RoleResponseDto)
   async myRoles(@Req() req: SvcRequest, @Query() query: GetManyQuery) {
     return mapSvcErrors(() => this.roles.listRolesInNamespaceGetMany(req.service!.serviceNamespace, query));

@@ -6,7 +6,7 @@ import { RoleService } from '../services/role.service.js';
 import { mapClaimErrors } from './claim-errors.js';
 import { ApiGetManyQuery, GetManyQuery } from '#common/dto/request/get-many-query.js';
 import { ApiGetManyResponse } from '#common/dto/response/get-many-reply.js';
-import { RoleResponseDto } from '#modules/svc/dto/svc-api.dto.js';
+import { RoleResponseDto } from '../dto/role-response.dto.js';
 
 /**
  * Roles (docs/04): named reusable claim collections bound to a single
@@ -24,7 +24,7 @@ export class RoleController {
 
   @Get()
   @ApiOperation({ summary: 'All roles with claim sets, namespaces and holder counts (admin)' })
-  @ApiGetManyQuery()
+  @ApiGetManyQuery({ sortBy: ['id', 'name', 'description', 'createdAt', 'updatedAt'] })
   @ApiGetManyResponse(RoleResponseDto)
   async list(@Query() query: GetManyQuery) {
     return mapClaimErrors(() => this.roles.listRolesGetMany(query));

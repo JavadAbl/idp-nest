@@ -28,7 +28,7 @@ export class ScopesService {
 
   constructor(private readonly prisma: PrismaProvider) {}
 
-  async scopeGetMany(query: GetManyQueryType<'Scope'>): Promise<{ items: ScopeDto[]; totalCount: number }> {
+  async scopeGetMany(query: GetManyQueryType): Promise<{ items: ScopeDto[]; totalCount: number }> {
     const args = buildFindManyArgs<'Scope'>(query, {
       searchableFields: ['name', 'description'],
       sortableFields: ['id', 'name', 'description', 'createdAt'],

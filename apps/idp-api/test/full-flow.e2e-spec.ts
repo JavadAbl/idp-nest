@@ -220,7 +220,7 @@ describe('Full client flow: register → catalog → grants → OIDC claims (e2e
       .get('/api/svc/me/catalog')
       .set('authorization', basicAuth())
       .expect(200);
-    expect(catalog.body.count).toBe(0);
+    expect(catalog.body.totalCount).toBe(0);
 
     const early = await request(app.getHttpServer())
       .post(`/api/svc/me/users/${userId}/claims`)
@@ -241,7 +241,7 @@ describe('Full client flow: register → catalog → grants → OIDC claims (e2e
       .get('/api/svc/me/catalog')
       .set('authorization', basicAuth())
       .expect(200);
-    const keys = (catalog.body.entries as Array<{ key: string }>).map((e) => e.key).sort();
+    const keys = (catalog.body.items as Array<{ key: string }>).map((e) => e.key).sort();
     expect(keys).toEqual([
       `${NAMESPACE}.orders.audit`,
       `${NAMESPACE}.orders.cancel`,

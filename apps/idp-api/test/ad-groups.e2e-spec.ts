@@ -29,7 +29,7 @@ import { decodeJwt } from 'jose';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import 'reflect-metadata';
 import { AppModule } from '../src/app.module.js';
-import { withTestRedis, mountIdpRoutes } from './support/idp-test-app.js';
+import { withTestRedis, mountIdpRoutes, useTestPipes } from './support/idp-test-app.js';
 import { ensureFixtureCatalog } from './support/fixture-catalog.js';
 import { ensureFixtureClients, HR_CLIENT, SALES_CLIENT } from './support/fixture-clients.js';
 import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.js';
@@ -206,6 +206,7 @@ describe('AD groups (e2e)', () => {
 
     app = moduleFixture.createNestApplication();
     mountIdpRoutes(app);
+    useTestPipes(app);
     await app.init();
     prisma = app.get(PrismaProvider);
 
@@ -356,7 +357,7 @@ describe('AD groups (e2e)', () => {
   it('group grants namespace + claim in one login; memberOf is recorded; token carries the claim', async () => {
     const created = await admin('post', '/api/ad-groups', { groupName: 'Inventory-Admins' });
     const id = created.body.id as string;
-    const role = (await admin('get', '/api/roles')).body.find((r: { name: string }) => r.name === 'e2e-adg-inventory');
+    const role = (await admin('get', '/api/roles?pageSize=100')).body.items.find((r: { name: string }) => r.name === 'e2e-adg-inventory');
 
     const patch = await admin('patch', `/api/ad-groups/${id}`, {
       namespaces: [SALES_CLIENT.namespace],
@@ -394,9 +395,9 @@ describe('AD groups (e2e)', () => {
     expect(members.status).toBe(200);
     expect(members.body.members.map((m: { username: string }) => m.username)).toContain(ACCOUNT.username);
 
-    // the group appears in the list (auto-provisioned rows live in `groups`)
-    const list = await admin('get', '/api/ad-groups');
-    expect(list.body.groups.some((g: { id: string }) => g.id === id)).toBe(true);
+    // the group appears in the list (auto-provisioned rows live under items)
+    const list = await admin('get', '/api/ad-groups?pageSize=100');
+    expect(list.body.items.some((g: { id: string }) => g.id === id)).toBe(true);
   });
 
   it('a group whose claim has no held namespace is skipped; duplicate groups union', async () => {
@@ -554,8 +555,8 @@ describe('AD groups (e2e)', () => {
       create: { userId: alice.id, service: 'sales', assignedBy: 'admin' },
     });
 
-    const list = await admin('get', '/api/ad-groups');
-    const id2 = list.body.groups.find((g: { groupKey: string }) => g.groupKey === 'inventory-admins').id as string;
+    const list = await admin('get', '/api/ad-groups?pageSize=100');
+    const id2 = list.body.items.find((g: { groupKey: string }) => g.groupKey === 'inventory-admins').id as string;
     const disabled = await admin('patch', `/api/ad-groups/${id2}`, { status: 'disabled' });
     expect(disabled.status).toBe(200);
     expect(disabled.body.status).toBe('disabled');

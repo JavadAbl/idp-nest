@@ -37,7 +37,7 @@ export class UserController {
 
   @Get()
   @ApiOperation({ summary: 'List canonical users (admin)' })
-  @ApiGetManyQuery()
+  @ApiGetManyQuery({ sortBy: ['id', 'username', 'email', 'displayName', 'source', 'status', 'createdAt', 'updatedAt'] })
   @ApiGetManyResponse(UserDto)
   @ApiQuery({ name: 'source', required: false, enum: ['ad', 'local'], description: 'Filter by identity source' })
   @ApiQuery({ name: 'status', required: false, enum: ['active', 'disabled'], description: 'Filter by IdP status' })

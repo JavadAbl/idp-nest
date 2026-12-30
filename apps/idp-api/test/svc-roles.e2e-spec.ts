@@ -94,12 +94,12 @@ describe('Trusted clients + svc role API (e2e)', () => {
     });
 
     const res = await request(app.getHttpServer())
-      .get('/api/svc/me/roles')
+      .get('/api/svc/me/roles?pageSize=100')
       .set('authorization', sales())
       .expect(200);
-    const names = (res.body as Array<{ name: string; namespace: string }>).map((r) => r.name);
+    const names = (res.body.items as Array<{ name: string; namespace: string }>).map((r) => r.name);
     expect(names).not.toContain('e2e-svc-hr-admin');
-    expect((res.body as Array<{ namespace: string }>).every((r) => r.namespace === 'sales')).toBe(true);
+    expect((res.body.items as Array<{ namespace: string }>).every((r) => r.namespace === 'sales')).toBe(true);
   });
 
   it('trusted client: create role in own namespace; stored name is namespace-prefixed; foreign keys and unknown catalog keys are 400', async () => {
@@ -145,10 +145,10 @@ describe('Trusted clients + svc role API (e2e)', () => {
 
   it('trusted client: edit and delete are bounded to its own namespace', async () => {
     const list = await request(app.getHttpServer())
-      .get('/api/svc/me/roles')
+      .get('/api/svc/me/roles?pageSize=100')
       .set('authorization', sales())
       .expect(200);
-    const role = (list.body as Array<{ id: string; name: string }>).find((r) => r.name === 'sales_e2e-svc-sales-editor')!;
+    const role = (list.body.items as Array<{ id: string; name: string }>).find((r) => r.name === 'sales_e2e-svc-sales-editor')!;
     const hrRole = await prisma.role.findUniqueOrThrow({ where: { name: 'e2e-svc-hr-admin' } });
 
     // foreign role id → 404 (no existence oracle)
@@ -186,10 +186,10 @@ describe('Trusted clients + svc role API (e2e)', () => {
 
   it('trusted client: assign only to related users; non-related and unknown get the same skip reason', async () => {
     const list = await request(app.getHttpServer())
-      .get('/api/svc/me/roles')
+      .get('/api/svc/me/roles?pageSize=100')
       .set('authorization', sales())
       .expect(200);
-    const role = (list.body as Array<{ id: string; name: string }>).find((r) => r.name === 'sales_e2e-svc-sales-editor')!;
+    const role = (list.body.items as Array<{ id: string; name: string }>).find((r) => r.name === 'sales_e2e-svc-sales-editor')!;
 
     const ghost = '00000000-0000-4000-8000-000000000000';
     const res = await request(app.getHttpServer())
@@ -236,10 +236,10 @@ describe('Trusted clients + svc role API (e2e)', () => {
 
   it('trusted client: unassign is bounded to related users; delete removes the role', async () => {
     const list = await request(app.getHttpServer())
-      .get('/api/svc/me/roles')
+      .get('/api/svc/me/roles?pageSize=100')
       .set('authorization', sales())
       .expect(200);
-    const role = (list.body as Array<{ id: string; name: string }>).find((r) => r.name === 'sales_e2e-svc-sales-editor')!;
+    const role = (list.body.items as Array<{ id: string; name: string }>).find((r) => r.name === 'sales_e2e-svc-sales-editor')!;
 
     // non-related user → 404 before any assignment lookup
     const nonRelated = await request(app.getHttpServer())

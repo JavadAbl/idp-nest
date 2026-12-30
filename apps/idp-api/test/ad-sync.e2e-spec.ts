@@ -19,7 +19,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import 'reflect-metadata';
 import type { Provider } from 'oidc-provider';
 import { AppModule } from '../src/app.module.js';
-import { withTestRedis } from './support/idp-test-app.js';
+import { withTestRedis, useTestPipes } from './support/idp-test-app.js';
 import { ensureFixtureNamespaces } from './support/fixture-namespaces.js';
 import { ensureFixtureCatalog } from './support/fixture-catalog.js';
 import { ensureFixtureClients, SALES_CLIENT } from './support/fixture-clients.js';
@@ -182,6 +182,7 @@ describe('Directory import + bulk grant (e2e)', () => {
       .compile();
 
     app = moduleFixture.createNestApplication();
+    useTestPipes(app);
     // same /oidc bridge as main.ts and createIdpTestApp()
     const provider = app.get<Provider>(OIDC_PROVIDER);
     const httpAdapter = app.getHttpAdapter();

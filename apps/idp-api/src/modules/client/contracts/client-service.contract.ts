@@ -3,7 +3,7 @@ import { GetManyQueryType } from '#common/dto/request/get-many-query.js';
 
 export abstract class ClientsServiceContract {
   /** List registered clients (secrets never leave the service). */
-  abstract clientGetMany(query: GetManyQueryType<'OidcClient'>): Promise<{ items: OidcClient[]; totalCount: number }>;
+  abstract clientGetMany(query: GetManyQueryType): Promise<{ items: OidcClient[]; totalCount: number }>;
 
   /** Register a client; the generated secret is returned ONCE to the caller. */
   abstract clientCreate(payload: {

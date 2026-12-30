@@ -42,7 +42,7 @@ export class AdGroupController {
 
   @Get()
   @ApiOperation({ summary: 'All groups (AD + local) with rules + member counts (admin)' })
-  @ApiGetManyQuery()
+  @ApiGetManyQuery({ sortBy: ['id', 'groupName', 'groupKey', 'source', 'status', 'updatedAt'] })
   @ApiGetManyResponse(AdGroupResponseDto)
   async list(@Query() query: GetManyQuery) {
     return mapClaimErrors(() => this.groups.listGroups(query));

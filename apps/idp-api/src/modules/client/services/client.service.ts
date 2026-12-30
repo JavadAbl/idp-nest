@@ -23,7 +23,7 @@ export class ClientsService {
     private readonly prisma: PrismaProvider,
   ) {}
 
-  async clientGetMany(query: GetManyQueryType<'OidcClient'>) {
+  async clientGetMany(query: GetManyQueryType) {
     // scopes joined for the console's scope picker (names next to the rows)
     const args = buildFindManyArgs<'OidcClient'>(query, {
       searchableFields: ['clientId', 'clientName', 'serviceNamespace'],
@@ -32,8 +32,9 @@ export class ClientsService {
       defaultSortOrder: 'asc',
     });
     const [items, totalCount] = await Promise.all([
-      this.prisma.oidcClient.findMany({ ...args,
-      include: { scopes: { select: { scope: { select: { id: true, name: true } } }, orderBy: { createdAt: 'asc' } } },
+      this.prisma.oidcClient.findMany({
+        ...args,
+        include: { scopes: { select: { scope: { select: { id: true, name: true } } }, orderBy: { createdAt: 'asc' } } },
       }),
       this.prisma.oidcClient.count({ where: args.where }),
     ]);

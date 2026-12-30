@@ -428,7 +428,7 @@ describe('Trusted clients: user creation + password change (e2e)', () => {
 
     // The svc read surface distinguishes namespace status from global status.
     const list = await request(app.getHttpServer())
-      .get('/api/svc/me/users')
+      .get('/api/svc/me/users?pageSize=100')
       .set('authorization', sales())
       .expect(200);
     const item = (list.body.items as Array<{ id: string; namespaceStatus: string; status: string }>).find(

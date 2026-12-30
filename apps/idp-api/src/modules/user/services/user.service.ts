@@ -252,7 +252,7 @@ export class UsersService extends UsersServiceContract {
     await this.userRep.update({ where: { id: userId }, data: { status } });
   }
 
-  async userGetMany(query: GetManyQueryType<'User'> & {
+  async userGetMany(query: GetManyQueryType & {
     source?: 'ad' | 'local';
     status?: 'active' | 'disabled';
   }): Promise<{ items: Array<User & { namespaces: string[]; namespaceStatuses: Record<string, string> }>; totalCount: number }> {
@@ -267,10 +267,7 @@ export class UsersService extends UsersServiceContract {
       defaultSortBy: 'createdAt',
       defaultSortOrder: 'desc',
     });
-    const [items, totalCount] = await Promise.all([
-      this.userRep.prismaClient.user.findMany(args),
-      this.userRep.prismaClient.user.count({ where: args.where }),
-    ]);
+    const { items, totalCount } = await this.userRep.findMany(args);
     if (items.length === 0) return { items: [], totalCount };
 
     // One query for the whole page, then a per-user index — the console

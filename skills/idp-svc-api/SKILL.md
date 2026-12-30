@@ -53,10 +53,18 @@ type GetManyResponse<T> = {
 The item type is endpoint-specific. Detail GET routes return one resource
 object rather than this envelope.
 
+Validation (strict): `page` must be an integer ≥ 1, `pageSize` an integer
+between 1 and 100, and `sortBy` one of the endpoint's sortable fields listed
+below. Anything else returns **400** — unknown `sortBy` values are not
+silently ignored. `search` is supported on every endpoint that lists one.
+
 ## GET /api/svc/me/users
 
 Query: `page`, `pageSize` (≤ 100), optional `sortBy`, `sortOrder` (`asc` or
-`desc`), and `search`. The response uses the shared get-many envelope:
+`desc`), and `search`. `sortBy` accepts the underlying membership columns:
+`userId`, `service`, `status`, `createdAt`, `assignedBy` (not the view names
+in the JSON response — `memberSince` maps to `createdAt`, and `username` /
+`displayName` are not sortable here). The response uses the shared get-many envelope:
 ```json
 { "totalCount": 42,
   "items": [ { "id": "…", "username": "jdoe", "email": "jdoe@corp.local",
@@ -75,6 +83,7 @@ membership status. Treat a user as allowed only when
 ## GET /api/svc/me/catalog
 
 Query: `page`, `pageSize` (≤ 100), optional `sortBy`, `sortOrder`, and `search`.
+`sortBy` accepts `key`, `title`, `controller`, `action`, `syncedAt`.
 Response: `{ totalCount, items: [{ key, title, controller, action, declaredAt }] }`
 for your own **approved** catalog entries (namespace-prefixed).
 Catalog is **published via the broker**, not REST — this endpoint is read-only
@@ -149,7 +158,8 @@ request input.
 
 - `GET /api/svc/me/roles` — queryable get-many response for roles in your
   namespace. Query: `page`, `pageSize` (≤ 100), optional `sortBy`, `sortOrder`,
-  and `search`. Response: `{ totalCount, items: [{ id, name, namespace,
+  and `search`. `sortBy` accepts `id`, `name`, `description`, `createdAt`,
+  `updatedAt`. Response: `{ totalCount, items: [{ id, name, namespace,
   description, claims: string[], userCount, createdAt, updatedAt }] }` (open to
   every registered client; other namespaces are invisible).
 - `GET /api/svc/me/users/:userId/roles` — a related user's roles in your

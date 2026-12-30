@@ -1,4 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Allow } from 'class-validator';
 
 export class SvcUserDto {
   @ApiProperty() id!: string;
@@ -38,9 +39,11 @@ export class UserClaimsResponseDto {
 }
 
 export class AssignRoleRequestDto {
+  @Allow()
   @ApiProperty({ type: [String], example: ['user-id-1', 'user-id-2'] })
   userIds!: string[];
 
+  @Allow()
   @ApiPropertyOptional({ example: 'provisioned by payroll' })
   reason?: string;
 }
@@ -65,15 +68,19 @@ export class AssignRoleResponseDto {
 }
 
 export class CreateUserRequestDto {
+  @Allow()
   @ApiProperty()
   username!: string;
 
+  @Allow()
   @ApiProperty({ minLength: 10, maxLength: 128, format: 'password' })
   password!: string;
 
+  @Allow()
   @ApiPropertyOptional({ format: 'email' })
   email?: string;
 
+  @Allow()
   @ApiPropertyOptional()
   displayName?: string;
 }
@@ -96,6 +103,7 @@ export class CreateUserResponseDto {
 }
 
 export class ChangePasswordRequestDto {
+  @Allow()
   @ApiProperty({ minLength: 10, maxLength: 128, format: 'password' })
   password!: string;
 }
@@ -108,6 +116,7 @@ export class ChangePasswordResponseDto {
 }
 
 export class SetUserStatusRequestDto {
+  @Allow()
   @ApiProperty({ enum: ['active', 'disabled'] })
   status!: 'active' | 'disabled';
 }
@@ -122,6 +131,7 @@ export class SetUserStatusResponseDto {
 }
 
 export class SetUserClaimsRequestDto {
+  @Allow()
   @ApiProperty({ type: [String], example: ['acme.orders.read'] })
   claims!: string[];
 }
@@ -138,19 +148,25 @@ export class SetUserClaimsResponseDto {
 }
 
 export class CreateRoleRequestDto {
+  @Allow()
   @ApiProperty()
   name!: string;
+  @Allow()
   @ApiProperty({ type: [String] })
   claimKeys!: string[];
+  @Allow()
   @ApiPropertyOptional()
   description?: string;
 }
 
 export class UpdateRoleRequestDto {
+  @Allow()
   @ApiPropertyOptional()
   name?: string;
+  @Allow()
   @ApiPropertyOptional({ nullable: true })
   description?: string | null;
+  @Allow()
   @ApiPropertyOptional({ type: [String] })
   claimKeys?: string[];
 }

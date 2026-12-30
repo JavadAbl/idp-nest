@@ -206,10 +206,10 @@ describe('Claim scopes (e2e)', () => {
     expect(scope.services).toEqual(['hr', 'sales']);
 
     const list = await request(app.getHttpServer())
-      .get('/api/Scopes')
+      .get('/api/Scopes?pageSize=100')
       .set('authorization', `Bearer ${adminToken}`);
     expect(list.status).toBe(200);
-    expect((list.body as Array<{ name: string }>).some((s) => s.name === 'e2e-crud')).toBe(true);
+    expect((list.body.items as Array<{ name: string }>).some((s) => s.name === 'e2e-crud')).toBe(true);
 
     // reject a non-bare namespace
     const bad = await request(app.getHttpServer())

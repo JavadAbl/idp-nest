@@ -23,7 +23,7 @@ export class ScopeController {
 
   @Get()
   @ApiOperation({ summary: 'List claim scopes with their services and bound clients' })
-  @ApiGetManyQuery()
+  @ApiGetManyQuery({ sortBy: ['id', 'name', 'description', 'createdAt'] })
   @ApiGetManyResponse(ScopeResponseDto)
   async scopeGetMany(@Query() query: GetManyQuery) {
     return this.scopesService.scopeGetMany(query);

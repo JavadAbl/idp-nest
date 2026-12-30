@@ -63,26 +63,33 @@ export class RoleService {
 
   // ── read ──────────────────────────────────────────────────
 
-  async listRolesGetMany(query: GetManyQueryType<'Role'>): Promise<{ items: RoleView[]; totalCount: number }> {
+  async listRolesGetMany(query: GetManyQueryType): Promise<{ items: RoleView[]; totalCount: number }> {
     return this.getManyRoles(query);
   }
 
   async listRolesInNamespaceGetMany(
     namespace: string,
-    query: GetManyQueryType<'Role'>,
+    query: GetManyQueryType,
   ): Promise<{ items: RoleView[]; totalCount: number }> {
+    // every claim must live under the namespace AND at least one must exist:
+    // a role is single-namespace by invariant, so `some` alone would also
+    // list a malformed multi-namespace row in both namespaces' lists.
+    const inNamespace = {
+      OR: [{ claimKey: namespace }, { claimKey: { startsWith: `${namespace}.` } }],
+    };
     return this.getManyRoles(query, {
-      claims: {
-        some: {
-          OR: [{ claimKey: namespace }, { claimKey: { startsWith: `${namespace}.` } }],
-        },
-      },
+      claims: { some: inNamespace, every: inNamespace },
     });
   }
 
   private async getManyRoles(
-    query: GetManyQueryType<'Role'>,
-    where?: { claims?: { some: { OR: Array<{ claimKey: string | { startsWith: string } }> } } },
+    query: GetManyQueryType,
+    where?: {
+      claims?: {
+        some: { OR: Array<{ claimKey: string | { startsWith: string } }> };
+        every: { OR: Array<{ claimKey: string | { startsWith: string } }> };
+      };
+    },
   ): Promise<{ items: RoleView[]; totalCount: number }> {
     const args = buildFindManyArgs<'Role'>(query, {
       where,

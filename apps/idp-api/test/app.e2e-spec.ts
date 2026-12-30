@@ -643,10 +643,12 @@ describe('IdP (e2e)', () => {
 
     // list carries the client but NEVER the secret
     const listRes = await request(app.getHttpServer())
-      .get('/api/Clients')
+      .get('/api/Clients?pageSize=100')
       .set('authorization', `Bearer ${adminToken}`)
       .expect(200);
-    const listed = listRes.body.find((c: { clientId: string }) => c.clientId === 'e2e-billing-portal');
+    const listed = (listRes.body.items as Array<{ clientId: string; clientSecret?: unknown; redirectUris: string[] }>).find(
+      (c) => c.clientId === 'e2e-billing-portal',
+    );
     expect(listed).toBeDefined();
     expect(listed.clientSecret).toBeUndefined();
     expect(listed.redirectUris).toEqual(['http://localhost:5000/callback']);
@@ -679,8 +681,10 @@ describe('IdP (e2e)', () => {
       .set('authorization', `Bearer ${adminToken}`)
       .send({ clientName: 'E2E Billing Portal v2', redirectUris: ['http://localhost:5000/callback', 'http://localhost:5002/callback'] })
       .expect(200);
-    const listAfter = await request(app.getHttpServer()).get('/api/Clients').set('authorization', `Bearer ${adminToken}`);
-    const after = listAfter.body.find((c: { clientId: string }) => c.clientId === 'e2e-billing-portal');
+    const listAfter = await request(app.getHttpServer()).get('/api/Clients?pageSize=100').set('authorization', `Bearer ${adminToken}`);
+    const after = (listAfter.body.items as Array<{ clientId: string; clientName: string; redirectUris: string[]; brokerKey?: unknown; clientSecret?: unknown }>).find(
+      (c) => c.clientId === 'e2e-billing-portal',
+    );
     expect(after.clientName).toBe('E2E Billing Portal v2');
     expect(after.redirectUris).toHaveLength(2);
     expect(after.brokerKey).toBeUndefined();
@@ -695,8 +699,10 @@ describe('IdP (e2e)', () => {
         backchannelLogoutUris: ['http://localhost:5000/oidc/backchannel-logout'],
       })
       .expect(200);
-    const urisAfter = await request(app.getHttpServer()).get('/api/Clients').set('authorization', `Bearer ${adminToken}`);
-    const urisRow = urisAfter.body.find((c: { clientId: string }) => c.clientId === 'e2e-billing-portal');
+    const urisAfter = await request(app.getHttpServer()).get('/api/Clients?pageSize=100').set('authorization', `Bearer ${adminToken}`);
+    const urisRow = (urisAfter.body.items as Array<{ clientId: string; postLogoutRedirectUris: string[]; backchannelLogoutUris: string[] }>).find(
+      (c) => c.clientId === 'e2e-billing-portal',
+    );
     expect(urisRow.postLogoutRedirectUris).toEqual(['http://localhost:5000/']);
     expect(urisRow.backchannelLogoutUris).toEqual(['http://localhost:5000/oidc/backchannel-logout']);
   });

@@ -66,7 +66,7 @@ export abstract class UsersServiceContract {
    *  Each item carries its namespace memberships — the console evaluates
    *  login eligibility and role-assignment eligibility (each role draws
    *  from a single namespace the user must hold) from this list. */
-  abstract userGetMany(query: GetManyQueryType<'User'> & {
+  abstract userGetMany(query: GetManyQueryType & {
     source?: 'ad' | 'local';
     status?: 'active' | 'disabled';
   }): Promise<{ items: Array<User & { namespaces: string[] }>; totalCount: number }>;

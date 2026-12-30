@@ -73,7 +73,7 @@ describe('Trusted clients + svc write API (e2e)', () => {
 
   it('lists related users through the svc API (Basic client auth)', async () => {
     const res = await request(app.getHttpServer())
-      .get('/api/svc/me/users')
+      .get('/api/svc/me/users?pageSize=100')
       .set('authorization', basic(SALES_CLIENT.clientId, SALES_CLIENT.clientSecret))
       .expect(200);
     expect(res.body.totalCount).toBeGreaterThan(0);
@@ -88,7 +88,7 @@ describe('Trusted clients + svc write API (e2e)', () => {
 
   it('rejects the svc API with a wrong secret', async () => {
     await request(app.getHttpServer())
-      .get('/api/svc/me/users')
+      .get('/api/svc/me/users?pageSize=100')
       .set('authorization', basic(SALES_CLIENT.clientId, 'wrong-secret'))
       .expect(401);
   });

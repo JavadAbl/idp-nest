@@ -24,7 +24,7 @@ export class ClientController {
 
   @Get()
   @ApiOperation({ summary: 'List registered OIDC clients (admin)' })
-  @ApiGetManyQuery()
+  @ApiGetManyQuery({ sortBy: ['id', 'clientId', 'clientName', 'serviceNamespace', 'trusted', 'createdAt'] })
   @ApiGetManyResponse(ClientDto)
   async clientGetMany(@Query() query: GetManyQuery) {
     const result = await this.clientsService.clientGetMany(query);

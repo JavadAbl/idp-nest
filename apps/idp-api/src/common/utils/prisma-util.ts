@@ -5,10 +5,11 @@ import { Prisma } from '#common/infrastructure/database/generated/prisma/client.
 type ModelArgs<T extends keyof Prisma.TypeMap['model']> =
   Prisma.TypeMap['model'][T]['operations']['findMany']['args'];
 type ModelWhere<T extends keyof Prisma.TypeMap['model']> = NonNullable<ModelArgs<T>['where']>;
+type ModelOrderBy<T extends keyof Prisma.TypeMap['model']> = NonNullable<ModelArgs<T>['orderBy']>;
 
 /** Build validated, model-specific Prisma findMany arguments for a get-many query. */
 export function buildFindManyArgs<T extends keyof Prisma.TypeMap['model']>(
-  criteria: GetManyQueryType<T>,
+  criteria: GetManyQueryType,
   options?: {
     where?: ModelWhere<T>;
     searchableFields?: readonly (keyof Prisma.TypeMap['model'][T]['fields'] & string)[];
@@ -29,8 +30,13 @@ export function buildFindManyArgs<T extends keyof Prisma.TypeMap['model']>(
   if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > 100) {
     throw new BadRequestException('pageSize must be an integer between 1 and 100');
   }
-  if (sortBy && (!options?.sortableFields || !options.sortableFields.includes(sortBy as never))) {
-    throw new BadRequestException(`sortBy '${sortBy}' is not supported`);
+  const sortableFields: readonly string[] = options?.sortableFields ?? [];
+  if (sortBy && !sortableFields.includes(sortBy)) {
+    throw new BadRequestException(
+      sortableFields.length > 0
+        ? `sortBy '${sortBy}' is not supported; supported: ${sortableFields.join(', ')}`
+        : `sortBy is not supported for this collection`,
+    );
   }
 
   const conditions: ModelWhere<T>[] = [];
@@ -48,12 +54,12 @@ export function buildFindManyArgs<T extends keyof Prisma.TypeMap['model']>(
 
   const orderField = sortBy ?? options?.defaultSortBy;
   const orderDirection = sortBy ? sortOrder : (options?.defaultSortOrder ?? sortOrder);
-  const orderBy = sortBy
-    ? ([{ [sortBy]: sortOrder }, ...(sortBy === 'id' ? [] : [{ id: 'asc' }])] as never)
-    : options?.defaultOrderBy ??
+  const orderBy: ModelOrderBy<T> | undefined = sortBy
+    ? ([{ [sortBy]: sortOrder }, ...(sortBy === 'id' ? [] : [{ id: 'asc' }])] as ModelOrderBy<T>)
+    : (options?.defaultOrderBy ??
       (orderField
-        ? ([{ [orderField]: orderDirection }, ...(orderField === 'id' ? [] : [{ id: 'asc' }])] as never)
-        : undefined);
+        ? ([{ [orderField]: orderDirection }, ...(orderField === 'id' ? [] : [{ id: 'asc' }])] as ModelOrderBy<T>)
+        : undefined));
   const args = {
     skip: (page - 1) * pageSize,
     take: pageSize,

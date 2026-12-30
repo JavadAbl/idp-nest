@@ -212,7 +212,7 @@ export class NamespaceService {
    */
   async membersOf(
     namespace: string,
-    query: GetManyQueryType<'UserNamespace'>,
+    query: GetManyQueryType,
   ): Promise<{ items: Array<{ id: string; username: string; email: string | null; displayName: string | null; source: string; status: string; adEnabled: boolean; namespaceStatus: string; assignedAt: Date; assignedBy: string }>; totalCount: number }> {
     const args = buildFindManyArgs<'UserNamespace'>(query, {
       where: { service: namespace },

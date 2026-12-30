@@ -243,9 +243,9 @@ describe('IdP Phase 4 (e2e)', () => {
     // Regression for the bare-500 era (2026-11-30 sweep): typos in the
     // admin UI must surface as 400 + message, not Internal server error.
     const groups = await request(app.getHttpServer())
-      .get('/api/ad-groups')
+      .get('/api/ad-groups?pageSize=100')
       .set('authorization', `Bearer ${adminToken}`);
-    const groupId = (groups.body.groups as Array<{ id: string; groupName: string }>).find(
+    const groupId = (groups.body.items as Array<{ id: string; groupName: string }>).find(
       (g) => g.groupName === 'Domain Users',
     )!.id;
 
@@ -277,9 +277,9 @@ describe('IdP Phase 4 (e2e)', () => {
 
   it('group disable: the stale group-rule grant and namespace are dropped at the next login', async () => {
     const groups = await request(app.getHttpServer())
-      .get('/api/ad-groups')
+      .get('/api/ad-groups?pageSize=100')
       .set('authorization', `Bearer ${adminToken}`);
-    const groupId = (groups.body.groups as Array<{ id: string; groupName: string }>).find(
+    const groupId = (groups.body.items as Array<{ id: string; groupName: string }>).find(
       (g) => g.groupName === 'Domain Users',
     )!.id;
 
