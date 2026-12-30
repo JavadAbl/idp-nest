@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.js';
+import { reduceClaims } from '#common/utils/claims.js';
 
 /**
  * Effective-permissions view (docs/04, admin UI Phase 2):
@@ -12,6 +13,13 @@ import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.
  * This is read-only aggregation over the same tables the login path uses;
  * the "effective" part comes from the grant rows themselves (group rules
  * are applied at every AD login, so the rows ARE current directory state).
+ *
+ * `tokenClaims` is the CANONICAL reduced set the next access token will
+ * carry (docs/04 claims reduction): complete controllers collapse to
+ * `service.controller` and complete services to `service`. `synthesizedClaims`
+ * lists token claims that are NOT stored verbatim — they exist only because
+ * leaf grants complete a catalog node, so the console can surface that the
+ * token carries a wildcard covering future actions.
  */
 @Injectable()
 export class EffectiveClaimsService {
@@ -27,12 +35,14 @@ export class EffectiveClaimsService {
       provenance: 'admin' | 'group-rule' | 'broker' | 'role';
       catalogStatus: 'approved' | 'pending' | 'retired' | 'absent';
     }>;
+    tokenClaims: string[];
+    synthesizedClaims: string[];
   }> {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
       select: { id: true, username: true, source: true, status: true },
     });
-    if (!user) return { user: null, grants: [] };
+    if (!user) return { user: null, grants: [], tokenClaims: [], synthesizedClaims: [] };
 
     const grants = await this.prisma.grant.findMany({
       where: { userId },
@@ -78,6 +88,26 @@ export class EffectiveClaimsService {
             ? 'broker'
             : 'admin';
 
+    // tokenClaims = the canonical reduced union the next token carries
+    // (same reduceClaims as claimsGetForUser, judged against approved
+    // catalog leaves). synthesizedClaims = token claims that are NOT stored
+    // verbatim (a wildcard born from complete leaf coverage) — the console
+    // surfaces them so admins SEE the expanded future-action coverage.
+    const services = [...new Set(all.map((g) => g.claimKey.split('.')[0]!))];
+    const catalogLeaves =
+      services.length > 0
+        ? await this.prisma.claimCatalogEntry.findMany({
+            where: { service: { in: services }, status: 'approved' },
+            select: { service: true, controller: true, action: true },
+          })
+        : [];
+    const tokenClaims = reduceClaims(
+      all.map((g) => g.claimKey),
+      catalogLeaves,
+    );
+    const storedKeys = new Set(all.map((g) => g.claimKey));
+    const synthesizedClaims = tokenClaims.filter((key) => !storedKeys.has(key));
+
     return {
       user,
       grants: all.map((g) => ({
@@ -92,6 +122,8 @@ export class EffectiveClaimsService {
           | 'retired'
           | 'absent',
       })),
+      tokenClaims,
+      synthesizedClaims,
     };
   }
 }

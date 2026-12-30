@@ -163,6 +163,16 @@ catalogs grow.
 
 `preferred_username` is set by `extraTokenClaims` in the provider factory — the same `user.username` value `findAccount` serves for id_token / userinfo — so resource services and portals can read "signed in as jdoe" straight from the access token, no userinfo round-trip needed.
 
+**Visibility of synthesized wildcards.** Because the stored rows stay the raw
+leaves while the token carries the collapsed wildcard, the console's
+effective-permissions view reports `tokenClaims` (the canonical reduced set
+the next token will carry) and `synthesizedClaims` (token claims not stored
+verbatim — wildcards born from complete leaf coverage). When either is
+non-empty the Effective tab shows a warning chip + banner listing the
+synthesized wildcards and noting they cover actions deployed later. An admin
+who wants leaf-only semantics leaves at least one approved action of the
+controller ungranted.
+
 **Audience is per-service** (RFC 8707 resource indicators): the `inventory` token contains only `inventory.*` claims (plus nothing from other services' namespaces) — small *and* private.
 
 ## The claims broker

@@ -60,6 +60,18 @@ describe('Roles (e2e)', () => {
   let app: INestApplication;
   let prisma: PrismaProvider;
   let adminToken: string;
+  /** The hr.employees.export catalog row as it existed before this suite's
+   *  fixture upserted it (null = the suite created it). Teardown restores the
+   *  original row or deletes only a row the suite created — never clobbers a
+   *  pre-existing shared-DB entry. */
+  let priorExportRow: {
+    title: string | null;
+    status: string;
+    source: string;
+    registeredBy: string | null;
+    registeredAt: Date | null;
+    syncedAt: Date;
+  } | null = null;
 
   /**
    * Audience-aware login. Defaults to the HR fixture client; `sales` logs in
@@ -183,6 +195,19 @@ describe('Roles (e2e)', () => {
     // Third approved action under hr.employees so the role's (list+update)
     // pair stays PARTIAL against the approved catalog and never collapses to
     // the controller wildcard at mint (docs/04 claims reduction).
+    // Capture any pre-existing row first: teardown restores it instead of
+    // deleting a catalog entry another suite/seed may own.
+    priorExportRow = await prisma.claimCatalogEntry.findUnique({
+      where: { key: 'hr.employees.export' },
+      select: {
+        title: true,
+        status: true,
+        source: true,
+        registeredBy: true,
+        registeredAt: true,
+        syncedAt: true,
+      },
+    });
     await prisma.claimCatalogEntry.upsert({
       where: { key: 'hr.employees.export' },
       update: { status: 'approved' },
@@ -201,7 +226,24 @@ describe('Roles (e2e)', () => {
   });
 
   afterAll(async () => {
-    await prisma.claimCatalogEntry.deleteMany({ where: { key: 'hr.employees.export' } });
+    // Restore the catalog row to its pre-test state (delete only if this
+    // suite created it).
+    if (priorExportRow) {
+      await prisma.claimCatalogEntry.upsert({
+        where: { key: 'hr.employees.export' },
+        update: {
+          title: priorExportRow.title,
+          status: priorExportRow.status,
+          source: priorExportRow.source,
+          registeredBy: priorExportRow.registeredBy,
+          registeredAt: priorExportRow.registeredAt,
+          syncedAt: priorExportRow.syncedAt,
+        },
+        create: priorExportRow,
+      });
+    } else {
+      await prisma.claimCatalogEntry.deleteMany({ where: { key: 'hr.employees.export' } });
+    }
     await app.close();
   });
 

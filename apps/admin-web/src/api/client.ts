@@ -343,6 +343,17 @@ export interface EffectiveGrant {
 export interface EffectiveClaimsView {
   user: { id: string; username: string; source: string; status: string } | null;
   grants: EffectiveGrant[];
+  /**
+   * The canonical reduced claim set the next access token will carry
+   * (complete controllers collapse to service.controller, complete services
+   * to service). Absent on older API responses.
+   */
+  tokenClaims?: string[];
+  /**
+   * tokenClaims that are NOT stored verbatim — wildcards synthesized at mint
+   * from complete leaf coverage. They cover actions deployed later.
+   */
+  synthesizedClaims?: string[];
 }
 
 /** Configured AD group with what its members inherit (GET /ad-groups). */

@@ -299,6 +299,33 @@ describe('Claims reduction at mint (e2e)', () => {
     expect(claimsOf(await login())).toEqual([NAMESPACE]);
   });
 
+  it('effective view exposes the reduced tokenClaims + synthesized wildcards', async () => {
+    await clearGrants();
+    for (const key of DEMO_ALL) {
+      await admin('post', `/api/users/${userId}/claims`, { claimKey: key }).expect(204);
+    }
+    const view = await admin('get', `/api/users/${userId}/claims/effective`).expect(200);
+    const body = view.body as {
+      tokenClaims: string[];
+      synthesizedClaims: string[];
+      grants: Array<{ claimKey: string }>;
+    };
+    // the stored leaves are unchanged (4 rows) …
+    expect(body.grants.map((g) => g.claimKey).sort()).toEqual([...DEMO_ALL].sort());
+    // … while the token carries the collapsed controller wildcard
+    expect(body.tokenClaims).toEqual([`${NAMESPACE}.demo`]);
+    expect(body.synthesizedClaims).toEqual([`${NAMESPACE}.demo`]);
+  });
+
+  it('effective view: no synthesized wildcard when only stored roots exist', async () => {
+    await clearGrants();
+    await admin('post', `/api/users/${userId}/claims`, { claimKey: `${NAMESPACE}.demo` }).expect(204);
+    const view = await admin('get', `/api/users/${userId}/claims/effective`).expect(200);
+    const body = view.body as { tokenClaims: string[]; synthesizedClaims: string[] };
+    expect(body.tokenClaims).toEqual([`${NAMESPACE}.demo`]);
+    expect(body.synthesizedClaims).toEqual([]);
+  });
+
   it('after collapse, an action deployed later is covered by the wildcard claim', async () => {
     await clearGrants();
     for (const key of DEMO_ALL) {
