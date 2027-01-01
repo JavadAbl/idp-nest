@@ -223,7 +223,7 @@ describe('Full client flow: register → catalog → grants → OIDC claims (e2e
     expect(catalog.body.totalCount).toBe(0);
 
     const early = await request(app.getHttpServer())
-      .post(`/api/svc/me/users/${userId}/claims`)
+      .put(`/api/svc/me/users/${userId}/claims`)
       .set('authorization', basicAuth())
       .send({ claims: [`${NAMESPACE}.orders.list`] })
       .expect(400);
@@ -258,7 +258,7 @@ describe('Full client flow: register → catalog → grants → OIDC claims (e2e
 
   it('5) trusted client grants one claim directly and one via a role', async () => {
     const direct = await request(app.getHttpServer())
-      .post(`/api/svc/me/users/${userId}/claims`)
+      .put(`/api/svc/me/users/${userId}/claims`)
       .set('authorization', basicAuth())
       .send({ claims: [`${NAMESPACE}.orders.list`] })
       .expect(200);
@@ -285,10 +285,12 @@ describe('Full client flow: register → catalog → grants → OIDC claims (e2e
       .set('authorization', basicAuth())
       .expect(200);
     const byKey = new Map(
-      (view.body.claims as Array<{ claimKey: string; grantedBy: string }>).map((c) => [c.claimKey, c.grantedBy]),
+      (view.body.claims as Array<{ claimKey: string; sourceType: string; sourceName: string; grantedBy: string }>).map((c) => [c.claimKey, c]),
     );
-    expect(byKey.get(`${NAMESPACE}.orders.list`)).toBe(`svc:${CLIENT_ID}`);
-    expect(byKey.get(`${NAMESPACE}.orders.cancel`)).toBe(`role:${STORED_ROLE_NAME}`);
+    expect(byKey.get(`${NAMESPACE}.orders.list`)?.sourceType).toBe('direct');
+    expect(byKey.get(`${NAMESPACE}.orders.list`)?.grantedBy).toBe(`svc:${CLIENT_ID}`);
+    expect(byKey.get(`${NAMESPACE}.orders.cancel`)?.sourceType).toBe('role');
+    expect(byKey.get(`${NAMESPACE}.orders.cancel`)?.sourceName).toBe(STORED_ROLE_NAME);
   });
 
   it('6) the user logs in via OIDC and the access token carries exactly the granted claims', async () => {

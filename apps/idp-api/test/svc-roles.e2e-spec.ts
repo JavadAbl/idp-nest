@@ -89,6 +89,7 @@ describe('Trusted clients + svc role API (e2e)', () => {
     await prisma.role.create({
       data: {
         name: 'e2e-svc-hr-admin',
+        namespace: 'hr',
         claims: { create: { claimKey: 'hr.employees.list', addedBy: 'e2e' } },
       },
     });
@@ -155,30 +156,30 @@ describe('Trusted clients + svc role API (e2e)', () => {
     await request(app.getHttpServer())
       .patch(`/api/svc/me/roles/${hrRole.id}`)
       .set('authorization', sales())
-      .send({ claimKeys: ['hr.employees.list'] })
+      .send({ description: 'foreign role' })
       .expect(404);
     await request(app.getHttpServer())
       .delete(`/api/svc/me/roles/${hrRole.id}`)
       .set('authorization', sales())
       .expect(404);
 
-    // own role edit works; widening it into another namespace is 400
+    // Metadata and claim patterns use separate endpoints.
     const edited = await request(app.getHttpServer())
       .patch(`/api/svc/me/roles/${role.id}`)
       .set('authorization', sales())
-      .send({ claimKeys: ['sales.deals.list'] })
+      .send({ description: 'Sales editor' })
       .expect(200);
-    expect(edited.body.claims).toEqual(['sales.deals.list']);
+    expect(edited.body.description).toBe('Sales editor');
 
     await request(app.getHttpServer())
-      .patch(`/api/svc/me/roles/${role.id}`)
+      .put(`/api/svc/me/roles/${role.id}/claims`)
       .set('authorization', sales())
       .send({ claimKeys: ['sales.deals.list', 'hr.employees.list'] })
       .expect(400);
 
     // restore the set for the assignment tests
     await request(app.getHttpServer())
-      .patch(`/api/svc/me/roles/${role.id}`)
+      .put(`/api/svc/me/roles/${role.id}/claims`)
       .set('authorization', sales())
       .send({ claimKeys: ['sales.deals.list', 'sales.deals.update'] })
       .expect(200);
@@ -214,11 +215,11 @@ describe('Trusted clients + svc role API (e2e)', () => {
       .get(`/api/svc/me/users/${salesUserId}/claims`)
       .set('authorization', sales())
       .expect(200);
-    const fromRole = (claims.body as { claims: Array<{ claimKey: string; grantedBy: string }> }).claims.filter((c) =>
-      c.grantedBy.startsWith('role:'),
+    const fromRole = (claims.body as { claims: Array<{ claimKey: string; sourceType: string; sourceName: string }> }).claims.filter((c) =>
+      c.sourceType === 'role',
     );
     expect(fromRole.map((c) => c.claimKey).sort()).toEqual(['sales.deals.list', 'sales.deals.update']);
-    expect(fromRole[0]?.grantedBy).toBe('role:sales_e2e-svc-sales-editor');
+    expect(fromRole[0]?.sourceName).toBe('sales_e2e-svc-sales-editor');
 
     // per-user roles read is open and scoped to related users
     const userRoles = await request(app.getHttpServer())

@@ -19,3 +19,10 @@ export class ClaimNotFoundError extends Error {
     this.name = 'ClaimNotFoundError';
   }
 }
+
+export class ClaimConflictError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ClaimConflictError';
+  }
+}

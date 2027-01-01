@@ -62,16 +62,20 @@ once and assigns to many users — instead of granting each claim per user
 
 Rules:
 
-- **Single namespace** — every claim key a role holds must share the same
-  first segment: an `hr-admin` role can only carry `hr.*` claims. The
-  namespace is derived from the keys at read time (never stored, so it
-  cannot drift) and enforced at create AND at every membership edit; a key
-  from a second namespace is refused loudly. A user may hold ZERO or many
-  roles, from any namespaces they hold.
-- **Union at mint time** — `claimsGetForUser` computes `direct grants ∪ keys
-  from every role the user holds`. The same membership/audience gates apply
-  to role keys exactly as to grants: a dropped namespace kills them, and a
-  cross-namespace key only travels when a scope widened the token.
+- **Single namespace** — every claim key a role holds must share its stored
+  namespace: an `hr-admin` role can only carry `hr.*` claims. The namespace
+  stays stored even if the role's claim pattern is cleared, so assignments
+  and service ownership remain intact. A user may hold ZERO or many roles,
+  from any namespaces they hold.
+- **Four independent sources** — a user's direct grants, directly assigned
+  roles, active group claim patterns, and active group role assignments stay
+  in their own tables. Adding a user to a group never copies group claims or
+  roles into `Grant` or `UserRole`.
+- **Union at mint time** — `claimsGetForUser` resolves all four sources for
+  the user, unions and deduplicates their keys, then applies active namespace
+  membership and audience/requested-scope filters. A source change affects
+  only that source; removing a direct grant does not remove the same key
+  granted by a role or group.
 - **Assignment requires the role's namespace** (docs/06) — the per-claim
   membership gate has a role counterpart: a user may only be ASSIGNED a
   role if they hold its namespace. Without it, a sales role could be
@@ -89,11 +93,12 @@ Rules:
 - **Same validation as direct grants** — a full key must be an approved
   catalog leaf at write time; a retired key is refused. A role can never
   smuggle in a key the grant path would reject.
-- **Role keys in views** — the console's effective-permissions view and the
-  svc API's `/svc/me/users/:id/claims` report them with `grantedBy
-  role:<name>` / provenance `role`, so curated collections are visually
-  distinct from per-user grants. Unassigning a role (or deleting it) drops
-  its keys but never touches the user's direct grants.
+- **Role and group keys in views** — the console's effective-permissions
+  view and the svc API's `/svc/me/users/:id/claims` report every contribution
+  with a source type and source name. Overlapping sources remain separate
+  rows, so administrators can see why access remains after one source is
+  edited. Unassigning a role (or removing a group rule) never touches direct
+  grants or another role/group source.
 - **Namespace-scoped client management** — a **trusted** client may manage
   roles over `/svc/me/roles` for its OWN namespace only: list/create/edit/
   delete and assign/unassign to its related users. The namespace is derived
@@ -111,14 +116,24 @@ Rules:
   console-only. Admin console `/api/roles` remains the cross-namespace
   surface.
 
-## What goes in the JWT — the canonical (reduced) grant set
+## Source pattern writes and token reduction
 
-Stored grants stay **raw**: `Grant.claimKey`, `RoleClaim.claimKey`,
-`AdGroupClaim.claimKey` keep exactly what was granted (service, controller or
-action level) — provenance, audit and the console stay untouched. At **token
-mint** (`ClaimsService.claimsGetForUser`), after the namespace gates, the
-effective union (`direct grants ∪ role keys`, group-rule grants being ordinary
-`Grant` rows) is reduced to the **minimal equivalent claim set** by
+Each source stores its own normalized pattern. Mutations use full `PUT`
+replacement semantics; the server validates the submitted keys and removes
+descendants covered by an explicit ancestor before saving. For example,
+`["service1", "service1.controller", "service1.controller.action"]`
+is stored as `["service1"]`. A complete set of leaf keys stays as leaves in
+that source, because other sources may contribute to the complete catalog
+coverage. The admin direct-grant endpoint is
+`PUT /api/users/:userId/claims/direct/:namespace`; trusted clients use
+`PUT /api/svc/me/users/:userId/claims`. A role and a group have their own
+claim-pattern `PUT` endpoints. Metadata and assignment PATCH endpoints do
+not mutate claim patterns. Optional `expectedClaims` makes stale replacement
+requests fail with `409`.
+
+At **token mint** (`ClaimsService.claimsGetForUser`), after resolving the
+four independent sources and applying namespace/audience gates, the union is
+reduced to the **minimal equivalent claim set** by
 `reduceClaims(keys, approvedCatalog)` (`src/common/utils/claims.ts`):
 
 | Effective coverage | Token claim emitted |
@@ -279,7 +294,11 @@ second click on a menu, so there isn't one.
 1. **The IdP owns the namespace** — clients send `controller/action`; the IdP prefixes it from the verified client row. A client cannot name, guess or spoof another service's namespace.
 2. **Signed events** — per-service HMAC keys (or mTLS) on every broker message; provenance is verified — and the verified row is what supplies the namespace — before applying.
 3. **Grants bind to canonical `sub`** — source-agnostic; AD and local users are handled identically.
-4. **Services never grant** — the console is the sole writer of `Grant` rows (plus group rules materialized at login/sync or immediately on rule edits). `iam.user.claims.granted` is rejected at the broker boundary, not merely undocumented.
+4. **Services never grant over the broker** — trusted clients may replace
+   direct user patterns and role patterns only in their own namespace. Group
+   rules are admin-managed and remain in group source tables.
+   `iam.user.claims.granted` is rejected at the broker boundary, not merely
+   undocumented.
 
 ### Revocation events (IdP → services)
 

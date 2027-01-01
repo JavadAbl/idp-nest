@@ -11,7 +11,7 @@ import { Button, Chip, CircularProgress } from '@mui/material';
  * BulkActionsModal — operations on the checked user set, as tabs inside a
  * modal (docs/15 UX pass) instead of a stacked panel below the grid:
  *
- * - Grant claims: pick catalog keys, grant to every selected user
+ * - Direct claims: add the selected keys to every selected user's direct pattern
  * - Assign roles: curated collections to every selected user
  *
  * The modal is size xl because the claim tree needs the width.
@@ -54,20 +54,31 @@ export function BulkActionsModal({
     if (userIds.length === 0 || bulkKeys.length === 0) return;
     setBusy(true);
     try {
-      // one call per key: bulkGrantClaim takes a single claim, and the
-      // picker offers several — sequential keeps the skip accounting honest.
-      const perKey = await Promise.all(
-        bulkKeys.map((key) => api.bulkGrantClaim(userIds, key).then((res) => ({ key, res }))),
-      );
-      const granted = perKey.filter((p) => p.res.granted > 0);
-      const skipped = perKey.flatMap((p) => p.res.skipped.map((s) => ({ ...s, key: p.key })));
+      const outcomes = await Promise.allSettled(userIds.map(async (userId) => {
+        const current = await api.effectiveClaims(userId);
+        const baseline = current.directClaims;
+        const wanted = normalizePattern([...baseline, ...bulkKeys]);
+        const namespaces = [...new Set([...baseline, ...wanted].map((key) => key.split('.')[0]!))];
+        for (const namespace of namespaces) {
+          const expectedClaims = baseline.filter((key) => key.split('.')[0] === namespace);
+          const claimKeys = wanted.filter((key) => key.split('.')[0] === namespace);
+          if (!samePattern(expectedClaims, claimKeys)) {
+            await api.setDirectClaims(userId, namespace, claimKeys, expectedClaims, 'admin console bulk direct grants');
+          }
+        }
+        return userId;
+      }));
+      const succeeded = outcomes.filter((result) => result.status === 'fulfilled').length;
+      const failed = outcomes.filter((result) => result.status === 'rejected');
       toast(
-        `granted ${granted.map((g) => g.key).join(', ')} to ${userIds.length} user(s)` +
-          (skipped.length ? ` — ${skipped.length} skipped` : ''),
-        granted.length > 0 ? 'ok' : 'error',
+        `direct claims updated for ${succeeded} of ${userIds.length} user(s)` +
+          (failed.length ? ` — ${failed.length} skipped` : ''),
+        succeeded > 0 ? 'ok' : 'error',
       );
-      setBulkKeys([]);
-      onDone();
+      if (succeeded > 0) {
+        setBulkKeys([]);
+        onDone();
+      }
     } catch (err) {
       toast((err as Error).message, 'error');
     } finally {
@@ -109,14 +120,14 @@ export function BulkActionsModal({
             label: (
               <span className="flex items-center gap-1.5">
                 <KeyRound className="size-4" aria-hidden />
-                Grant claims
+                Direct claims
               </span>
             ),
             content: (
               <div className="flex flex-col gap-3">
                 <ClaimTreePicker
                   label="Claim keys"
-                  help="every checked key is granted to all selected users — service/controller rows are wildcards"
+                  help="add these keys to each user's direct pattern; role and group sources are not changed"
                   selected={bulkKeys}
                   onChange={setBulkKeys}
                 />
@@ -125,8 +136,8 @@ export function BulkActionsModal({
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t border-base-200 pt-3">
                   <p className="hint">
                     {bulkKeys.length === 0
-                      ? 'pick keys in the tree to enable the grant'
-                      : `will grant ${bulkKeys.length} key${bulkKeys.length === 1 ? '' : 's'} to ${userIds.length} user${userIds.length === 1 ? '' : 's'}`}
+                      ? 'pick keys in the tree to enable the update'
+                      : `will add ${bulkKeys.length} key${bulkKeys.length === 1 ? '' : 's'} to each user's direct pattern`}
                   </p>
                   <Button
                     variant="contained"
@@ -136,7 +147,7 @@ export function BulkActionsModal({
                     onClick={() => void bulkGrant()}
                   >
                     <CheckSquare className="size-4" aria-hidden />
-                    Grant to selected
+                    Add to direct grants
                   </Button>
                 </div>
               </div>
@@ -153,7 +164,7 @@ export function BulkActionsModal({
             content: (
               <div className="flex flex-col gap-3">
                 <p className="hint">
-                  a role's keys union with each user's direct grants at mint time; users must hold the
+                  a role's keys union with each user's other sources at mint time; users must hold the
                   role's namespace — skips are reported per user
                 </p>
                 {allRoles === null ? (
@@ -194,4 +205,13 @@ export function BulkActionsModal({
       />
     </Modal>
   );
+}
+
+function normalizePattern(keys: string[]): string[] {
+  const unique = [...new Set(keys)].sort();
+  return unique.filter((key) => !unique.some((ancestor) => ancestor !== key && key.startsWith(`${ancestor}.`)));
+}
+
+function samePattern(a: string[], b: string[]): boolean {
+  return JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
 }

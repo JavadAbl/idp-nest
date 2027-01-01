@@ -115,12 +115,15 @@ describe('AD groups (e2e)', () => {
     return { status: 200, accessToken: (token.body as { access_token: string }).access_token };
   }
 
-  const admin = (method: 'get' | 'post' | 'patch' | 'delete', path: string, body?: unknown) =>
+  const admin = (method: 'get' | 'post' | 'patch' | 'put' | 'delete', path: string, body?: unknown) =>
     body !== undefined
       ? request(app.getHttpServer())[method](path).set('authorization', `Bearer ${adminToken}`).send(body)
       : request(app.getHttpServer())[method](path).set('authorization', `Bearer ${adminToken}`);
 
   const claimsOf = (jwt?: string) => ((decodeJwt(jwt!) as { claims?: string[] }).claims ?? []).slice().sort();
+
+  const setGroupClaims = (groupId: string, claimKeys: string[]) =>
+    admin('put', `/api/ad-groups/${groupId}/claims`, { claimKeys });
 
   async function cleanup() {
     const users = await prisma.user.findMany({
@@ -254,11 +257,11 @@ describe('AD groups (e2e)', () => {
     expect(badRole.status).toBe(400);
     expect(String(badRole.body.message)).toMatch(/unknown role/);
 
-    const badClaim = await admin('patch', `/api/ad-groups/${id}`, { claimKeys: ['BAD KEY'] });
+    const badClaim = await setGroupClaims(id, ['BAD KEY']);
     expect(badClaim.status).toBe(400);
     expect(String(badClaim.body.message)).toMatch(/invalid claim key/);
 
-    const missingClaim = await admin('patch', `/api/ad-groups/${id}`, { claimKeys: ['sales.nope.missing'] });
+    const missingClaim = await setGroupClaims(id, ['sales.nope.missing']);
     expect(missingClaim.status).toBe(400);
     expect(String(missingClaim.body.message)).toMatch(/not in the catalog/);
 
@@ -285,10 +288,10 @@ describe('AD groups (e2e)', () => {
       (
         await admin('patch', `/api/ad-groups/${id}`, {
           namespaces: [SALES_CLIENT.namespace],
-          claimKeys: ['sales.deals.list'],
         })
       ).status,
     ).toBe(200);
+    await setGroupClaims(id, ['sales.deals.list']);
 
     // Create a local user (via the admin API) and add them to the group.
     const localName = 'adg-local-1';
@@ -312,7 +315,9 @@ describe('AD groups (e2e)', () => {
     });
     expect(ns?.assignedBy).toBe('group-rule');
     const grant = await prisma.grant.findFirst({ where: { userId, claimKey: 'sales.deals.list' } });
-    expect(grant?.grantedBy).toBe('group-rule');
+    expect(grant).toBeNull();
+    const sources = await admin('get', `/api/users/${userId}/claims/effective`);
+    expect((sources.body.grants as Array<{ sourceType: string }>).some((source) => source.sourceType === 'group-claim')).toBe(true);
 
     const members = await admin('get', `/api/ad-groups/${id}/members`);
     expect(members.status).toBe(200);
@@ -329,11 +334,9 @@ describe('AD groups (e2e)', () => {
     // AD provisioned rows cannot be deleted (disable is the off-switch)
     expect((await admin('delete', `/api/ad-groups/${adId}`)).status).toBe(400);
 
-    // Removing the member reconciles group-derived rows away immediately.
+    // Removing the member stops the group source immediately.
     expect((await admin('delete', `/api/ad-groups/${id}/members/${userId}`)).status).toBe(204);
-    expect(
-      await prisma.grant.count({ where: { userId, claimKey: 'sales.deals.list', grantedBy: 'group-rule' } }),
-    ).toBe(0);
+    expect(await prisma.grant.count({ where: { userId, claimKey: 'sales.deals.list', grantedBy: 'group-rule' } })).toBe(0);
     expect(await prisma.localGroupMember.count({ where: { adGroupId: id, userId } })).toBe(0);
 
     // Local-group membership applies at a LOCAL login too (reapplyUserGroups
@@ -361,9 +364,9 @@ describe('AD groups (e2e)', () => {
 
     const patch = await admin('patch', `/api/ad-groups/${id}`, {
       namespaces: [SALES_CLIENT.namespace],
-      claimKeys: ['sales.deals.list'],
       roleIds: [role.id],
     });
+    await setGroupClaims(id, ['sales.deals.list']);
     expect(patch.status).toBe(200);
     expect(patch.body.namespaces).toEqual(['sales']);
     expect(patch.body.claims).toEqual(['sales.deals.list']);
@@ -381,9 +384,13 @@ describe('AD groups (e2e)', () => {
     });
     expect(ns?.assignedBy).toBe('group-rule');
     const grant = await prisma.grant.findFirst({ where: { userId: alice.id, claimKey: 'sales.deals.list' } });
-    expect(grant?.grantedBy).toBe('group-rule');
-    const roleRow = await prisma.userRole.findFirst({ where: { userId: alice.id, roleId: role.id } });
-    expect(roleRow?.assignedBy).toBe('group-rule');
+    expect(grant).toBeNull();
+    expect(await prisma.userRole.count({ where: { userId: alice.id, assignedBy: 'group-rule' } })).toBe(0);
+    expect(await prisma.adGroupRole.count({ where: { adGroupId: id, roleId: role.id } })).toBe(1);
+    const sources = await admin('get', `/api/users/${alice.id}/claims/effective`);
+    expect((sources.body.grants as Array<{ sourceType: string }>).map((entry) => entry.sourceType)).toEqual(
+      expect.arrayContaining(['group-claim', 'group-role']),
+    );
 
     // membership observed for discovery + member list
     const membership = await prisma.userAdGroup.findUnique({
@@ -406,8 +413,8 @@ describe('AD groups (e2e)', () => {
     const id = created.body.id as string;
     await admin('patch', `/api/ad-groups/${id}`, {
       namespaces: ['sales'],
-      claimKeys: ['sales.deals.list'],
     });
+    await setGroupClaims(id, ['sales.deals.list']);
 
     // Start bob with ONLY the group-provided namespace via one group; add the
     // second group that mixes a claim in a namespace it does not grant.
@@ -497,20 +504,19 @@ describe('AD groups (e2e)', () => {
     // The admin attaches the sales namespace + claim to the AD group.
     const patch = await admin('patch', `/api/ad-groups/${id}`, {
       namespaces: [SALES_CLIENT.namespace],
-      claimKeys: ['sales.deals.list'],
     });
+    await setGroupClaims(id, ['sales.deals.list']);
     expect(patch.status).toBe(200);
 
-    // Materialized immediately for the observed member — no login/sync needed.
+    // Namespace membership is materialized; the group claim remains in its
+    // source table and is visible to the effective-source view immediately.
     const ns = await prisma.userNamespace.findUnique({
       where: { userId_service: { userId: alice.id, service: SALES_CLIENT.namespace } },
     });
     expect(ns?.assignedBy).toBe('group-rule');
-    expect(
-      (await prisma.grant.findMany({ where: { userId: alice.id, claimKey: 'sales.deals.list' } })).some(
-        (g) => g.grantedBy === 'group-rule',
-      ),
-    ).toBe(true);
+    expect(await prisma.grant.count({ where: { userId: alice.id, grantedBy: 'group-rule' } })).toBe(0);
+    const effective = await admin('get', `/api/users/${alice.id}/claims/effective`);
+    expect((effective.body.grants as Array<{ sourceType: string }>).some((g) => g.sourceType === 'group-claim')).toBe(true);
 
     // And the group-only member is listed by the trusted client's user list.
     await prisma.oidcClient.update({ where: { clientId: HR_CLIENT.clientId }, data: { trusted: false } });
@@ -522,7 +528,7 @@ describe('AD groups (e2e)', () => {
     const names = (users.body.items as Array<{ username: string }>).map((u) => u.username);
     expect(names).toContain(ACCOUNT.username);
 
-    // Disabling the group removes the materialized row immediately too.
+    // Disabling the group removes its dynamic contribution immediately too.
     await admin('patch', `/api/ad-groups/${id}`, { status: 'disabled' });
     expect(
       await prisma.userNamespace.findUnique({ where: { userId_service: { userId: alice.id, service: 'sales' } } }),
@@ -534,10 +540,8 @@ describe('AD groups (e2e)', () => {
     // Configure Inventory-Admins to grant the sales namespace + claim for alice.
     const created = await admin('post', '/api/ad-groups', { groupName: 'Inventory-Admins' });
     const id = created.body.id as string;
-    await admin('patch', `/api/ad-groups/${id}`, {
-      namespaces: ['sales'],
-      claimKeys: ['sales.deals.list'],
-    });
+    await admin('patch', `/api/ad-groups/${id}`, { namespaces: ['sales'] });
+    await setGroupClaims(id, ['sales.deals.list']);
 
     // Re-join Inventory-Admins for alice; the sales namespace was admin-ensured above.
     groupsByUser[ACCOUNT.username] = [GROUP_DN];
@@ -567,7 +571,7 @@ describe('AD groups (e2e)', () => {
     expect(res2.status).toBe(200);
     expect(res2.accessToken).toBeTruthy();
     const grants = await prisma.grant.findMany({ where: { userId: alice.id } });
-    expect(grants.some((g) => g.claimKey === 'sales.deals.list' && g.grantedBy === 'group-rule')).toBe(false);
+    expect(grants.some((g) => g.claimKey === 'sales.deals.list')).toBe(false);
     expect(claimsOf(res2.accessToken)).not.toContain('sales.deals.list');
   });
 
@@ -577,8 +581,8 @@ describe('AD groups (e2e)', () => {
     await admin('patch', `/api/ad-groups/${id}`, {
       status: 'active',
       namespaces: ['sales'],
-      claimKeys: ['sales.deals.list'],
     });
+    await setGroupClaims(id, ['sales.deals.list']);
 
     const entry = (u: { sid: string; username: string }, groups: string[]): AdDirectoryUser => ({
       externalId: u.sid,
@@ -602,7 +606,7 @@ describe('AD groups (e2e)', () => {
       where: { source_externalId: { source: 'ad', externalId: ACCOUNT2.sid } },
     });
     expect((await prisma.userAdGroup.findMany({ where: { userId: alice.id } })).some((g) => g.groupKey === 'inventory-admins')).toBe(true);
-    expect(await prisma.grant.count({ where: { userId: alice.id, claimKey: 'sales.deals.list' } })).toBe(1);
+    expect(await prisma.grant.count({ where: { userId: alice.id, claimKey: 'sales.deals.list' } })).toBe(0);
 
     // Now move the membership: alice out, bob in. The sync must both record
     // the change and re-apply rules without waiting for a login.
@@ -611,8 +615,9 @@ describe('AD groups (e2e)', () => {
     expect(sync2.status).toBe(201);
     expect(sync2.body.groupsUpdated).toBeGreaterThanOrEqual(2);
 
-    expect(await prisma.grant.count({ where: { userId: alice.id, claimKey: 'sales.deals.list', grantedBy: 'group-rule' } })).toBe(0);
-    expect(await prisma.grant.count({ where: { userId: bob.id, claimKey: 'sales.deals.list', grantedBy: 'group-rule' } })).toBe(1);
+    expect(await prisma.grant.count({ where: { userId: alice.id, claimKey: 'sales.deals.list' } })).toBe(0);
+    expect(await prisma.grant.count({ where: { userId: bob.id, claimKey: 'sales.deals.list' } })).toBe(0);
+    expect(await prisma.userRole.count({ where: { assignedBy: 'group-rule', userId: { in: [alice.id, bob.id] } } })).toBe(0);
     expect((await prisma.userAdGroup.findMany({ where: { userId: bob.id } })).some((g) => g.groupKey === 'inventory-admins')).toBe(true);
   });
 

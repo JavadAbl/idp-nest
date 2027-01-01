@@ -193,7 +193,7 @@ export interface ScopeView {
 export interface RoleView {
   id: string;
   name: string;
-  /** Derived from the claim set's shared first segment (never stored). */
+  /** Namespace owner stored independently of the claim pattern. */
   namespace: string;
   description: string | null;
   claims: string[];
@@ -319,15 +319,13 @@ export interface AdSyncSummary {
   durationMs: number;
 }
 
-export interface BulkGrantResult {
-  granted: number;
-  skipped: Array<{ userId: string; reason: string }>;
-}
-
 /** Effective-permissions view: a grant with provenance + catalog status. */
 export interface EffectiveGrant {
   claimKey: string;
   grantedBy: string;
+  sourceType: 'direct' | 'role' | 'group-claim' | 'group-role';
+  sourceId: string;
+  sourceName: string;
   reason: string | null;
   createdAt: string;
   /**
@@ -342,6 +340,8 @@ export interface EffectiveGrant {
 
 export interface EffectiveClaimsView {
   user: { id: string; username: string; source: string; status: string } | null;
+  /** Normalized direct grants across namespaces, independent of other sources. */
+  directClaims: string[];
   grants: EffectiveGrant[];
   /**
    * User-wide canonical reduced union of all held grants (complete
@@ -506,16 +506,13 @@ export const api = {
     request<ScopeView>('PATCH', `/Scopes/${id}`, payload),
   deleteScope: (id: string) => request<void>('DELETE', `/Scopes/${id}`),
 
-  // user claims grant (idp.admin.claims) — body is { claimKey, reason }
-  grantClaim: (userId: string, claimKey: string, reason = 'admin console') =>
-    request<void>('POST', `/users/${userId}/claims`, { claimKey, reason }),
+  // Replace one namespace's complete direct grant pattern.
+  setDirectClaims: (userId: string, namespace: string, claimKeys: string[], expectedClaims: string[], reason = 'admin console direct grants') =>
+    request<{ namespace: string; claims: string[]; added: string[]; removed: string[]; kept: string[] }>(
+      'PUT', `/users/${userId}/claims/direct/${encodeURIComponent(namespace)}`, { claimKeys, expectedClaims, reason },
+    ),
   effectiveClaims: (userId: string) =>
     request<EffectiveClaimsView>('GET', `/users/${userId}/claims/effective`),
-  revokeClaim: (userId: string, claimKey: string) =>
-    request<void>('DELETE', `/users/${userId}/claims/${encodeURIComponent(claimKey)}`),
-  /** Grant one claim (usually service or service.controller) to many users. */
-  bulkGrantClaim: (userIds: string[], claimKey: string, reason = 'admin console bulk grant') =>
-    request<BulkGrantResult>('POST', '/users/bulk-claims', { userIds, claimKey, reason }),
 
   // roles (idp.admin.claims) — named reusable claim collections bound to
   // a single namespace, assigned to many users instead of per-user grants
@@ -523,8 +520,10 @@ export const api = {
   roles: () => requestAll<RoleView>('/roles'),
   createRole: (payload: { name: string; claimKeys: string[]; description?: string }) =>
     request<RoleView>('POST', '/roles', payload),
-  updateRole: (id: string, payload: { name?: string; description?: string | null; claimKeys?: string[] }) =>
+  updateRole: (id: string, payload: { name?: string; description?: string | null }) =>
     request<RoleView>('PATCH', `/roles/${id}`, payload),
+  setRoleClaims: (id: string, claimKeys: string[], expectedClaims: string[]) =>
+    request<RoleView>('PUT', `/roles/${id}/claims`, { claimKeys, expectedClaims }),
   deleteRole: (id: string) => request<void>('DELETE', `/roles/${id}`),
   /** Assign one role to many users; per-user failures reported, not thrown. */
   assignRole: (id: string, userIds: string[], reason = 'admin console') =>
@@ -563,8 +562,10 @@ export const api = {
   createLocalGroup: (groupName: string) => request<AdGroupView>('POST', '/ad-groups/local', { groupName }),
   updateAdGroup: (
     id: string,
-    patch: { status?: 'active' | 'disabled'; namespaces?: string[]; roleIds?: string[]; claimKeys?: string[] },
+    patch: { status?: 'active' | 'disabled'; namespaces?: string[]; roleIds?: string[] },
   ) => request<AdGroupView>('PATCH', `/ad-groups/${encodeURIComponent(id)}`, patch),
+  setAdGroupClaims: (id: string, claimKeys: string[], expectedClaims: string[]) =>
+    request<AdGroupView>('PUT', `/ad-groups/${encodeURIComponent(id)}/claims`, { claimKeys, expectedClaims }),
   deleteAdGroup: (id: string) => request<void>('DELETE', `/ad-groups/${encodeURIComponent(id)}`),
   adGroupMembers: (id: string) =>
     request<AdGroupMembersView>('GET', `/ad-groups/${encodeURIComponent(id)}/members`),

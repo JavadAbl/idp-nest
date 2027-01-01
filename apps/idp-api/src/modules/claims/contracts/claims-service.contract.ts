@@ -18,24 +18,21 @@ export abstract class ClaimsServiceContract {
    * Exposed for the OIDC layer (advertising a resource server's scopes). */
   abstract allowedNamespacesFor(namespace: string, clientId: string, requestedScopes: string[]): Promise<Set<string>>;
 
-  /** All raw grants of a user (admin effective-permissions view). */
+  /** Direct user grants only. Roles and group rules have separate owners. */
   abstract claimsListForUser(userId: string): Promise<string[]>;
 
-  /** Grant / revoke (admin). Validates against the catalog tree. */
-  abstract claimGrant(userId: string, claimKey: string, grantedBy: string, reason?: string): Promise<void>;
-  abstract claimRevoke(userId: string, claimKey: string): Promise<void>;
+  /** All raw claim contributions with their independent source identities. */
+  abstract claimsGetSourcesForUser(userId: string): Promise<ClaimSourceContribution[]>;
 
-  /**
-   * Grant one claim to many users at once (admin bulk action, e.g. after a
-   * directory import). The key is validated once; per-user failures are
-   * returned in `skipped` instead of aborting the batch.
-   */
-  abstract claimsBulkGrant(
-    userIds: string[],
-    claimKey: string,
+  /** Replace one namespace's complete direct-grant pattern atomically. */
+  abstract claimsSetDirectForUser(
+    userId: string,
+    namespace: string,
+    claimKeys: unknown,
     grantedBy: string,
+    expectedClaims?: unknown,
     reason?: string,
-  ): Promise<{ granted: number; skipped: Array<{ userId: string; reason: string }> }>;
+  ): Promise<ClaimPatternReplaceResult>;
 
   /** Full catalog tree for the admin UI (approved entries, with provenance). */
   abstract claimCatalogGetTree(): Promise<
@@ -106,6 +103,25 @@ export abstract class ClaimsServiceContract {
     clientId: string,
     namespace: string,
     userId: string,
-    claimKeys: string[],
-  ): Promise<{ added: string[]; removed: string[]; kept: string[] }>;
+    claimKeys: unknown,
+    expectedClaims?: unknown,
+  ): Promise<ClaimPatternReplaceResult>;
+}
+
+export interface ClaimSourceContribution {
+  claimKey: string;
+  sourceType: 'direct' | 'role' | 'group-claim' | 'group-role';
+  sourceId: string;
+  sourceName: string;
+  grantedBy: string;
+  reason: string | null;
+  createdAt: Date;
+}
+
+export interface ClaimPatternReplaceResult {
+  namespace: string;
+  claims: string[];
+  added: string[];
+  removed: string[];
+  kept: string[];
 }

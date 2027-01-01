@@ -415,10 +415,10 @@ describe('IdP (e2e)', () => {
     expect(JSON.stringify(tree.body)).toContain('batches');
 
     const grantOk = await request(app.getHttpServer())
-      .post(`/api/users/${adminId}/claims`)
+      .put(`/api/users/${adminId}/claims/direct/${SYNC_NS}`)
       .set('authorization', `Bearer ${adminToken}`)
-      .send({ claimKey: `${SYNC_NS}.batches.merge`, reason: 'e2e: declared claim is grantable' });
-    expect(grantOk.status).toBe(204);
+      .send({ claimKeys: [`${SYNC_NS}.batches.merge`], reason: 'e2e: declared claim is grantable' });
+    expect(grantOk.status).toBe(200);
 
     // Retire: hidden from tree, grantable no more (existing rows kept for audit).
     const retire = await request(app.getHttpServer())
@@ -430,9 +430,9 @@ describe('IdP (e2e)', () => {
       .set('authorization', `Bearer ${adminToken}`);
     expect(JSON.stringify(treeFinal.body)).not.toContain('batches');
     const grantAfterRetire = await request(app.getHttpServer())
-      .post(`/api/users/${adminId}/claims`)
+      .put(`/api/users/${adminId}/claims/direct/${SYNC_NS}`)
       .set('authorization', `Bearer ${adminToken}`)
-      .send({ claimKey: `${SYNC_NS}.batches.merge` });
+      .send({ claimKeys: [`${SYNC_NS}.batches.merge`] });
     expect(grantAfterRetire.status).toBe(400);
     expect(String(grantAfterRetire.body.message)).toContain('retired');
 

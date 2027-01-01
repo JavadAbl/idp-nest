@@ -33,11 +33,9 @@ export function UsersPage() {
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [selected, setSelected] = useState<AdminUser | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // keys staged for grant/revoke in the modal — picked in the catalog tree.
-  // grantKeys = the user's current DIRECT grants (editable); coveredKeys =
-  // everything they hold via roles/AD-group rules (locked rows in the tree).
+  // Complete direct pattern staged in the tree. Role and group contributions
+  // are displayed alongside it and never lock direct-source edits.
   const [grantKeys, setGrantKeys] = useState<string[]>([]);
-  const [coveredKeys, setCoveredKeys] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [effective, setEffective] = useState<EffectiveClaimsView | null>(null);
   // Namespace memberships (docs/06): what the selected user currently holds.
@@ -211,69 +209,46 @@ export function UsersPage() {
   async function openUser(id: string) {
     setSelected(await api.user(id));
     setGrantKeys([]);
-    setCoveredKeys([]);
     setEffective(null);
-    // the modal opens showing the CURRENT grant status in the tree:
-    // direct admin grants arrive as editable checked keys, role/AD-group
-    // ones as locked-on rows (they are managed where they were defined).
     api
       .effectiveClaims(id)
       .then((eff) => {
         setEffective(eff);
-        const direct = eff.grants.filter((g) => g.provenance === 'admin').map((g) => g.claimKey);
-        const other = eff.grants.filter((g) => g.provenance !== 'admin').map((g) => g.claimKey);
-        setGrantKeys(direct);
-        setCoveredKeys([...new Set(other)]);
+        setGrantKeys(eff.directClaims);
       })
       .catch(() => setEffective(null));
   }
 
-  /** Re-derive grantKeys/coveredKeys from a fresh effective view (shared by
-   *  grant + revoke so the tree always reflects the server). */
+  /** Re-derive the direct pattern from a fresh source view. */
   function seedFromEffective(eff: EffectiveClaimsView | null) {
     if (eff) {
       setEffective(eff);
-      setGrantKeys(eff.grants.filter((g) => g.provenance === 'admin').map((g) => g.claimKey));
-      setCoveredKeys([...new Set(eff.grants.filter((g) => g.provenance !== 'admin').map((g) => g.claimKey))]);
+      setGrantKeys(eff.directClaims);
     }
   }
 
-  /** Grants every staged key; the IdP re-checks each against the catalog.
-   *  The toast lists what was actually granted — a key the user already
-   *  held (skip) is not reported as newly granted. */
+  /** Replace each changed namespace's complete direct pattern. */
   async function grant() {
-    if (!selected || grantKeys.length === 0) return;
+    if (!selected || !effective) return;
+    const baseline = effective.directClaims;
+    const same = (a: string[], b: string[]) =>
+      JSON.stringify([...new Set(a)].sort()) === JSON.stringify([...new Set(b)].sort());
+    if (same(baseline, grantKeys)) return;
     setBusy(true);
     try {
-      const grantedNow: string[] = [];
-      for (const key of grantKeys) {
-        await api.grantClaim(selected.id, key);
-        grantedNow.push(key);
+      const namespaces = [...new Set([...baseline, ...grantKeys].map((key) => key.split('.')[0]!))].sort();
+      const changed: string[] = [];
+      for (const namespace of namespaces) {
+        const expectedClaims = baseline.filter((key) => key.split('.')[0] === namespace);
+        const claimKeys = grantKeys.filter((key) => key.split('.')[0] === namespace);
+        if (same(expectedClaims, claimKeys)) continue;
+        await api.setDirectClaims(selected.id, namespace, claimKeys, expectedClaims);
+        changed.push(namespace);
       }
-      toast(`granted ${grantedNow.join(', ')}`, 'ok');
-      setGrantKeys([]);
+      toast(`direct grants updated for ${changed.join(', ')}`, 'ok');
       const eff = await api.effectiveClaims(selected.id).catch(() => null);
       seedFromEffective(eff);
       await load();
-    } catch (err) {
-      toast((err as Error).message, 'error');
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function revoke(key: string) {
-    if (!selected) return;
-    setBusy(true);
-    try {
-      await api.revokeClaim(selected.id, key);
-      toast(`revoked ${key}`, 'ok');
-      const eff = await api.effectiveClaims(selected.id).catch(() => null);
-      if (eff) {
-        seedFromEffective(eff);
-      } else {
-        setGrantKeys((keys) => keys.filter((k) => k !== key));
-      }
     } catch (err) {
       toast((err as Error).message, 'error');
     } finally {
@@ -674,7 +649,7 @@ export function UsersPage() {
           user={selected}
           effective={effective}
           grantKeys={grantKeys}
-          coveredKeys={coveredKeys}
+          directDirty={effective !== null && JSON.stringify([...effective.directClaims].sort()) !== JSON.stringify([...grantKeys].sort())}
           nsView={nsView}
           nsDraft={nsDraft}
           nsOptions={nsOptions}
@@ -689,7 +664,6 @@ export function UsersPage() {
           onClose={() => setSelected(null)}
           onGrantKeysChange={setGrantKeys}
           onGrant={() => void grant()}
-          onRevoke={(k) => void revoke(k)}
           onNsDraftChange={setNsDraft}
           onNsSave={saveNamespaces}
           onNsStatusChange={setNamespaceStatus}

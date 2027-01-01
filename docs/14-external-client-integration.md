@@ -653,9 +653,12 @@ namespaces. A non-member user id on any per-user read returns `401` (no
 existence oracle).
 
 `GET /api/svc/me/users/:userId/claims` returns
-`{ userId, username, displayName, status, namespaceStatus, claims: [{ claimKey, grantedBy,
-reason, createdAt }] }` — your namespace only. Role-sourced keys carry
-`grantedBy: "role:<name>"`.
+`{ userId, username, displayName, status, namespaceStatus, directClaims,
+claims: [{ claimKey, sourceType, sourceId, sourceName, grantedBy, reason,
+createdAt }] }` — your namespace only. `directClaims` is the normalized
+direct-user pattern that can be round-tripped to the write endpoint.
+`claims` preserves each matching direct, role, group-claim, and group-role
+contribution, including duplicates, so overlapping access remains visible.
 
 `GET /api/svc/me/roles` returns
 `[{ id, name, namespace, description, claims: string[], userCount, createdAt, updatedAt }]`.
@@ -670,7 +673,8 @@ ids are `404` (they do not exist for this client).
 | Method | Path | Body / effect |
 | --- | --- | --- |
 | `POST` | `/api/svc/me/roles` | `{ name, claimKeys: string[], description? }` — every key must be your namespace + approved catalog. The stored name is namespaced as `<serviceNamespace>_<name>` (idempotent). `201` |
-| `PATCH` | `/api/svc/me/roles/:roleId` | `{ name?, description? \| null, claimKeys? }` — replace; cannot leave your namespace. A renamed role is namespaced the same way. |
+| `PATCH` | `/api/svc/me/roles/:roleId` | `{ name?, description? \| null }` — edit metadata. A renamed role is namespaced the same way. |
+| `PUT` | `/api/svc/me/roles/:roleId/claims` | `{ claimKeys: string[], expectedClaims?: string[] }` — replace the complete role pattern; an empty list clears it while retaining the role namespace and assignments. |
 | `DELETE` | `/api/svc/me/roles/:roleId` | Delete; holders lose its keys (assignments cascade). `204` |
 | `POST` | `/api/svc/me/roles/:roleId/assign` | `{ userIds: string[], reason? }` → `{ assigned, assignedIds, skipped: [{ userId, reason }] }` |
 | `DELETE` | `/api/svc/me/roles/:roleId/assign/:userId` | Unassign one related user. `204` |
@@ -681,14 +685,20 @@ to this service"`), so the response cannot be used to probe outside your
 namespace. Provenance is recorded as `svc:<clientId>` on role claim rows
 (`addedBy`) and assignments (`assignedBy`).
 
-### 3.3 Trusted writes: claims
+### 3.3 Trusted writes: direct claims
 
-`POST /api/svc/me/users/:userId/claims`, body `{ "claims": string[] }`.
+`PUT /api/svc/me/users/:userId/claims`, body
+`{ "claims": string[], "expectedClaims"?: string[] }`.
 
-Semantics are **replace-exact**: the array becomes the user's complete direct
-grant set **within your namespace**; direct grants in other namespaces and
-all role-sourced keys are untouched. Response:
-`{ userId, added, removed, kept }`, provenance `svc:<clientId>`.
+Semantics are **replace-exact** for the user's direct source in your
+namespace. Direct grants in other namespaces and all role/group-sourced
+claims remain untouched. The server validates all submitted keys and removes
+descendants covered by an explicit ancestor before saving. A submitted
+`["inventory", "inventory.orders", "inventory.orders.read"]` is stored as
+`["inventory"]`; complete leaf sets remain leaves for token-time reduction.
+Response: `{ userId, namespace, claims, added, removed, kept }`, provenance
+`svc:<clientId>`. `expectedClaims` is an optional normalized baseline; a
+stale baseline returns `409`.
 
 Guardrails: own-namespace keys only, approved catalog leaves only, the target
 must hold the namespace membership and be `active` (otherwise `404`/`400`).

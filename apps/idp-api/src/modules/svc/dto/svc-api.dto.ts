@@ -25,6 +25,9 @@ export class CatalogEntryDto {
 export class UserClaimDto {
   @ApiProperty() claimKey!: string;
   @ApiProperty() grantedBy!: string;
+  @ApiProperty({ enum: ['direct', 'role', 'group-claim', 'group-role'] }) sourceType!: string;
+  @ApiProperty() sourceId!: string;
+  @ApiProperty() sourceName!: string;
   @ApiProperty({ nullable: true }) reason!: string | null;
   @ApiProperty() createdAt!: Date;
 }
@@ -36,6 +39,7 @@ export class UserClaimsResponseDto {
   @ApiProperty() status!: string;
   @ApiProperty({ nullable: true }) namespaceStatus!: string | null;
   @ApiProperty({ type: [UserClaimDto] }) claims!: UserClaimDto[];
+  @ApiProperty({ type: [String], description: 'Normalized direct grant pattern for this namespace' }) directClaims!: string[];
 }
 
 export class AssignRoleRequestDto {
@@ -134,11 +138,18 @@ export class SetUserClaimsRequestDto {
   @Allow()
   @ApiProperty({ type: [String], example: ['acme.orders.read'] })
   claims!: string[];
+  @Allow()
+  @ApiPropertyOptional({ type: [String], description: 'Current normalized pattern; rejects stale writes with 409' })
+  expectedClaims?: string[];
 }
 
 export class SetUserClaimsResponseDto {
   @ApiProperty()
   userId!: string;
+  @ApiProperty()
+  namespace!: string;
+  @ApiProperty({ type: [String] })
+  claims!: string[];
   @ApiProperty({ type: [String] })
   added!: string[];
   @ApiProperty({ type: [String] })
@@ -166,9 +177,15 @@ export class UpdateRoleRequestDto {
   @Allow()
   @ApiPropertyOptional({ nullable: true })
   description?: string | null;
+}
+
+export class SetRoleClaimsRequestDto {
   @Allow()
-  @ApiPropertyOptional({ type: [String] })
-  claimKeys?: string[];
+  @ApiProperty({ type: [String], example: ['acme.orders.read'] })
+  claimKeys!: string[];
+  @Allow()
+  @ApiPropertyOptional({ type: [String], description: 'Current normalized pattern; rejects stale writes with 409' })
+  expectedClaims?: string[];
 }
 
 export class RoleResponseDto {

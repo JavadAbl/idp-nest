@@ -47,7 +47,7 @@ import {
  * Each panel is proper card UI, not a loose list: fact cards + a separated
  * danger zone (Overview), a toggle grid that tracks pending changes
  * (Namespaces), role rows that state their own eligibility (Roles), a
- * staged-grants panel with revocable chips (Grants), and a summary-badged
+ * staged direct-grants pattern (Grants), and a summary-badged
  * permissions table (Effective).
  *
  * All state and API handlers stay in UsersPage; this is presentation.
@@ -89,7 +89,7 @@ export function UserDetailModal({
   user,
   effective,
   grantKeys,
-  coveredKeys,
+  directDirty,
   nsView,
   nsDraft,
   nsOptions,
@@ -104,7 +104,6 @@ export function UserDetailModal({
   onClose,
   onGrantKeysChange,
   onGrant,
-  onRevoke,
   onNsDraftChange,
   onNsSave,
   onNsStatusChange,
@@ -116,9 +115,9 @@ export function UserDetailModal({
 }: {
   user: AdminUser;
   effective: EffectiveClaimsView | null;
-  /** staged direct grants (editable) + covered keys (locked rows) */
+  /** staged direct grant pattern; role and group sources remain independent */
   grantKeys: string[];
-  coveredKeys: string[];
+  directDirty: boolean;
   nsView: UserNamespacesView | null;
   nsDraft: string[];
   nsOptions: string[];
@@ -139,7 +138,6 @@ export function UserDetailModal({
   onClose: () => void;
   onGrantKeysChange: (next: string[]) => void;
   onGrant: () => void;
-  onRevoke: (key: string) => void;
   onNsDraftChange: (next: string[]) => void;
   onNsSave: () => void;
   onNsStatusChange: (service: string, status: 'active' | 'disabled') => void;
@@ -158,6 +156,7 @@ export function UserDetailModal({
   const [tab, setTab] = useState('overview');
   const isLocal = user.source === 'local';
   const grants = effective?.grants ?? [];
+  const otherSourceGrants = grants.filter((grant) => grant.sourceType !== 'direct');
 
   // Namespaces: the draft vs saved delta, to badge what Save would change.
   const nsDirty = nsView !== null && !sameSet(nsDraft, nsView.namespaces);
@@ -557,38 +556,65 @@ export function UserDetailModal({
             content: (
               <div className="flex flex-col gap-3">
                 <ClaimTreePicker
-                  label="Grant / revoke claims"
-                  help="the tree opens showing current grants — checked rows are held (locked rows come from roles/AD rules); pick more or uncheck to refine"
+                  label="Direct grant pattern"
+                  help="edit only direct grants here. Role and group contributions stay active until changed at their source."
                   selected={grantKeys}
                   onChange={onGrantKeysChange}
-                  covered={coveredKeys}
-                  coveredNote="from role/AD rule"
                 />
-                <div className="flex flex-wrap gap-2">
+                <Paper variant="outlined" sx={{ overflow: 'hidden' }}>
+                  <div className="flex items-center gap-2 border-b border-base-300 px-3 py-2">
+                    <h4 className="font-semibold">Role and group contributions</h4>
+                    <Chip size="small" label={otherSourceGrants.length} />
+                  </div>
+                  {effective === null ? (
+                    <div className="flex justify-center py-4" aria-label="loading source contributions">
+                      <CircularProgress size={18} />
+                    </div>
+                  ) : otherSourceGrants.length === 0 ? (
+                    <p className="hint px-3 py-3">no role or group claim contributions</p>
+                  ) : (
+                    <TableContainer sx={{ maxHeight: 220 }}>
+                      <Table size="small" stickyHeader>
+                        <TableHead>
+                          <TableRow>
+                            <TableCell>Claim</TableCell>
+                            <TableCell>Source type</TableCell>
+                            <TableCell>Source</TableCell>
+                          </TableRow>
+                        </TableHead>
+                        <TableBody>
+                          {otherSourceGrants.map((grant) => (
+                            <TableRow key={`${grant.sourceType}:${grant.sourceId}:${grant.claimKey}`}>
+                              <TableCell><code className="kbd kbd-sm">{grant.claimKey}</code></TableCell>
+                              <TableCell>
+                                {grant.sourceType === 'role'
+                                  ? 'Role'
+                                  : grant.sourceType === 'group-role'
+                                    ? 'Group role'
+                                    : 'Group claim'}
+                              </TableCell>
+                              <TableCell>{grant.sourceName}</TableCell>
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
+                    </TableContainer>
+                  )}
+                </Paper>
+                <div className="flex flex-wrap items-center gap-2">
                   <Button
                     variant="contained"
                     size="small"
-                    disabled={busy || grantKeys.length === 0}
+                    disabled={busy || !directDirty}
                     onClick={onGrant}
                   >
-                    Grant {grantKeys.length > 1 ? `${grantKeys.length} keys` : 'key'}
+                    Save direct grants
                   </Button>
-                  {grantKeys.map((k) => (
-                    <Button
-                      key={k}
-                      variant="outlined"
-                      color="error"
-                      size="small"
-                      disabled={busy}
-                      onClick={() => onRevoke(k)}
-                    >
-                      Revoke {k}
-                    </Button>
-                  ))}
+                  {directDirty && <Chip size="small" color="warning" label="unsaved direct pattern" />}
                 </div>
                 <p className="hint">
-                  a service/controller pick checks all its children — unchecking one child splits the parent
-                  into the rest; the IdP re-checks every key server-side
+                  saving replaces the complete direct pattern per namespace. Matching role or group claims
+                  remain effective and are shown in the source list.
                 </p>
               </div>
             ),
@@ -655,7 +681,7 @@ export function UserDetailModal({
                         </TableHead>
                         <TableBody>
                           {grants.map((g) => (
-                            <TableRow key={g.claimKey}>
+                            <TableRow key={`${g.sourceType}:${g.sourceId}:${g.claimKey}`}>
                               <TableCell>
                                 <code className="kbd kbd-sm">{g.claimKey}</code>
                                 {g.claimKey.split('.').length < 3 && (
@@ -675,16 +701,18 @@ export function UserDetailModal({
                                         g.provenance === 'broker'
                                           ? `${g.grantedBy} — recorded before the console-only grant policy; services can no longer grant claims`
                                           : g.provenance === 'role'
-                                            ? `${g.grantedBy} — a curated collection assigned on the Roles page; the role is the source, not a per-user grant`
-                                            : undefined
+                                            ? `${g.sourceName} — role source`
+                                            : g.sourceType === 'group-claim' || g.sourceType === 'group-role'
+                                              ? `${g.sourceName} — group source`
+                                              : `${g.grantedBy} — direct user grant`
                                       }
                                     >
-                                      {g.provenance === 'group-rule'
-                                        ? 'AD group'
+                                      {g.sourceType === 'group-claim' || g.sourceType === 'group-role'
+                                        ? g.sourceName
                                         : g.provenance === 'broker'
                                           ? 'service (legacy)'
                                           : g.provenance === 'role'
-                                            ? g.grantedBy.replace('role:', '')
+                                            ? g.sourceName
                                             : 'admin'}
                                     </span>
                                   }

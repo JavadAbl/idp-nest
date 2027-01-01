@@ -1,7 +1,7 @@
 /**
  * Claims reduction e2e (docs/04): a token carries the MINIMAL equivalent
  * claim set for the user's effective grants. When the effective union (direct
- * grants ∪ role keys ∪ group-rule grants) covers every approved action of a
+ * direct grants ∪ role claims ∪ group claims ∪ group role claims) covers every approved action of a
  * controller, the token carries `service.controller`; when it covers every
  * approved controller of a service, the token carries `service`. Incomplete
  * coverage stays as individual keys — never invent coverage.
@@ -11,7 +11,7 @@
  * 2. partial coverage (all but one action) stays individual
  * 3. role-sourced full coverage collapses
  * 4. cross-source union (direct + role) completing a controller collapses
- * 5. local-group-rule grants collapse
+ * 5. local-group claim patterns collapse without copying into Grant rows
  * 6. trusted-client /svc replace-exact write collapses
  * 7. a wildcard claim covers actions deployed AFTER the collapse (hasClaim)
  *
@@ -134,10 +134,13 @@ describe('Claims reduction at mint (e2e)', () => {
   const claimsOf = (jwt?: string) =>
     ((decodeJwt(jwt!) as { claims?: string[] }).claims ?? []).slice().sort();
 
-  const admin = (method: 'get' | 'post' | 'patch' | 'delete', path: string, body?: unknown) =>
+  const admin = (method: 'get' | 'post' | 'patch' | 'put' | 'delete', path: string, body?: unknown) =>
     body !== undefined
       ? request(app.getHttpServer())[method](path).set('authorization', `Bearer ${adminToken}`).send(body)
       : request(app.getHttpServer())[method](path).set('authorization', `Bearer ${adminToken}`);
+
+  const setDirect = (claimKeys: string[]) =>
+    admin('put', `/api/users/${userId}/claims/direct/${NAMESPACE}`, { claimKeys }).expect(200);
 
   async function clearGrants() {
     await prisma.grant.deleteMany({ where: { userId } });
@@ -228,26 +231,32 @@ describe('Claims reduction at mint (e2e)', () => {
 
   it('direct grants: all actions of a controller collapse to the controller claim', async () => {
     await clearGrants();
-    for (const key of DEMO_ALL) {
-      await admin('post', `/api/users/${userId}/claims`, { claimKey: key }).expect(204);
-    }
+    await setDirect(DEMO_ALL);
     expect(claimsOf(await login())).toEqual([`${NAMESPACE}.demo`]);
   });
 
   it('direct grants: all controllers of a service collapse to the service claim', async () => {
     await clearGrants();
-    for (const key of [...DEMO_ALL, ...BILLING_ALL]) {
-      await admin('post', `/api/users/${userId}/claims`, { claimKey: key }).expect(204);
-    }
+    await setDirect([...DEMO_ALL, ...BILLING_ALL]);
     expect(claimsOf(await login())).toEqual([NAMESPACE]);
   });
 
   it('partial coverage (all but one action) stays individual', async () => {
     await clearGrants();
-    for (const key of DEMO_ALL.slice(0, 3)) {
-      await admin('post', `/api/users/${userId}/claims`, { claimKey: key }).expect(204);
-    }
+    await setDirect(DEMO_ALL.slice(0, 3));
     expect(claimsOf(await login())).toEqual(DEMO_ALL.slice(0, 3).sort());
+  });
+
+  it('normalizes ancestor redundancy within one source and keeps complete leaf sets', async () => {
+    await clearGrants();
+    const replaced = await admin('put', `/api/users/${userId}/claims/direct/${NAMESPACE}`, {
+      claimKeys: [`${NAMESPACE}.demo`, `${NAMESPACE}.demo.create`],
+    }).expect(200);
+    expect(replaced.body.claims).toEqual([`${NAMESPACE}.demo`]);
+    expect(await prisma.grant.count({ where: { userId, claimKey: `${NAMESPACE}.demo.create` } })).toBe(0);
+
+    await setDirect(DEMO_ALL);
+    expect(await prisma.grant.count({ where: { userId } })).toBe(DEMO_ALL.length);
   });
 
   it('role-sourced full coverage collapses', async () => {
@@ -269,9 +278,7 @@ describe('Claims reduction at mint (e2e)', () => {
     });
     expect(role.status).toBe(201);
     await admin('post', `/api/roles/${role.body.id}/assign`, { userIds: [userId] }).expect(200);
-    for (const key of DEMO_ALL.slice(2)) {
-      await admin('post', `/api/users/${userId}/claims`, { claimKey: key }).expect(204);
-    }
+    await setDirect(DEMO_ALL.slice(2));
     expect(claimsOf(await login())).toEqual([`${NAMESPACE}.demo`]);
   });
 
@@ -280,18 +287,19 @@ describe('Claims reduction at mint (e2e)', () => {
     const created = await admin('post', '/api/ad-groups/local', { groupName: 'collapse-e2e-group' });
     expect(created.status).toBe(201);
     const groupId = created.body.id as string;
-    await admin('patch', `/api/ad-groups/${groupId}`, {
-      namespaces: [NAMESPACE],
-      claimKeys: DEMO_ALL,
-    }).expect(200);
+    await admin('patch', `/api/ad-groups/${groupId}`, { namespaces: [NAMESPACE] }).expect(200);
+    await admin('put', `/api/ad-groups/${groupId}/claims`, { claimKeys: DEMO_ALL }).expect(200);
     await admin('post', `/api/ad-groups/${groupId}/members`, { userId }).expect(201);
     expect(claimsOf(await login())).toEqual([`${NAMESPACE}.demo`]);
+    expect(await prisma.grant.count({ where: { userId, grantedBy: 'group-rule' } })).toBe(0);
+    const effective = await admin('get', `/api/users/${userId}/claims/effective`).expect(200);
+    expect((effective.body.grants as Array<{ sourceType: string }>).some((grant) => grant.sourceType === 'group-claim')).toBe(true);
   });
 
   it('trusted-client replace-exact write collapses', async () => {
     await clearGrants();
     const res = await request(app.getHttpServer())
-      .post(`/api/svc/me/users/${userId}/claims`)
+      .put(`/api/svc/me/users/${userId}/claims`)
       .set('authorization', `Basic ${BASIC}`)
       .send({ claims: [...DEMO_ALL, ...BILLING_ALL] })
       .expect(200);
@@ -301,9 +309,7 @@ describe('Claims reduction at mint (e2e)', () => {
 
   it('effective view exposes the user-wide reducedClaims + synthesized wildcards', async () => {
     await clearGrants();
-    for (const key of DEMO_ALL) {
-      await admin('post', `/api/users/${userId}/claims`, { claimKey: key }).expect(204);
-    }
+    await setDirect(DEMO_ALL);
     const view = await admin('get', `/api/users/${userId}/claims/effective`).expect(200);
     const body = view.body as {
       reducedClaims: string[];
@@ -319,7 +325,7 @@ describe('Claims reduction at mint (e2e)', () => {
 
   it('effective view: no synthesized wildcard when only stored roots exist', async () => {
     await clearGrants();
-    await admin('post', `/api/users/${userId}/claims`, { claimKey: `${NAMESPACE}.demo` }).expect(204);
+    await setDirect([`${NAMESPACE}.demo`]);
     const view = await admin('get', `/api/users/${userId}/claims/effective`).expect(200);
     const body = view.body as { reducedClaims: string[]; synthesizedClaims: string[] };
     expect(body.reducedClaims).toEqual([`${NAMESPACE}.demo`]);
@@ -331,9 +337,7 @@ describe('Claims reduction at mint (e2e)', () => {
     // mint gate) drops this namespace entirely — yet the effective view is a
     // USER-WIDE union of held grants, so the reduced wildcard still shows.
     await clearGrants();
-    for (const key of DEMO_ALL) {
-      await admin('post', `/api/users/${userId}/claims`, { claimKey: key }).expect(204);
-    }
+    await setDirect(DEMO_ALL);
     await prisma.userNamespace.update({
       where: { userId_service: { userId, service: NAMESPACE } },
       data: { status: 'disabled' },
@@ -353,9 +357,7 @@ describe('Claims reduction at mint (e2e)', () => {
 
   it('after collapse, an action deployed later is covered by the wildcard claim', async () => {
     await clearGrants();
-    for (const key of DEMO_ALL) {
-      await admin('post', `/api/users/${userId}/claims`, { claimKey: key }).expect(204);
-    }
+    await setDirect(DEMO_ALL);
     const claims = claimsOf(await login());
     expect(claims).toEqual([`${NAMESPACE}.demo`]);
     expect(hasClaim(claims, `${NAMESPACE}.demo.archive`)).toBe(true);

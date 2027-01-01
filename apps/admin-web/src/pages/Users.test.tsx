@@ -7,9 +7,7 @@ const apiMock = vi.hoisted(() => ({
   user: vi.fn(),
   createUser: vi.fn(),
   updateUser: vi.fn(),
-  grantClaim: vi.fn(),
-  bulkGrantClaim: vi.fn(),
-  revokeClaim: vi.fn(),
+  setDirectClaims: vi.fn(),
   effectiveClaims: vi.fn(),
   catalog: vi.fn(),
   userNamespaces: vi.fn().mockResolvedValue({ userId: 'user-1', namespaces: [], rows: [] }),
@@ -48,9 +46,13 @@ const USER: AdminUser = {
 
 const EFFECTIVE: EffectiveClaimsView = {
   user: { id: 'user-1', username: 'jdoe', source: 'ad', status: 'active' },
+  directClaims: ['inventory.reports.export'],
   grants: [
     {
       claimKey: 'inventory.reports.export',
+      sourceType: 'direct',
+      sourceId: 'grant-1',
+      sourceName: 'Direct grant',
       provenance: 'admin',
       grantedBy: 'admin',
       reason: 'e2e',
@@ -59,6 +61,9 @@ const EFFECTIVE: EffectiveClaimsView = {
     },
     {
       claimKey: 'inventory', // service-level wildcard
+      sourceType: 'group-claim',
+      sourceId: 'group-1',
+      sourceName: 'Sales Group',
       provenance: 'group-rule',
       grantedBy: 'group-rule',
       reason: null,
@@ -119,8 +124,8 @@ describe('UsersPage', () => {
     expect(await screen.findByText('Effective permissions')).toBeInTheDocument();
     // wildcard grants are marked as covering future actions
     expect(screen.getByText(/wildcard \(covers future actions\)/)).toBeInTheDocument();
-    // group-rule provenance renders as the AD-group badge
-    expect(screen.getByText('AD group')).toBeInTheDocument();
+    // group-rule provenance is attributed to its actual group source
+    expect(screen.getByText('Sales Group')).toBeInTheDocument();
     // the same direct grant shows as a picker badge on the Grants tab
     await userEvent.click(screen.getByRole('tab', { name: 'Grants' }));
     expect((await screen.findAllByText('inventory.reports.export')).length).toBeGreaterThan(0);
@@ -131,9 +136,13 @@ describe('UsersPage', () => {
     // A grant written before the console-only policy: grantedBy is svc:<ns>.
     apiMock.effectiveClaims.mockResolvedValue({
       user: EFFECTIVE.user,
+      directClaims: ['inventory.reports.view'],
       grants: [
         {
           claimKey: 'inventory.reports.view',
+          sourceType: 'direct',
+          sourceId: 'grant-legacy',
+          sourceName: 'Direct grant',
           provenance: 'broker',
           grantedBy: 'svc:inventory',
           reason: 'promoted to warehouse manager',
@@ -152,44 +161,26 @@ describe('UsersPage', () => {
     expect(screen.queryByText('svc:inventory')).not.toBeInTheDocument();
   });
 
-  it('seeds the tree on load: direct grants checked+editable, group/role ones locked', async () => {
+  it('keeps an overlapping direct claim editable and shows its group source', async () => {
     setup();
     renderPage();
     await openUserAtTab('jdoe', 'Grants');
 
-    // the direct admin grant arrives checked. It sits under the held group
-    // wildcard, so it renders with the locked suffix — it IS covered by the
-    // broader AD-rule grant; nothing to grant again until the wildcard goes.
-    const direct = await screen.findByRole('checkbox', {
-      name: 'grant inventory.reports.export — from role/AD rule',
-    });
+    // The same permission comes from a direct grant and a group wildcard.
+    // Editing one source must not lock the other source's direct row.
+    const direct = await screen.findByRole('checkbox', { name: 'grant inventory.reports.export' });
     expect(direct).toBeChecked();
-    expect(direct).toBeDisabled();
-
-    // the AD-group service wildcard arrives LOCKED: checked, disabled, badged
-    const wildcard = screen.getByRole('checkbox', {
-      name: /grant the whole inventory namespace \(wildcard\) — from role\/AD rule/,
-    });
-    expect(wildcard).toBeChecked();
-    expect(wildcard).toBeDisabled();
-    // and every row it covers shows the same locked-on state (cascade display)
-    const inherited = screen.getByRole('checkbox', {
-      name: /grant all of inventory\.products \(controller wildcard\) — from role\/AD rule/,
-    });
-    expect(inherited).toBeChecked();
-    expect(inherited).toBeDisabled();
-    // the held key is also a lock badge in the selected-keys row
-    expect(screen.getByTitle('from role/AD rule — managed outside this picker')).toBeInTheDocument();
-    // the effective table still shows the real provenance for the same key
-    await userEvent.click(screen.getByRole('tab', { name: 'Effective' }));
-    expect(screen.getByText('AD group')).toBeInTheDocument();
+    expect(direct).not.toBeDisabled();
+    expect(screen.getByText('Role and group contributions')).toBeInTheDocument();
+    expect(screen.getByText('Sales Group')).toBeInTheDocument();
   });
 
-  it('a direct grant OUTSIDE any held wildcard stays editable and revoke-able', async () => {
+  it('a direct grant outside another source stays editable', async () => {
     setup();
     // only the direct grant, no group wildcard over it
     apiMock.effectiveClaims.mockResolvedValue({
       user: EFFECTIVE.user,
+      directClaims: ['inventory.reports.export'],
       grants: [EFFECTIVE.grants[0]], // inventory.reports.export (admin)
     });
     renderPage();
@@ -198,14 +189,13 @@ describe('UsersPage', () => {
     const direct = await screen.findByRole('checkbox', { name: 'grant inventory.reports.export' });
     expect(direct).toBeChecked();
     expect(direct).not.toBeDisabled();
-    // its Revoke button is offered straight away
-    expect(screen.getByRole('button', { name: 'Revoke inventory.reports.export' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save direct grants' })).toBeDisabled();
   });
 
   it('picking a parent wildcard checks every child row (display cascade)', async () => {
     setup();
     // no current grants — the tree starts clean
-    apiMock.effectiveClaims.mockResolvedValue({ user: EFFECTIVE.user, grants: [] });
+    apiMock.effectiveClaims.mockResolvedValue({ user: EFFECTIVE.user, directClaims: [], grants: [] });
     renderPage();
     await openUserAtTab('jdoe', 'Grants');
 
@@ -228,7 +218,7 @@ describe('UsersPage', () => {
 
   it('unchecking one child splits the parent wildcard into the remaining children', async () => {
     setup();
-    apiMock.effectiveClaims.mockResolvedValue({ user: EFFECTIVE.user, grants: [] });
+    apiMock.effectiveClaims.mockResolvedValue({ user: EFFECTIVE.user, directClaims: [], grants: [] });
     renderPage();
     await openUserAtTab('jdoe', 'Grants');
 
@@ -239,7 +229,7 @@ describe('UsersPage', () => {
     await userEvent.click(screen.getByRole('checkbox', { name: 'grant inventory.products.list' }));
 
     // the wildcard was refined, not cleared: the sibling survives as its own key
-    const staged = screen.getByRole('group', { name: 'Grant / revoke claims selected keys' });
+    const staged = screen.getByRole('group', { name: 'Direct grant pattern selected keys' });
     expect(within(staged).getByText('inventory.products.update')).toBeInTheDocument();
     expect(within(staged).queryByText('inventory.products.list')).not.toBeInTheDocument();
     expect(within(staged).queryByText('inventory.products')).not.toBeInTheDocument();
@@ -249,58 +239,66 @@ describe('UsersPage', () => {
 
   it('grants a claim picked in the tree: API called, notice shown, effective view refreshed', async () => {
     setup();
-    apiMock.grantClaim.mockResolvedValue(undefined);
-    apiMock.effectiveClaims.mockResolvedValue({ user: EFFECTIVE.user, grants: [] });
+    apiMock.setDirectClaims.mockResolvedValue({ namespace: 'inventory', claims: ['inventory.products.list'], added: ['inventory.products.list'], removed: [], kept: [] });
+    apiMock.effectiveClaims.mockResolvedValue({ user: EFFECTIVE.user, directClaims: [], grants: [] });
     renderPage();
     await openUserAtTab('jdoe', 'Grants');
 
     // open the controller, then pick its leaf (tree must finish loading first)
     await userEvent.click(await screen.findByRole('button', { name: 'expand inventory.products' }));
     await userEvent.click(screen.getByRole('checkbox', { name: 'grant inventory.products.list' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Grant key' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save direct grants' }));
 
-    await waitFor(() => expect(apiMock.grantClaim).toHaveBeenCalledWith('user-1', 'inventory.products.list'));
-    expect(await screen.findByRole('status')).toHaveTextContent('granted inventory.products.list');
+    await waitFor(() => expect(apiMock.setDirectClaims).toHaveBeenCalledWith('user-1', 'inventory', ['inventory.products.list'], [], 'admin console direct grants'));
+    expect(await screen.findByRole('status')).toHaveTextContent('direct grants updated for inventory');
     // the effective view is re-fetched after a grant
     expect(apiMock.effectiveClaims.mock.calls.length).toBeGreaterThanOrEqual(2);
   });
 
-  it('Grant stays disabled with nothing picked', async () => {
+  it('save stays disabled when the direct pattern is unchanged', async () => {
     setup();
-    apiMock.effectiveClaims.mockResolvedValue({ user: EFFECTIVE.user, grants: [] });
     renderPage();
     await openUserAtTab('jdoe', 'Grants');
 
-    expect(screen.getByRole('button', { name: 'Grant key' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Save direct grants' })).toBeDisabled();
   });
 
-  it('a failed grant surfaces the API message in the alert region', async () => {
+  it('a failed direct pattern replacement surfaces the API message in the alert region', async () => {
     setup();
-    apiMock.grantClaim.mockRejectedValue(
+    apiMock.effectiveClaims.mockResolvedValue({ user: EFFECTIVE.user, directClaims: [], grants: [] });
+    apiMock.setDirectClaims.mockRejectedValue(
       new Error("claim 'ghost.claim.key' is not in the approved catalog"),
     );
-    apiMock.effectiveClaims.mockResolvedValue({ user: EFFECTIVE.user, grants: [] });
     renderPage();
     await openUserAtTab('jdoe', 'Grants');
 
     await userEvent.click(await screen.findByRole('checkbox', { name: 'grant all of inventory.products (controller wildcard)' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Grant key' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save direct grants' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent('not in the approved catalog');
   });
 
-  it('revokes a seeded key from the modal and refreshes from the API', async () => {
+  it('removes only the direct source when a group still grants the claim', async () => {
     setup();
-    apiMock.revokeClaim.mockResolvedValue(undefined);
+    apiMock.setDirectClaims.mockResolvedValue({ namespace: 'inventory', claims: [], added: [], removed: ['inventory.reports.export'], kept: [] });
+    apiMock.effectiveClaims.mockResolvedValueOnce(EFFECTIVE).mockResolvedValue({
+      ...EFFECTIVE,
+      directClaims: [],
+      grants: [EFFECTIVE.grants[1]],
+    });
     renderPage();
     await openUserAtTab('jdoe', 'Grants');
 
-    // seeded direct grant → its Revoke button is already there
-    await userEvent.click(screen.getByRole('button', { name: 'Revoke inventory.reports.export' }));
+    // Remove the direct row even though the group wildcard also grants it.
+    const direct = await screen.findByRole('checkbox', { name: 'grant inventory.reports.export' });
+    expect(direct).not.toBeDisabled();
+    await userEvent.click(direct);
+    await userEvent.click(screen.getByRole('button', { name: 'Save direct grants' }));
 
-    await waitFor(() => expect(apiMock.revokeClaim).toHaveBeenCalledWith('user-1', 'inventory.reports.export'));
-    expect(await screen.findByRole('status')).toHaveTextContent('revoked inventory.reports.export');
-    // the modal re-derives its seed from the refreshed effective view
+    await waitFor(() => expect(apiMock.setDirectClaims).toHaveBeenCalledWith('user-1', 'inventory', [], ['inventory.reports.export'], 'admin console direct grants'));
+    expect(await screen.findByRole('status')).toHaveTextContent('direct grants updated for inventory');
+    // The group contribution remains visible after the direct row is removed.
+    expect(screen.getByText('Sales Group')).toBeInTheDocument();
     expect(apiMock.effectiveClaims.mock.calls.length).toBeGreaterThanOrEqual(2);
   });
 
@@ -477,7 +475,7 @@ describe('UsersPage directory sync + bulk grant (docs/03)', () => {
 
   it('bulk-grants a controller wildcard picked in the tree to the selected users', async () => {
     setup();
-    apiMock.bulkGrantClaim.mockResolvedValue({ granted: 1, skipped: [] });
+    apiMock.setDirectClaims.mockResolvedValue({ namespace: 'inventory', claims: ['inventory.products', 'inventory.reports.export'], added: ['inventory.products'], removed: [], kept: ['inventory.reports.export'] });
     renderPage();
     await screen.findByText('jdoe');
 
@@ -485,23 +483,23 @@ describe('UsersPage directory sync + bulk grant (docs/03)', () => {
     await userEvent.click(screen.getByLabelText('select jdoe'));
     await userEvent.click(screen.getByRole('button', { name: 'Bulk actions' }));
     await userEvent.click(await screen.findByRole('checkbox', { name: 'grant all of inventory.products (controller wildcard)' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Grant to selected' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Add to direct grants' }));
 
     await waitFor(() =>
-      expect(apiMock.bulkGrantClaim).toHaveBeenCalledWith(['user-1'], 'inventory.products'),
+      expect(apiMock.setDirectClaims).toHaveBeenCalledWith('user-1', 'inventory', ['inventory.products', 'inventory.reports.export'], ['inventory.reports.export'], 'admin console bulk direct grants'),
     );
-    expect(await screen.findByRole('status')).toHaveTextContent('granted inventory.products to 1 user(s)');
+    expect(await screen.findByRole('status')).toHaveTextContent('direct claims updated for 1 of 1 user(s)');
   });
 
-  it('keeps Grant to selected disabled until a key is picked (no silent no-op)', async () => {
+  it('keeps bulk direct update disabled until a key is picked (no silent no-op)', async () => {
     setup();
     renderPage();
     await screen.findByText('jdoe');
 
     await userEvent.click(screen.getByLabelText('select jdoe'));
     await userEvent.click(screen.getByRole('button', { name: 'Bulk actions' }));
-    expect(await screen.findByRole('button', { name: 'Grant to selected' })).toBeDisabled();
-    expect(apiMock.bulkGrantClaim).not.toHaveBeenCalled();
+    expect(await screen.findByRole('button', { name: 'Add to direct grants' })).toBeDisabled();
+    expect(apiMock.setDirectClaims).not.toHaveBeenCalled();
   });
 
   it('bulk modal also assigns roles to the whole selection', async () => {

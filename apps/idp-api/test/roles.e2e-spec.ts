@@ -21,8 +21,7 @@
  *    NEXT token for every holder, without touching any user row
  * 6. unassign/delete: the holder's token drops the role's keys but
  *    keeps direct grants
- * 7. the svc view (/svc/me/users/:id/claims) reports role keys with
- *    grantedBy 'role:<name>'
+ * 7. the svc view reports role and direct contributions with source attribution
  *
  * Everything real: Prisma, the admin API, the OIDC interaction login and
  * the token endpoint all run in-process.
@@ -133,7 +132,7 @@ describe('Roles (e2e)', () => {
     return { status: 200, accessToken: body.access_token };
   }
 
-  const admin = (method: 'get' | 'post' | 'patch' | 'delete', path: string, body?: unknown) =>
+  const admin = (method: 'get' | 'post' | 'patch' | 'put' | 'delete', path: string, body?: unknown) =>
     body !== undefined
       ? request(app.getHttpServer())[method](path).set('authorization', `Bearer ${adminToken}`).send(body)
       : request(app.getHttpServer())[method](path).set('authorization', `Bearer ${adminToken}`);
@@ -257,7 +256,7 @@ describe('Roles (e2e)', () => {
     expect(create.status).toBe(201);
     const role = create.body as { id: string; namespace: string; claims: string[]; userCount: number };
     expect(role.claims).toEqual(['hr.employees.list', 'hr.employees.update']);
-    expect(role.namespace).toBe('hr'); // derived from the shared first segment
+    expect(role.namespace).toBe('hr'); // persisted independently of the claim pattern
     expect(role.userCount).toBe(0);
 
     // a full key not in the catalog is refused — same rule as direct grants
@@ -280,19 +279,33 @@ describe('Roles (e2e)', () => {
     expect(mine?.claims).toEqual(['hr.employees.list', 'hr.employees.update']);
     expect(mine?.namespace).toBe('hr');
 
-    // replace the claim set (edit re-propagation is asserted in the mint test)
-    const patch = await admin('patch', `/api/roles/${role.id}`, {
+    // replace the claim set through the full-pattern endpoint
+    const patch = await admin('put', `/api/roles/${role.id}/claims`, {
       claimKeys: ['hr.employees.list'],
-      description: 'HR reader role',
+      expectedClaims: ['hr.employees.list', 'hr.employees.update'],
     });
     expect(patch.status).toBe(200);
     expect((patch.body as { claims: string[] }).claims).toEqual(['hr.employees.list']);
 
     // put the editor set back for the assignment tests
-    const restore = await admin('patch', `/api/roles/${role.id}`, {
+    const restore = await admin('put', `/api/roles/${role.id}/claims`, {
       claimKeys: ['hr.employees.list', 'hr.employees.update'],
+      expectedClaims: ['hr.employees.list'],
     });
     expect((restore.body as { claims: string[] }).claims).toEqual(['hr.employees.list', 'hr.employees.update']);
+
+    const empty = await admin('put', `/api/roles/${role.id}/claims`, {
+      claimKeys: [],
+      expectedClaims: ['hr.employees.list', 'hr.employees.update'],
+    });
+    expect(empty.status).toBe(200);
+    expect(empty.body.claims).toEqual([]);
+    expect(empty.body.namespace).toBe('hr');
+    const restoreAfterClear = await admin('put', `/api/roles/${role.id}/claims`, {
+      claimKeys: ['hr.employees.list', 'hr.employees.update'],
+      expectedClaims: [],
+    });
+    expect(restoreAfterClear.body.claims).toEqual(['hr.employees.list', 'hr.employees.update']);
   });
 
   it('single-namespace constraint: mixing namespaces is refused at create AND at edit', async () => {
@@ -309,11 +322,11 @@ describe('Roles (e2e)', () => {
     // the role's claim set is left untouched
     const list = await admin('get', '/api/roles?pageSize=100');
     const role = (list.body.items as Array<{ id: string; name: string }>).find((r) => r.name === 'e2e-hr-editor')!;
-    const patch = await admin('patch', `/api/roles/${role.id}`, {
+    const patch = await admin('put', `/api/roles/${role.id}/claims`, {
       claimKeys: ['hr.employees.list', 'sales.deals.update'],
     });
     expect(patch.status).toBe(400);
-    expect((patch.body as { message: string }).message).toMatch(/single namespace/i);
+    expect((patch.body as { message: string }).message).toMatch(/outside the 'hr' namespace/i);
     const after = await admin('get', '/api/roles?pageSize=100');
     const still = (after.body.items as Array<{ name: string; claims: string[] }>).find((r) => r.name === 'e2e-hr-editor')!;
     expect(still.claims).toEqual(['hr.employees.list', 'hr.employees.update']);
@@ -380,7 +393,7 @@ describe('Roles (e2e)', () => {
     expect(grantRows.map((g) => g.claimKey).sort()).toEqual(['hr.employees.list']);
 
     // edit the role: drop 'update' — the NEXT token follows, no user row touched
-    await admin('patch', `/api/roles/${role.id}`, { claimKeys: ['hr.employees.list'] });
+    await admin('put', `/api/roles/${role.id}/claims`, { claimKeys: ['hr.employees.list'] });
     const second = await login(LOGIN_USER, LOGIN_PASS);
     const claims2 = claimsOf(second.accessToken);
     expect(claims2).toContain('hr.employees.list');
@@ -412,10 +425,10 @@ describe('Roles (e2e)', () => {
       .get(`/api/svc/me/users/${u1.id}/claims`)
       .set('authorization', `Basic ${basic}`);
     expect(svc.status).toBe(200);
-    const view = svc.body as { claims: Array<{ claimKey: string; grantedBy: string }> };
-    const fromRole = view.claims.filter((c) => c.grantedBy.startsWith('role:'));
+    const view = svc.body as { claims: Array<{ claimKey: string; sourceType: string; sourceName: string }> };
+    const fromRole = view.claims.filter((c) => c.sourceType === 'role');
     expect(fromRole.map((c) => c.claimKey)).toEqual(['hr.employees.list']);
-    expect(fromRole[0]?.grantedBy).toBe('role:e2e-hr-editor-v2');
+    expect(fromRole[0]?.sourceName).toBe('e2e-hr-editor-v2');
 
     // cleanup this suite's rows so re-runs stay idempotent
     await prisma.roleClaim.deleteMany({ where: { role: { name: 'e2e-hr-editor-v2' } } });
@@ -433,11 +446,11 @@ describe('Roles (e2e)', () => {
 
     const view = await admin('get', `/api/users/${u1.id}/claims/effective`);
     expect(view.status).toBe(200);
-    const grants = (view.body as { grants: Array<{ claimKey: string; provenance: string; grantedBy: string }> })
+    const grants = (view.body as { grants: Array<{ claimKey: string; provenance: string; sourceType: string }> })
       .grants;
     const roled = grants.filter((g) => g.provenance === 'role');
     expect(roled.map((g) => g.claimKey).sort()).toEqual(['hr.employees.list', 'hr.employees.update']);
-    expect(roled.every((g) => g.grantedBy.startsWith('role:'))).toBe(true);
+    expect(roled.every((g) => g.sourceType === 'role')).toBe(true);
 
     // cleanup
     await prisma.roleClaim.deleteMany({ where: { role: { name: 'e2e-hr-editor-v2' } } });
@@ -487,13 +500,13 @@ describe('Roles (e2e)', () => {
     // single-namespace gate at write), so an edit adding a second sales
     // key re-propagates fine — and there is nothing a non-holder could
     // have picked up by drift.
-    await admin('patch', `/api/roles/${role.id}`, {
+    await admin('put', `/api/roles/${role.id}/claims`, {
       claimKeys: ['sales.deals.list', 'sales.deals.update', 'sales.reports.view'],
     });
-    expect((await admin('patch', `/api/roles/${role.id}`, { claimKeys: ['sales.reports.view'] })).status).toBe(400);
+    expect((await admin('put', `/api/roles/${role.id}/claims`, { claimKeys: ['sales.reports.view', 'hr.employees.list'] })).status).toBe(400);
 
     // restore the two-key set for cleanup symmetry
-    await admin('patch', `/api/roles/${role.id}`, {
+    await admin('put', `/api/roles/${role.id}/claims`, {
       claimKeys: ['sales.deals.list', 'sales.deals.update'],
     });
 
@@ -508,14 +521,12 @@ describe('Roles (e2e)', () => {
   it('claim grant gate: granting a claim outside the user\u2019s held namespaces is a 400', async () => {
     // LOGIN_USER holds hr only; a sales claim must be refused loudly.
     const u1 = await prisma.user.findUniqueOrThrow({ where: { username: LOGIN_USER } });
-    const grant = await admin('post', `/api/users/${u1.id}/claims`, {
-      claimKey: 'sales.deals.close',
+    const grant = await admin('put', `/api/users/${u1.id}/claims/direct/sales`, {
+      claimKeys: ['sales.deals.close'],
       reason: 'e2e: non-member grant must be refused',
     });
-    expect(grant.status).toBe(400);
-    expect(String((grant.body as { message: string }).message)).toMatch(
-      /does not hold the 'sales' namespace — assign the namespace first/,
-    );
+    expect(grant.status).toBe(404);
+    expect(String((grant.body as { message: string }).message)).toMatch(/not related to 'sales'/);
     // No grant row was written.
     expect(await prisma.grant.count({ where: { userId: u1.id, claimKey: 'sales.deals.close' } })).toBe(0);
   });

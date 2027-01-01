@@ -1,5 +1,22 @@
 # 10 — Implementation Status (Phase 0 + 1 + 2 + 3)
 
+## 2027-01-01 claim-source update
+
+The claim model now keeps direct user grants, direct user roles, group claim
+patterns, and group role assignments independent. Token minting resolves all
+four sources, applies membership and audience gates, then reduces the union.
+Group claims and group roles are never copied into `Grant` or `UserRole`;
+group reconciliation materializes namespace membership only.
+
+Each claim-pattern mutation is a full `PUT` for its source. The server
+validates every submitted key and removes explicit descendants covered by an
+ancestor before saving. Complete leaf patterns remain leaves until the
+four-source token union is reduced. Direct-grant removal edits only that
+user's direct pattern; role and group contributions remain and are shown by
+source in the admin user view. Role namespace ownership persists even when
+its claim pattern is empty. The former bulk-claims endpoint is removed; the
+admin bulk action writes each user's direct pattern independently.
+
 Status as of 2026-11-29 (final). Branch `dev`. **Phase 4 COMPLETE incl. exit criteria** (IdP e2e 27/27, unit 45/45; SDK 28/28 incl. shared deny-list integration) — Phase 4 adds login throttling/lockout, the security audit trail, AD group→claim rules, back-channel logout (IdP push + SDK receiver) and the enriched session views (IdP e2e 25/25, SDK 23/23, demo 10/10, cross-implementation interop ✅, suites re-runnable in any order incl. the deliberately-locked state the Phase 4 suite leaves behind).
 
 ## What is implemented

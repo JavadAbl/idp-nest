@@ -295,10 +295,10 @@ describe('Directory import + bulk grant (e2e)', () => {
     await ensureFixtureNamespaces(prisma, ACCOUNTS.alice.username, ['sales']);
     // a curated grant that must survive the re-key
     await request(app.getHttpServer())
-      .post(`/api/users/${alice.id}/claims`)
+      .put(`/api/users/${alice.id}/claims/direct/sales`)
       .set('authorization', `Bearer ${adminToken}`)
-      .send({ claimKey: 'sales.deals.list' })
-      .expect(204);
+      .send({ claimKeys: ['sales.deals.list'] })
+      .expect(200);
     const NEW_SID = 'S-1-5-21-1111111111-2222222222-3333333333-7001';
 
     listUsers.mockResolvedValue([
@@ -340,10 +340,10 @@ describe('Directory import + bulk grant (e2e)', () => {
     // Namespace grant gate: 'sales.deals.list' is in the sales namespace.
     await ensureFixtureNamespaces(prisma, ACCOUNTS.alice.username, ['sales']);
     await request(app.getHttpServer())
-      .post(`/api/users/${alice.id}/claims`)
+      .put(`/api/users/${alice.id}/claims/direct/sales`)
       .set('authorization', `Bearer ${adminToken}`)
-      .send({ claimKey: 'sales.deals.list' })
-      .expect(204);
+      .send({ claimKeys: ['sales.deals.list'] })
+      .expect(200);
 
     listUsers.mockResolvedValue([directoryEntry('alice'), directoryEntry('bob')]);
     const res = await request(app.getHttpServer())
@@ -418,13 +418,13 @@ describe('Directory import + bulk grant (e2e)', () => {
     for (const acct of Object.values(ACCOUNTS)) {
       await ensureFixtureNamespaces(prisma, acct.username, ['sales']);
     }
-    const bulk = await request(app.getHttpServer())
-      .post('/api/users/bulk-claims')
-      .set('authorization', `Bearer ${adminToken}`)
-      .send({ userIds: ids, claimKey: 'sales', reason: 'ad-sync e2e' })
-      .expect(200);
-    expect(bulk.body.granted).toBe(3);
-    expect(bulk.body.skipped).toHaveLength(0);
+    for (const id of ids) {
+      await request(app.getHttpServer())
+        .put(`/api/users/${id}/claims/direct/sales`)
+        .set('authorization', `Bearer ${adminToken}`)
+        .send({ claimKeys: ['sales'], reason: 'ad-sync e2e' })
+        .expect(200);
+    }
 
     // First-ever login for bob: the pre-assigned grant must be in the token.
     const login1 = await login(ACCOUNTS.bob.username, 'domain-password-123');
@@ -433,12 +433,12 @@ describe('Directory import + bulk grant (e2e)', () => {
     expect(claims).toContain('sales');
   });
 
-  it('rejects a bulk grant with a claim key outside the catalog', async () => {
+  it('rejects a direct pattern with a claim key outside the catalog', async () => {
     const alice = await prisma.user.findUniqueOrThrow({ where: { source_externalId: { source: 'ad', externalId: ACCOUNTS.alice.sid } } });
     const res = await request(app.getHttpServer())
-      .post('/api/users/bulk-claims')
+      .put(`/api/users/${alice.id}/claims/direct/sales`)
       .set('authorization', `Bearer ${adminToken}`)
-      .send({ userIds: [alice.id], claimKey: 'ghost.claim.key' })
+      .send({ claimKeys: ['ghost.claim.key'] })
       .expect(400);
     expect(String(res.body.message)).toContain('not in the catalog');
   });

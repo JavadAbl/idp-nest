@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Patch, Post, Put, Query, UseGuards } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { AdminGuard, ADMIN_CLAIMS } from '#common/guards/admin.guard.js';
 import { RequireAdminClaim } from '#common/guards/require-admin-claim.decorator.js';
@@ -34,25 +34,34 @@ export class RoleController {
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({ summary: 'Create a role: name + claim keys of ONE namespace, validated like direct grants' })
   async create(
-    @Body() body: { name: string; claimKeys: string[]; description?: string },
+    @Body() body: { name?: string; claimKeys?: unknown; description?: string },
   ) {
     return mapClaimErrors(() =>
       this.roles.createRole(
-        body.name ?? '',
-        body.claimKeys ?? [],
+        body?.name ?? '',
+        body?.claimKeys,
         'bootstrap-admin',
-        body.description?.trim() || undefined,
+        body?.description?.trim() || undefined,
       ),
     );
   }
 
   @Patch(':id')
-  @ApiOperation({ summary: 'Replace a role — name/description/claim set (one namespace); re-propagates on next token' })
+  @ApiOperation({ summary: 'Update role name or description' })
   async update(
     @Param('id', ParseUUIDPipe) id: string,
-    @Body() body: { name?: string; description?: string | null; claimKeys?: string[] },
+    @Body() body: { name?: string; description?: string | null },
   ) {
-    return mapClaimErrors(() => this.roles.updateRole(id, body, 'bootstrap-admin'));
+    return mapClaimErrors(() => this.roles.updateRole(id, body));
+  }
+
+  @Put(':id/claims')
+  @ApiOperation({ summary: 'Replace a role claim pattern; an empty list clears the role pattern' })
+  async setClaims(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: { claimKeys?: unknown; expectedClaims?: unknown },
+  ) {
+    return mapClaimErrors(() => this.roles.setRoleClaimPattern(id, body?.claimKeys, 'bootstrap-admin', body?.expectedClaims));
   }
 
   @Delete(':id')

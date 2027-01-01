@@ -8,6 +8,7 @@ import {
   Param,
   Patch,
   Post,
+  Put,
   Query,
   UseGuards,
 } from '@nestjs/common';
@@ -28,7 +29,8 @@ import { AdGroupResponseDto } from '../dto/ad-group-response.dto.js';
  *   GET    /ad-groups                 all groups with rules + member count
  *   POST   /ad-groups                 pre-configure an AD group { groupName }
  *   POST   /ad-groups/local           create a LOCAL group (name gets ' (local)')
- *   PATCH  /ad-groups/:id             edit { status?, namespaces?, roleIds?, claimKeys? }
+ *   PATCH  /ad-groups/:id             edit { status?, namespaces?, roleIds? }
+ *   PUT    /ad-groups/:id/claims      replace the group's direct claim pattern
  *   DELETE /ad-groups/:id             remove a LOCAL group (AD groups: disable instead)
  *   GET    /ad-groups/:id/members     last-observed / local member users
  *   POST   /ad-groups/:id/members     add a user to a LOCAL group { userId }
@@ -64,13 +66,20 @@ export class AdGroupController {
 
   @Patch(':id')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Update a group\u2019s status, namespaces, roles, claims (admin)' })
+  @ApiOperation({ summary: 'Update a group status, namespace assignments, or role assignments (admin)' })
   async update(
     @Param('id') id: string,
     @Body()
-    body: { status?: unknown; namespaces?: unknown; roleIds?: unknown; claimKeys?: unknown },
+    body: { status?: unknown; namespaces?: unknown; roleIds?: unknown },
   ) {
     return mapClaimErrors(() => this.groups.updateGroup(id, body ?? {}));
+  }
+
+  @Put(':id/claims')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Replace a group claim pattern; an empty list clears it' })
+  async setClaims(@Param('id') id: string, @Body() body: { claimKeys?: unknown; expectedClaims?: unknown }) {
+    return mapClaimErrors(() => this.groups.setGroupClaimPattern(id, body?.claimKeys, body?.expectedClaims));
   }
 
   @Delete(':id')

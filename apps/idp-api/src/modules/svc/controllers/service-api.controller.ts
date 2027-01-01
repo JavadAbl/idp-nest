@@ -11,6 +11,7 @@ import {
   Param,
   Patch,
   Post,
+  Put,
   Query,
   Req,
   UnauthorizedException,
@@ -40,6 +41,7 @@ import {
   RoleResponseDto,
   SetUserClaimsRequestDto,
   SetUserClaimsResponseDto,
+  SetRoleClaimsRequestDto,
   SetUserStatusRequestDto,
   SetUserStatusResponseDto,
   SvcUserDto,
@@ -67,7 +69,7 @@ import {
  *                                             namespace (permanent password)
  *   PATCH  /svc/me/users/:userId/password  -> change a local related user's
  *                                             password (own namespace only)
- *   POST   /svc/me/users/:userId/claims    -> replace-exact set of the user's
+ *   PUT    /svc/me/users/:userId/claims    -> replace-exact set of the user's
  *                                             claims in MY namespace.
  *   POST   /svc/me/roles                   -> create a role in MY namespace
  *   PATCH  /svc/me/roles/:roleId           -> edit a role in MY namespace
@@ -163,38 +165,22 @@ export class ServiceApiController {
       where: { id: userId },
       select: { username: true, displayName: true, status: true },
     });
-    const grants = await this.prisma.grant.findMany({
-      where: { userId },
-      select: { claimKey: true, grantedBy: true, reason: true, createdAt: true },
-      orderBy: { claimKey: 'asc' },
-    });
-    // Role-assigned keys count exactly like grants here (union at mint,
-    // docs/04): the client sees the set it could mint for the user. A
-    // role key is marked provenance 'role' so the caller can tell
-    // curated collections apart from per-user grants.
-    const roleRows = await this.prisma.userRole.findMany({
-      where: { userId },
-      include: { role: { include: { claims: { select: { claimKey: true } } } } },
-    });
-    const roleClaims = roleRows.flatMap((r) =>
-      r.role.claims.map((c) => ({
-        claimKey: c.claimKey,
-        grantedBy: `role:${r.role.name}`,
-        reason: null,
-        createdAt: r.assignedAt,
-      })),
-    );
     const namespaceStatus = await this.namespaces.membershipStatus(userId, req.service!.serviceNamespace);
-    const all = [...grants, ...roleClaims].sort((a, b) => a.claimKey.localeCompare(b.claimKey));
+    const [sources, directClaims] = await Promise.all([
+      this.claimsService.claimsGetSourcesForUser(userId),
+      this.claimsService.claimsListForUser(userId),
+    ]);
+    const all = sources.filter((source) => source.claimKey.split('.')[0] === req.service!.serviceNamespace);
     return {
       userId,
       username: user?.username,
       displayName: user?.displayName,
       status: user?.status,
       namespaceStatus: namespaceStatus?.status ?? null,
-      // Only MY namespace's claims — the set this client would be able to
-      // mint for the user, not other services' business.
-      claims: all.filter((g) => g.claimKey.split('.')[0] === req.service!.serviceNamespace),
+      // Return every contribution for attribution and a direct-only pattern
+      // that clients can safely round-trip through the replacement endpoint.
+      claims: all,
+      directClaims: directClaims.filter((key) => key.split('.')[0] === req.service!.serviceNamespace),
     };
   }
 
@@ -324,12 +310,12 @@ export class ServiceApiController {
 
   // -- my users' claims (WRITE — trusted only) ---------------------
 
-  @Post('users/:userId/claims')
+  @Put('users/:userId/claims')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'TRUSTED clients only: replace-exact set of a related user\u2019s claims in my namespace',
     description:
-      'Body: { claims: string[] } — the list IS the user\u2019s claim set in this client\u2019s namespace afterwards. ' +
+      'Body: { claims: string[], expectedClaims?: string[] } — replaces only direct grants in this client\u2019s namespace. ' +
       'Guardrails: own-namespace keys only, approved catalog only, related (member) users only, active users only. ' +
       '403 when the client is not trusted — trust is granted in the admin console and can never be self-assigned.',
   })
@@ -343,7 +329,7 @@ export class ServiceApiController {
     }
     return mapSvcErrors(() =>
       this.claimsService
-        .claimsSetByClient(req.service!.clientId, req.service!.serviceNamespace, userId, body?.claims ?? [])
+        .claimsSetByClient(req.service!.clientId, req.service!.serviceNamespace, userId, body?.claims, body?.expectedClaims)
         .then((r) => ({ userId, ...r })),
     );
   }
@@ -403,7 +389,7 @@ export class ServiceApiController {
       this.roles.createRoleInNamespace(
         req.service!.serviceNamespace,
         body?.name ?? '',
-        body?.claimKeys ?? [],
+        body?.claimKeys,
         `svc:${req.service!.clientId}`,
         body?.description?.trim() || undefined,
       ),
@@ -411,7 +397,7 @@ export class ServiceApiController {
   }
 
   @Patch('roles/:roleId')
-  @ApiOperation({ summary: 'TRUSTED clients only: edit a role in my namespace' })
+  @ApiOperation({ summary: 'TRUSTED clients only: edit role metadata in my namespace' })
   @ApiBody({ type: UpdateRoleRequestDto })
   @ApiOkResponse({ type: RoleResponseDto })
   async updateRole(
@@ -425,7 +411,27 @@ export class ServiceApiController {
         req.service!.serviceNamespace,
         roleId,
         body ?? {},
+      ),
+    );
+  }
+
+  @Put('roles/:roleId/claims')
+  @ApiOperation({ summary: 'TRUSTED clients only: replace a role claim pattern in my namespace' })
+  @ApiBody({ type: SetRoleClaimsRequestDto })
+  @ApiOkResponse({ type: RoleResponseDto })
+  async setRoleClaims(
+    @Req() req: SvcRequest,
+    @Param('roleId') roleId: string,
+    @Body() body: SetRoleClaimsRequestDto,
+  ) {
+    this.assertTrusted(req);
+    return mapSvcErrors(() =>
+      this.roles.setRoleClaimPatternInNamespace(
+        req.service!.serviceNamespace,
+        roleId,
+        body?.claimKeys,
         `svc:${req.service!.clientId}`,
+        body?.expectedClaims,
       ),
     );
   }

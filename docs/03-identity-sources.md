@@ -121,13 +121,13 @@ username unique constraint. The row id is the JWT `sub`, so grants and
 sessions survive. A same-name collision against a **local** user is still
 reported and skipped: merging those is an admin decision, not a sync one.
 
-**Pre-assigning claims.** Once imported, a user can be granted claims before
-their first login — `POST /api/users/bulk-claims` with
-`{ userIds, claimKey, reason? }` grants one key (typically `service` or
-`service.controller`) to many users at once. `extraTokenClaims` re-reads grants
-at every code exchange, so the claim is already in the token on that first
-login. Bulk results report `{ granted, skipped: [{ userId, reason }] }` —
-per-user failures do not abort the batch.
+**Pre-assigning claims.** Once imported and assigned a namespace, a user can
+receive a complete direct claim pattern before their first login with
+`PUT /api/users/:userId/claims/direct/:namespace`. The write replaces only
+that user's direct source in that namespace. Role and group claims remain
+independent, and token minting unions all active sources. The Users page's
+bulk action applies the same direct-pattern write to each selected user;
+there is no shared bulk-claims endpoint.
 
 **Required service account.** `listUsers()` binds as
 `LDAP_BIND_DN`/`LDAP_BIND_PASSWORD` (the login path binds as the user

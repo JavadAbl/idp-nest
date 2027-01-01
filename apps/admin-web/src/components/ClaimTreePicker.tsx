@@ -100,31 +100,25 @@ export function ClaimTreePicker({
     onChange([...selected.filter((k) => k !== inherited), ...kept].sort());
   }
 
-  /**
-   * The catalog children of `ancestor` other than `exclude`: every
-   * controller of a service (service-level split), or every action of a
-   * controller (controller-level split). Only nodes the catalog actually
-   * offers — nothing is invented.
-   */
+  /** Expand the path to the excluded node and retain sibling wildcards. */
   function otherChildrenOf(ancestor: string, exclude: string): string[] {
     if (!tree) return [];
-    const parts = ancestor.split('.');
-    const out: string[] = [];
-    for (const svc of tree) {
-      if (svc.service !== parts[0]) continue;
-      if (parts.length === 1) {
-        for (const c of svc.controllers) {
-          const ck = `${svc.service}.${c.controller}`;
-          if (ck !== exclude) out.push(ck);
-        }
-      } else if (svc.service === parts[0] && parts.length === 2) {
-        const ctrl = svc.controllers.find((c) => `${svc.service}.${c.controller}` === ancestor);
-        if (!ctrl) continue;
-        for (const a of ctrl.actions) {
-          const ak = `${ancestor}.${a.action}`;
-          if (ak !== exclude) out.push(ak);
-        }
+    const childrenOf = (key: string): string[] => {
+      const parts = key.split('.');
+      const service = tree.find((item) => item.service === parts[0]);
+      if (!service) return [];
+      if (parts.length === 1) return service.controllers.map((controller) => `${key}.${controller.controller}`);
+      if (parts.length === 2) {
+        const controller = service.controllers.find((item) => item.controller === parts[1]);
+        return controller?.actions.map((action) => `${key}.${action.action}`) ?? [];
       }
+      return [];
+    };
+    const out: string[] = [];
+    for (const child of childrenOf(ancestor)) {
+      if (child === exclude) continue;
+      if (exclude.startsWith(`${child}.`)) out.push(...otherChildrenOf(child, exclude));
+      else out.push(child);
     }
     return out;
   }

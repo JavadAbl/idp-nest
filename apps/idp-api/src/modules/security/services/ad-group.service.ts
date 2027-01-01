@@ -9,9 +9,9 @@ import {
   parseAdGroups,
   type ParsedAdGroup,
 } from '#common/utils/ad-group.js';
-import { assertGrantable, roleNamespaceOf } from '#modules/claims/services/claim-validation.js';
+import { normalizeClaimPattern, validateClaimPattern } from '#modules/claims/services/claim-validation.js';
 import { assertKnownNamespaces } from '#modules/claims/services/namespace.service.js';
-import { ClaimNotFoundError, ClaimValidationError } from '#modules/claims/services/claim-errors.js';
+import { ClaimConflictError, ClaimNotFoundError, ClaimValidationError } from '#modules/claims/services/claim-errors.js';
 import { buildFindManyArgs } from '#common/utils/prisma-util.js';
 import { GetManyQueryType } from '#common/dto/request/get-many-query.js';
 
@@ -63,12 +63,10 @@ export interface AdGroupMember {
  *  1. records the login's groups (CN extracted from DNs, case-insensitive),
  *  2. loads the ACTIVE configured groups matching them + local groups the
  *     user is an explicit member of,
- *  3. reconciles group-derived rows in dependency order —
- *     namespaces first (so roles/claims in a namespace the group itself
- *     granted become applicable in the same pass), then roles, then claims.
- * Rows are tagged assignedBy / grantedBy = 'group-rule' so admin/manual
- * assignments are never touched; stale group-derived rows are removed.
- * A disabled group contributes nothing (and never blocks login).
+ *  3. reconciles only group-derived namespace memberships. Group claim and
+ *     role source rows are resolved at token mint and are never copied into
+ *     the user's direct Grant or UserRole rows. Legacy copied rows are
+ *     removed. A disabled group contributes nothing and never blocks login.
  */
 @Injectable()
 export class AdGroupService {
@@ -167,10 +165,11 @@ export class AdGroupService {
    */
   async applyGroupsForUser(userId: string, username: string, groups: string[]): Promise<string[]> {
     const parsed = parseAdGroups(groups);
-    const now = new Date();
-    await this.syncUserMembership(userId, parsed, now);
+    await this.syncUserMembership(userId, parsed, new Date());
     await this.ensureGroups(parsed, 'ad-login');
-    return this.reconcileUserGroups(userId, username);
+    const result = await this.reconcileUserGroups(userId, username);
+    await this.notifyClaimsUpdated(userId);
+    return result;
   }
 
   /**
@@ -179,10 +178,12 @@ export class AdGroupService {
    * membership (apply immediately rather than waiting for next login).
    */
   async reapplyUserGroups(userId: string, username: string): Promise<string[]> {
-    return this.reconcileUserGroups(userId, username);
+    const result = await this.reconcileUserGroups(userId, username);
+    await this.notifyClaimsUpdated(userId);
+    return result;
   }
 
-  /** Shared group-rule reconciliation over observed AD + local memberships. */
+  /** Shared namespace-membership reconciliation over observed AD + local memberships. */
   private async reconcileUserGroups(userId: string, username: string): Promise<string[]> {
     const observed = await this.prisma.userAdGroup.findMany({
       where: { userId },
@@ -191,14 +192,8 @@ export class AdGroupService {
     const groupKeys = observed.map((r) => r.groupKey);
     const includeShape = {
       namespaces: { select: { service: true } },
-      roles: {
-        include: {
-          role: {
-            select: { id: true, claims: { select: { claimKey: true } } },
-          },
-        },
-      },
-      claims: { select: { claimKey: true } },
+      roles: { select: { id: true } },
+      claims: { select: { id: true } },
     } as const;
 
     // AD-sourced groups match observed memberOf keys; local groups match by
@@ -222,24 +217,11 @@ export class AdGroupService {
     const active = matched.filter((g) => g.status === 'active');
     const disabled = matched.filter((g) => g.status !== 'active');
 
-    // Desired sets from the active groups.
+    // Only namespace membership is materialized. Group claims and group-role
+    // assignments stay in their source tables and are read at token mint.
     const desiredNamespaces = new Set<string>();
-    const desiredRoles = new Map<string, string>(); // roleId → role namespace
-    const desiredClaims = new Set<string>();
     for (const g of active) {
       for (const n of g.namespaces) desiredNamespaces.add(n.service);
-      for (const gr of g.roles) {
-        const keys = gr.role.claims.map((c) => c.claimKey);
-        if (keys.length === 0) continue; // a role with no claims contributes nothing
-        let ns: string;
-        try {
-          ns = roleNamespaceOf(keys);
-        } catch {
-          continue; // malformed role — never happens through RoleService, skip safely
-        }
-        desiredRoles.set(gr.role.id, ns);
-      }
-      for (const c of g.claims) desiredClaims.add(c.claimKey);
     }
 
     const applied = await this.prisma.$transaction(async (tx) => {
@@ -265,80 +247,22 @@ export class AdGroupService {
         namespacesAdded.push(service);
       }
 
-      // 2) Roles — only applicable when the user holds the role's namespace.
-      const currentRoles = await tx.userRole.findMany({
-        where: { userId },
-        select: { id: true, roleId: true, assignedBy: true },
-      });
-      const rolesAdded: string[] = [];
-      const rolesRemoved: string[] = [];
-      const skippedRoles: string[] = [];
-      const applicableRoles = new Map<string, string>();
-      for (const [roleId, ns] of desiredRoles) {
-        if (held.has(ns)) applicableRoles.set(roleId, ns);
-        else skippedRoles.push(roleId);
-      }
-      for (const row of currentRoles) {
-        if (row.assignedBy === 'group-rule' && !applicableRoles.has(row.roleId)) {
-          await tx.userRole.delete({ where: { id: row.id } });
-          rolesRemoved.push(row.roleId);
-        }
-      }
-      const currentRoleIds = new Set(currentRoles.map((r) => r.roleId));
-      for (const roleId of applicableRoles.keys()) {
-        if (currentRoleIds.has(roleId)) continue; // admin-assigned rows are left alone
-        await tx.userRole.create({ data: { userId, roleId, assignedBy: 'group-rule', reason: 'AD group rule' } });
-        rolesAdded.push(roleId);
-      }
-
-      // 3) Claims — applicable when the user holds the claim's namespace.
-      const applicableClaims = new Set<string>();
-      const skippedClaims: string[] = [];
-      for (const key of desiredClaims) {
-        if (held.has(key.split('.')[0]!)) applicableClaims.add(key);
-        else skippedClaims.push(key);
-      }
-      const currentGrants = await tx.grant.findMany({
-        where: { userId },
-        select: { id: true, claimKey: true, grantedBy: true },
-      });
-      const claimsAdded: string[] = [];
-      const claimsRemoved: string[] = [];
-      for (const row of currentGrants) {
-        if (row.grantedBy === 'group-rule' && !applicableClaims.has(row.claimKey)) {
-          await tx.grant.delete({ where: { id: row.id } });
-          claimsRemoved.push(row.claimKey);
-        }
-      }
-      const currentGrantKeys = new Set(currentGrants.map((g) => g.claimKey));
-      for (const claimKey of applicableClaims) {
-        if (currentGrantKeys.has(claimKey)) continue; // admin grant survives untouched
-        await tx.grant.create({ data: { userId, claimKey, grantedBy: 'group-rule', reason: 'AD group rule' } });
-        claimsAdded.push(claimKey);
-      }
+      // Clean up rows materialized by older versions. Group rules are never
+      // copied into either per-user source after this reconciliation.
+      const legacyRoles = await tx.userRole.deleteMany({ where: { userId, assignedBy: 'group-rule' } });
+      const legacyClaims = await tx.grant.deleteMany({ where: { userId, grantedBy: 'group-rule' } });
 
       return {
         namespacesAdded,
         namespacesRemoved,
-        rolesAdded,
-        rolesRemoved,
-        claimsAdded,
-        claimsRemoved,
-        skippedRoles,
-        skippedClaims,
+        legacyRolesRemoved: legacyRoles.count,
+        legacyClaimsRemoved: legacyClaims.count,
       };
     });
 
     const changed =
       applied.namespacesAdded.length + applied.namespacesRemoved.length +
-        applied.rolesAdded.length + applied.rolesRemoved.length +
-        applied.claimsAdded.length + applied.claimsRemoved.length > 0;
-
-    if (changed) {
-      await this.broker
-        .publish('iam.user.claims.updated', { sub: userId }, this.brokerIdpKey)
-        .catch((err) => this.logger.warn(`iam.user.claims.updated publish failed: ${err}`));
-    }
+        applied.legacyRolesRemoved + applied.legacyClaimsRemoved > 0;
 
     if (changed || active.length > 0 || disabled.length > 0) {
       await this.securityEvents.record({
@@ -350,15 +274,14 @@ export class AdGroupService {
           matchedGroups: matched.map((g) => g.groupName),
           disabledGroups: disabled.map((g) => g.groupName),
           namespaces: { applied: applied.namespacesAdded, removed: applied.namespacesRemoved },
-          roles: { applied: applied.rolesAdded, removed: applied.rolesRemoved },
-          claims: { applied: applied.claimsAdded, removed: applied.claimsRemoved },
-          ...(applied.skippedRoles.length > 0 ? { skippedRoles: applied.skippedRoles } : {}),
-          ...(applied.skippedClaims.length > 0 ? { skippedNoNamespace: applied.skippedClaims } : {}),
+          groupRoleRules: active.reduce((count, group) => count + group.roles.length, 0),
+          groupClaimRules: active.reduce((count, group) => count + group.claims.length, 0),
+          legacyMaterializedRowsRemoved: applied.legacyRolesRemoved + applied.legacyClaimsRemoved,
         },
       });
     }
 
-    return [...applied.claimsAdded];
+    return [];
   }
 
   // ── admin CRUD ────────────────────────────────────────────
@@ -375,7 +298,7 @@ export class AdGroupService {
         ...args,
         include: {
           namespaces: { select: { service: true } },
-          roles: { include: { role: { select: { id: true, name: true, claims: { select: { claimKey: true } } } } } },
+          roles: { include: { role: { select: { id: true, name: true, namespace: true } } } },
           claims: { select: { claimKey: true } },
         },
       }),
@@ -422,22 +345,13 @@ export class AdGroupService {
       status: string;
       updatedAt: Date;
       namespaces: Array<{ service: string }>;
-      roles: Array<{ role: { id: string; name: string; claims: Array<{ claimKey: string }> } }>;
+      roles: Array<{ role: { id: string; name: string; namespace: string } }>;
       claims: Array<{ claimKey: string }>;
     },
     memberCount: number,
   ): AdGroupView {
     const roles: AdGroupRoleView[] = g.roles
-      .map((gr) => {
-        const keys = gr.role.claims.map((c) => c.claimKey);
-        let namespace = '';
-        try {
-          namespace = keys.length > 0 ? roleNamespaceOf(keys) : '';
-        } catch {
-          namespace = '';
-        }
-        return { id: gr.role.id, name: gr.role.name, namespace };
-      })
+      .map((gr) => ({ id: gr.role.id, name: gr.role.name, namespace: gr.role.namespace }))
       .sort((a, b) => a.name.localeCompare(b.name));
     return {
       id: g.id,
@@ -447,7 +361,7 @@ export class AdGroupService {
       status: g.status === 'active' ? 'active' : 'disabled',
       namespaces: g.namespaces.map((n) => n.service).sort(),
       roles,
-      claims: g.claims.map((c) => c.claimKey).sort(),
+      claims: normalizeClaimPattern(g.claims.map((c) => c.claimKey)),
       memberCount,
       updatedAt: g.updatedAt,
     };
@@ -458,7 +372,7 @@ export class AdGroupService {
       where: { id },
       include: {
         namespaces: { select: { service: true } },
-        roles: { include: { role: { select: { id: true, name: true, claims: { select: { claimKey: true } } } } } },
+        roles: { include: { role: { select: { id: true, name: true, namespace: true } } } },
         claims: { select: { claimKey: true } },
       },
     });
@@ -531,9 +445,11 @@ export class AdGroupService {
       status?: unknown;
       namespaces?: unknown;
       roleIds?: unknown;
-      claimKeys?: unknown;
     },
   ): Promise<AdGroupView> {
+    if (Object.prototype.hasOwnProperty.call(patch, 'claimKeys')) {
+      throw new ClaimValidationError('claimKeys must be replaced with PUT /ad-groups/:id/claims');
+    }
     const group = await this.prisma.adGroup.findUnique({ where: { id } });
     if (!group) throw new ClaimNotFoundError(`group '${id}' not found`);
 
@@ -565,15 +481,6 @@ export class AdGroupService {
       if (missing.length > 0) throw new ClaimValidationError(`unknown role(s): ${missing.join(', ')}`);
     }
 
-    let claimKeyList: string[] | undefined;
-    if (patch.claimKeys !== undefined) {
-      if (!Array.isArray(patch.claimKeys) || patch.claimKeys.some((c) => typeof c !== 'string' || !c.trim())) {
-        throw new ClaimValidationError('claimKeys must be an array of claim keys');
-      }
-      claimKeyList = [...new Set(patch.claimKeys.map((c) => (c as string).trim()))];
-      for (const key of claimKeyList) await assertGrantable(this.prisma, key);
-    }
-
     await this.prisma.$transaction(async (tx) => {
       await tx.adGroup.update({ where: { id }, data: { status } });
 
@@ -595,14 +502,6 @@ export class AdGroupService {
         }
       }
 
-      if (claimKeyList !== undefined) {
-        await tx.adGroupClaim.deleteMany({ where: { adGroupId: id, claimKey: { notIn: claimKeyList } } });
-        const existing = await tx.adGroupClaim.findMany({ where: { adGroupId: id }, select: { claimKey: true } });
-        const have = new Set(existing.map((e) => e.claimKey));
-        for (const claimKey of claimKeyList) {
-          if (!have.has(claimKey)) await tx.adGroupClaim.create({ data: { adGroupId: id, claimKey } });
-        }
-      }
     });
 
     if (group.source === 'local') {
@@ -610,6 +509,32 @@ export class AdGroupService {
     } else {
       await this.reapplyAdGroupMembers(group.groupKey);
     }
+    return this.viewById(id);
+  }
+
+  /** Replace one group's complete direct claim pattern. */
+  async setGroupClaimPattern(id: string, claimKeys: unknown, expectedClaims?: unknown): Promise<AdGroupView> {
+    const group = await this.prisma.adGroup.findUnique({ where: { id } });
+    if (!group) throw new ClaimNotFoundError(`group '${id}' not found`);
+    const claims = await validateClaimPattern(this.prisma, claimKeys);
+    const expected = expectedClaims === undefined ? undefined : normalizeClaimPattern(expectedClaims);
+
+    await this.prisma.$transaction(async (tx) => {
+      const rows = await tx.adGroupClaim.findMany({ where: { adGroupId: id }, select: { claimKey: true } });
+      const stored = rows.map((row) => row.claimKey).sort();
+      const current = normalizeClaimPattern(stored);
+      if (expected && JSON.stringify(current) !== JSON.stringify(expected)) {
+        throw new ClaimConflictError(`claims for group '${group.groupName}' changed; reload the current pattern and retry`);
+      }
+      if (JSON.stringify(stored) === JSON.stringify(claims)) return;
+      await tx.adGroupClaim.deleteMany({ where: { adGroupId: id } });
+      if (claims.length > 0) {
+        await tx.adGroupClaim.createMany({ data: claims.map((claimKey) => ({ adGroupId: id, claimKey })) });
+      }
+    }, { isolationLevel: 'Serializable' });
+
+    if (group.source === 'local') await this.reapplyLocalGroupMembers(id);
+    else await this.reapplyAdGroupMembers(group.groupKey);
     return this.viewById(id);
   }
 
@@ -622,6 +547,7 @@ export class AdGroupService {
     for (const m of members) {
       try {
         await this.reconcileUserGroups(m.user.id, m.user.username);
+        await this.notifyClaimsUpdated(m.user.id);
       } catch (err) {
         this.logger.warn(`group rules re-apply failed for '${m.user.username}': ${String(err)}`);
       }
@@ -642,6 +568,7 @@ export class AdGroupService {
     for (const m of members) {
       try {
         await this.reconcileUserGroups(m.user.id, m.user.username);
+        await this.notifyClaimsUpdated(m.user.id);
       } catch (err) {
         this.logger.warn(`group rules re-apply failed for '${m.user.username}': ${String(err)}`);
       }
@@ -649,12 +576,24 @@ export class AdGroupService {
   }
 
   async deleteGroup(id: string): Promise<void> {
-    const group = await this.prisma.adGroup.findUnique({ where: { id }, select: { id: true, source: true } });
+    const group = await this.prisma.adGroup.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        source: true,
+        groupKey: true,
+        localMembers: { select: { user: { select: { id: true, username: true } } } },
+      },
+    });
     if (!group) throw new ClaimNotFoundError(`group '${id}' not found`);
     if (group.source === 'ad') {
       throw new ClaimValidationError('AD groups are provisioned from the directory — disable the group instead of deleting it');
     }
     await this.prisma.adGroup.delete({ where: { id } });
+    for (const member of group.localMembers) {
+      await this.reconcileUserGroups(member.user.id, member.user.username);
+      await this.notifyClaimsUpdated(member.user.id);
+    }
   }
 
   async groupMembers(id: string): Promise<{
@@ -722,6 +661,7 @@ export class AdGroupService {
       });
     }
     await this.reconcileUserGroups(user.id, user.username);
+    await this.notifyClaimsUpdated(user.id);
     return { groupId, userId, added: !existing };
   }
 
@@ -736,5 +676,12 @@ export class AdGroupService {
     if (!user) throw new ClaimNotFoundError(`user '${userId}' not found`);
     await this.prisma.localGroupMember.deleteMany({ where: { adGroupId: groupId, userId } });
     await this.reconcileUserGroups(user.id, user.username);
+    await this.notifyClaimsUpdated(user.id);
+  }
+
+  private async notifyClaimsUpdated(userId: string): Promise<void> {
+    await this.broker
+      .publish('iam.user.claims.updated', { sub: userId }, this.brokerIdpKey)
+      .catch((err) => this.logger.warn(`iam.user.claims.updated publish failed: ${err}`));
   }
 }

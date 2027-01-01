@@ -99,11 +99,11 @@ describe('Trusted clients + svc write API (e2e)', () => {
     // the HR client is untrusted; hrId IS related to it? No — hrId holds 'sales'.
     // The no-oracle property: 403 for a member AND for a random uuid.
     const asMember = await request(app.getHttpServer())
-      .post(`/api/svc/me/users/${hrId}/claims`)
+      .put(`/api/svc/me/users/${hrId}/claims`)
       .set('authorization', basic(HR_CLIENT.clientId, HR_CLIENT.clientSecret))
       .send({ claims: ['hr.employees.list'] });
     const asGhost = await request(app.getHttpServer())
-      .post(`/api/svc/me/users/00000000-0000-0000-0000-000000000000/claims`)
+      .put(`/api/svc/me/users/00000000-0000-0000-0000-000000000000/claims`)
       .set('authorization', basic(HR_CLIENT.clientId, HR_CLIENT.clientSecret))
       .send({ claims: ['hr.employees.list'] });
     expect(asMember.status).toBe(403);
@@ -120,7 +120,7 @@ describe('Trusted clients + svc write API (e2e)', () => {
       .expect(200);
 
     const write = await request(app.getHttpServer())
-      .post(`/api/svc/me/users/${hrId}/claims`)
+      .put(`/api/svc/me/users/${hrId}/claims`)
       .set('authorization', basic(SALES_CLIENT.clientId, SALES_CLIENT.clientSecret))
       .send({ claims: ['sales.deals.list'] })
       .expect(403);
@@ -160,7 +160,7 @@ describe('Trusted clients + svc write API (e2e)', () => {
 
     // First write: add a second claim.
     const r1 = await request(app.getHttpServer())
-      .post(`/api/svc/me/users/${hrId}/claims`)
+      .put(`/api/svc/me/users/${hrId}/claims`)
       .set('authorization', basic(SALES_CLIENT.clientId, SALES_CLIENT.clientSecret))
       .send({ claims: ['sales.deals.list', 'sales.deals.close'] })
       .expect(200);
@@ -179,7 +179,7 @@ describe('Trusted clients + svc write API (e2e)', () => {
 
     // Second write: drop both by omission — replace-exact means revoke.
     const r2 = await request(app.getHttpServer())
-      .post(`/api/svc/me/users/${hrId}/claims`)
+      .put(`/api/svc/me/users/${hrId}/claims`)
       .set('authorization', basic(SALES_CLIENT.clientId, SALES_CLIENT.clientSecret))
       .send({ claims: [] })
       .expect(200);
@@ -198,7 +198,7 @@ describe('Trusted clients + svc write API (e2e)', () => {
 
   it('trusted client: cross-namespace keys are rejected with 400', async () => {
     const res = await request(app.getHttpServer())
-      .post(`/api/svc/me/users/${hrId}/claims`)
+      .put(`/api/svc/me/users/${hrId}/claims`)
       .set('authorization', basic(SALES_CLIENT.clientId, SALES_CLIENT.clientSecret))
       .send({ claims: ['hr.employees.list'] }) // hr key through the sales client
       .expect(400);
@@ -207,7 +207,7 @@ describe('Trusted clients + svc write API (e2e)', () => {
 
   it('trusted client: unknown catalog keys are rejected with 400', async () => {
     const res = await request(app.getHttpServer())
-      .post(`/api/svc/me/users/${hrId}/claims`)
+      .put(`/api/svc/me/users/${hrId}/claims`)
       .set('authorization', basic(SALES_CLIENT.clientId, SALES_CLIENT.clientSecret))
       .send({ claims: ['sales.deals.teleport'] })
       .expect(400);
@@ -223,7 +223,7 @@ describe('Trusted clients + svc write API (e2e)', () => {
     });
     const stranger = await prisma.user.findUniqueOrThrow({ where: { username: 'svc-stranger' } });
     const res = await request(app.getHttpServer())
-      .post(`/api/svc/me/users/${stranger.id}/claims`)
+      .put(`/api/svc/me/users/${stranger.id}/claims`)
       .set('authorization', basic(SALES_CLIENT.clientId, SALES_CLIENT.clientSecret))
       .send({ claims: ['sales.deals.list'] })
       .expect(404);

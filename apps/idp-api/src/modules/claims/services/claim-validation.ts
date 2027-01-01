@@ -9,7 +9,8 @@ import type { PrismaProvider } from '#common/infrastructure/database/prisma.prov
  * what makes a claim grantable; service/controller-level grants must
  * reference a known node.
  *
- * Used by direct grants, roles, and AD group rules so the three cannot drift.
+ * Used by direct grants, roles, and group claims so source writes share one
+ * catalog and key-shape policy.
  */
 export async function assertGrantable(prisma: PrismaProvider, claimKey: string): Promise<void> {
   const parsed = parseClaimKey(claimKey);
@@ -44,9 +45,36 @@ export async function assertGrantable(prisma: PrismaProvider, claimKey: string):
   }
 }
 
+/**
+ * Normalize one source's stored claim pattern. An explicit ancestor owns all
+ * descendants, so `[sales, sales.orders.read]` is stored as `[sales]`. This
+ * deliberately does not collapse complete leaf sets into wildcards; that is
+ * token-time reduction, where coverage is evaluated across every source.
+ */
+export function normalizeClaimPattern(input: unknown): string[] {
+  if (!Array.isArray(input)) throw new ClaimValidationError('claims must be an array of claim keys');
+  if (input.some((key) => typeof key !== 'string' || key.trim().length === 0)) {
+    throw new ClaimValidationError('claims must contain only non-empty claim keys');
+  }
+  const unique = [...new Set((input as string[]).map((key) => key.trim()))];
+  return unique
+    .filter((key) => !unique.some((ancestor) => ancestor !== key && key.startsWith(`${ancestor}.`)))
+    .sort();
+}
+
+/** Validate every submitted entry, including redundant descendants, then normalize. */
+export async function validateClaimPattern(prisma: PrismaProvider, input: unknown): Promise<string[]> {
+  if (!Array.isArray(input)) throw new ClaimValidationError('claims must be an array of claim keys');
+  if (input.some((key) => typeof key !== 'string' || key.trim().length === 0)) {
+    throw new ClaimValidationError('claims must contain only non-empty claim keys');
+  }
+  const unique = [...new Set((input as string[]).map((key) => key.trim()))];
+  for (const key of unique) await assertGrantable(prisma, key);
+  return normalizeClaimPattern(unique);
+}
+
 /** The single namespace a set of claim keys must share (roles). Throws when
- *  keys span namespaces — the single-namespace constraint enforced at create
- *  AND at every membership edit. */
+ *  keys span namespaces — enforced at creation and pattern replacement. */
 export function roleNamespaceOf(claimKeys: string[]): string {
   const namespaces = [...new Set(claimKeys.map((k) => k.split('.')[0]!))];
   if (namespaces.length > 1) {

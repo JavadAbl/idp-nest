@@ -62,9 +62,9 @@ export class IdentityResolverService {
       throw new UnauthorizedException('account disabled');
     }
 
-    // 4) Directory-driven authorization: record AD group membership and apply
-    // configured AD group namespaces/roles/claims (docs/03). Group-derived
-    // rows carry provenance 'group-rule' — admin assignments are untouched.
+    // 4) Record AD group membership. Group namespace memberships are
+    // reconciled, while group claims and roles remain in their source tables
+    // and are resolved with the user's other sources at token mint (docs/03).
     await this.groupClaims.applyGroupsForUser(user.id, user.username, adIdentity.groups ?? []);
 
     return { user };

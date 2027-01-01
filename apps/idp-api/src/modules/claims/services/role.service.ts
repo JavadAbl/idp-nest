@@ -2,8 +2,8 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { PrismaProvider } from '#common/infrastructure/database/prisma.provider.js';
 import { BrokerService } from '#common/infrastructure/broker/broker.service.js';
 import { BROKER_IDP_KEY } from '#common/infrastructure/broker/broker.module.js';
-import { ClaimNotFoundError, ClaimValidationError } from './claim-errors.js';
-import { assertGrantable, roleNamespaceOf } from './claim-validation.js';
+import { ClaimConflictError, ClaimNotFoundError, ClaimValidationError } from './claim-errors.js';
+import { normalizeClaimPattern, roleNamespaceOf, validateClaimPattern } from './claim-validation.js';
 import { qualifyClientName } from '#common/utils/client-name.js';
 import { GetManyQueryType } from '#common/dto/request/get-many-query.js';
 import { buildFindManyArgs } from '#common/utils/prisma-util.js';
@@ -17,10 +17,9 @@ import { buildFindManyArgs } from '#common/utils/prisma-util.js';
  *
  * A role is bound to a SINGLE namespace: every claim key it holds must
  * share the same first segment (an 'hr-admin' role may only carry hr.*
- * claims). The namespace is derived from the keys, not stored — it cannot
- * drift — and answers 'which namespace does this role serve' from the role
- * alone. A user may hold ZERO or many roles; each role's namespace must be
- * one the user holds (assignment gate below).
+ * claims). The namespace is stored independently from its pattern, so an
+ * empty pattern still has a stable assignment gate. A user may hold ZERO
+ * or many roles; each role's namespace must be one the user holds.
  *
  * Write rules mirror the direct-grant path:
  * - claim keys are validated with the SAME catalog rules (a full key must
@@ -33,7 +32,7 @@ import { buildFindManyArgs } from '#common/utils/prisma-util.js';
 export interface RoleView {
   id: string;
   name: string;
-  /** Derived from the claim set's shared first segment (never stored). */
+  /** Namespace owner stored independently of the claim pattern. */
   namespace: string;
   description: string | null;
   claims: string[];
@@ -71,25 +70,12 @@ export class RoleService {
     namespace: string,
     query: GetManyQueryType,
   ): Promise<{ items: RoleView[]; totalCount: number }> {
-    // every claim must live under the namespace AND at least one must exist:
-    // a role is single-namespace by invariant, so `some` alone would also
-    // list a malformed multi-namespace row in both namespaces' lists.
-    const inNamespace = {
-      OR: [{ claimKey: namespace }, { claimKey: { startsWith: `${namespace}.` } }],
-    };
-    return this.getManyRoles(query, {
-      claims: { some: inNamespace, every: inNamespace },
-    });
+    return this.getManyRoles(query, { namespace });
   }
 
   private async getManyRoles(
     query: GetManyQueryType,
-    where?: {
-      claims?: {
-        some: { OR: Array<{ claimKey: string | { startsWith: string } }> };
-        every: { OR: Array<{ claimKey: string | { startsWith: string } }> };
-      };
-    },
+    where?: { namespace?: string },
   ): Promise<{ items: RoleView[]; totalCount: number }> {
     const args = buildFindManyArgs<'Role'>(query, {
       where,
@@ -124,7 +110,7 @@ export class RoleService {
    */
   async roleKeysForUser(userId: string): Promise<string[]> {
     const rows = await this.prisma.userRole.findMany({
-      where: { userId },
+      where: { userId, assignedBy: { not: 'group-rule' } },
       include: { role: { include: { claims: { select: { claimKey: true } } } } },
     });
     const keys = new Set<string>();
@@ -135,13 +121,13 @@ export class RoleService {
   /** Which roles a user holds, for the console's per-user view. */
   async rolesForUser(userId: string): Promise<Array<{ id: string; name: string; namespace: string; claims: string[] }>> {
     const rows = await this.prisma.userRole.findMany({
-      where: { userId },
+      where: { userId, assignedBy: { not: 'group-rule' } },
       include: { role: { include: { claims: { select: { claimKey: true } } } } },
     });
     return rows.map((r) => ({
       id: r.roleId,
       name: r.role.name,
-      namespace: namespaceOf(r.role.claims.map((c) => c.claimKey)),
+      namespace: r.role.namespace,
       claims: r.role.claims.map((c) => c.claimKey).sort(),
     }));
   }
@@ -149,8 +135,7 @@ export class RoleService {
   // ── namespace-scoped operations (/svc surface) ────────────
   //
   // A trusted client manages roles inside its OWN service namespace only.
-  // A role's namespace is derived from its claim keys (single-namespace
-  // rule above), so ownership is a comparison rather than a stored column.
+  // A role's namespace is stored independently of its claim pattern.
   // Cross-namespace ids are reported as not-found — a client must not even
   // learn that a role in another namespace exists.
 
@@ -161,45 +146,43 @@ export class RoleService {
   async createRoleInNamespace(
     namespace: string,
     name: string,
-    claimKeys: string[],
+    claimKeys: unknown,
     by: string,
     description?: string,
   ): Promise<RoleView> {
-    if (!Array.isArray(claimKeys)) {
-      throw new ClaimValidationError('claimKeys must be an array of claim keys');
-    }
-    const claims = [...new Set(claimKeys.map((k) => (typeof k === 'string' ? k.trim() : '')).filter(Boolean))];
+    this.assertKeysInNamespace(namespace, normalizeClaimPattern(claimKeys));
+    const claims = await validateClaimPattern(this.prisma, claimKeys);
     this.assertKeysInNamespace(namespace, claims);
     const qualifiedName = qualifyClientName(namespace, name);
     return this.createRole(qualifiedName, claims, by, description);
   }
 
-  /** Edit a role in `namespace`; replacing its claim set may not leave it.
-   *  A renamed role is namespaced the same way as creation. */
+  /** Edit role metadata in `namespace`. Claim patterns use the dedicated PUT. */
   async updateRoleInNamespace(
     namespace: string,
     id: string,
-    payload: { name?: string; description?: string | null; claimKeys?: string[] },
-    by: string,
+    payload: { name?: string; description?: string | null },
   ): Promise<RoleView> {
     await this.assertRoleInNamespace(id, namespace);
-    if (payload.claimKeys !== undefined) {
-      if (!Array.isArray(payload.claimKeys)) {
-        throw new ClaimValidationError('claimKeys must be an array of claim keys');
-      }
-      const claims = [
-        ...new Set(payload.claimKeys.map((k) => (typeof k === 'string' ? k.trim() : '')).filter(Boolean)),
-      ];
-      this.assertKeysInNamespace(namespace, claims);
-    }
     const qualified = payload.name !== undefined ? { ...payload, name: qualifyClientName(namespace, payload.name) } : payload;
-    return this.updateRole(id, qualified, by);
+    return this.updateRole(id, qualified);
   }
 
   /** Delete a role in `namespace`; holders lose its keys (cascade). */
   async deleteRoleInNamespace(namespace: string, id: string): Promise<void> {
     await this.assertRoleInNamespace(id, namespace);
     return this.deleteRole(id);
+  }
+
+  async setRoleClaimPatternInNamespace(
+    namespace: string,
+    id: string,
+    claimKeys: unknown,
+    by: string,
+    expectedClaims?: unknown,
+  ): Promise<RoleView> {
+    await this.assertRoleInNamespace(id, namespace);
+    return this.setRoleClaimPattern(id, claimKeys, by, expectedClaims);
   }
 
   /** Assign a role in `namespace` to users; only members of that namespace
@@ -280,17 +263,8 @@ export class RoleService {
   }
 
   private async assertRoleInNamespace(id: string, namespace: string): Promise<void> {
-    const role = await this.prisma.role.findUnique({
-      where: { id },
-      include: { claims: { select: { claimKey: true } } },
-    });
-    // Empty-claim roles cannot be created through either surface; treat a
-    // malformed row as not-in-namespace rather than crashing the comparison.
-    if (!role || role.claims.length === 0) {
-      throw new ClaimNotFoundError(`role '${id}' not found in the '${namespace}' namespace`);
-    }
-    const roleNamespace = namespaceOf(role.claims.map((c) => c.claimKey));
-    if (roleNamespace !== namespace) {
+    const role = await this.prisma.role.findUnique({ where: { id }, select: { namespace: true } });
+    if (!role || role.namespace !== namespace) {
       throw new ClaimNotFoundError(`role '${id}' not found in the '${namespace}' namespace`);
     }
   }
@@ -299,15 +273,14 @@ export class RoleService {
 
   async createRole(
     name: string,
-    claimKeys: string[],
+    claimKeys: unknown,
     by: string,
     description?: string,
   ): Promise<RoleView> {
     this.assertRoleName(name);
-    const claims = [...new Set(claimKeys.map((k) => k.trim()).filter(Boolean))];
+    const claims = await validateClaimPattern(this.prisma, claimKeys);
     if (claims.length === 0) throw new ClaimValidationError('a role needs at least one claim key');
-    namespaceOf(claims); // single-namespace gate before any catalog work
-    for (const key of claims) await this.assertRoleClaim(key);
+    const namespace = namespaceOf(claims);
 
     const existing = await this.prisma.role.findUnique({ where: { name } });
     if (existing) throw new ClaimValidationError(`role name '${name}' is already taken`);
@@ -315,6 +288,7 @@ export class RoleService {
     const created = await this.prisma.role.create({
       data: {
         name,
+        namespace,
         description: description ?? null,
         claims: { create: claims.map((claimKey) => ({ claimKey, addedBy: by })) },
       },
@@ -324,25 +298,17 @@ export class RoleService {
   }
 
   /**
-   * Replace a role's claim set (its name too if given). Every holder's
+   * Replace role metadata. Claim patterns are changed through
+   * setRoleClaimPattern. Every holder's
    * effective claims change with their NEXT token — no per-user rows exist,
    * so there is nothing else to update. Publishes claims-updated per holder.
    */
   async updateRole(
     id: string,
-    payload: { name?: string; description?: string | null; claimKeys?: string[] },
-    by: string,
+    payload: { name?: string; description?: string | null },
   ): Promise<RoleView> {
-    const role = await this.prisma.role.findUnique({ where: { id }, include: { claims: true } });
+    const role = await this.prisma.role.findUnique({ where: { id } });
     if (!role) throw new ClaimNotFoundError(`role '${id}' not found`);
-
-    let claims = role.claims.map((c) => c.claimKey);
-    if (payload.claimKeys !== undefined) {
-      claims = [...new Set(payload.claimKeys.map((k) => k.trim()).filter(Boolean))];
-      if (claims.length === 0) throw new ClaimValidationError('a role needs at least one claim key');
-      namespaceOf(claims); // single-namespace gate: the edit may not widen it
-      for (const key of claims) await this.assertRoleClaim(key);
-    }
 
     let name = role.name;
     if (payload.name !== undefined && payload.name !== role.name) {
@@ -352,22 +318,47 @@ export class RoleService {
       name = payload.name;
     }
 
-    // Membership rewrite in one transaction: delete-then-create is simplest
-    // and the table is small (a role holds a handful of keys).
-    const updated = await this.prisma.$transaction(async (tx) => {
-      await tx.roleClaim.deleteMany({ where: { roleId: id } });
-      return tx.role.update({
-        where: { id },
-        data: {
-          name,
-          description: payload.description === undefined ? role.description : payload.description,
-          claims: { create: claims.map((claimKey) => ({ claimKey, addedBy: by })) },
-        },
-        include: { claims: { select: { claimKey: true } }, _count: { select: { users: true } } },
-      });
+    const updated = await this.prisma.role.update({
+      where: { id },
+      data: { name, description: payload.description === undefined ? role.description : payload.description },
+      include: { claims: { select: { claimKey: true } }, _count: { select: { users: true } } },
     });
 
     const view = this.toView(updated);
+    await this.notifyHolders(id);
+    return view;
+  }
+
+  /** Replace one role's complete claim pattern. An empty array clears it. */
+  async setRoleClaimPattern(
+    id: string,
+    claimKeys: unknown,
+    by: string,
+    expectedClaims?: unknown,
+  ): Promise<RoleView> {
+    const role = await this.prisma.role.findUnique({ where: { id } });
+    if (!role) throw new ClaimNotFoundError(`role '${id}' not found`);
+    this.assertKeysInNamespace(role.namespace, normalizeClaimPattern(claimKeys));
+    const claims = await validateClaimPattern(this.prisma, claimKeys);
+    this.assertKeysInNamespace(role.namespace, claims);
+    const expected = expectedClaims === undefined ? undefined : normalizeClaimPattern(expectedClaims);
+    if (expected) this.assertKeysInNamespace(role.namespace, expected);
+
+    await this.prisma.$transaction(async (tx) => {
+      const rows = await tx.roleClaim.findMany({ where: { roleId: id }, select: { claimKey: true } });
+      const stored = rows.map((row) => row.claimKey).sort();
+      const current = normalizeClaimPattern(stored);
+      if (expected && JSON.stringify(current) !== JSON.stringify(expected)) {
+        throw new ClaimConflictError(`claims for role '${role.name}' changed; reload the current pattern and retry`);
+      }
+      if (JSON.stringify(stored) === JSON.stringify(claims)) return;
+      await tx.roleClaim.deleteMany({ where: { roleId: id } });
+      if (claims.length > 0) {
+        await tx.roleClaim.createMany({ data: claims.map((claimKey) => ({ roleId: id, claimKey, addedBy: by })) });
+      }
+    }, { isolationLevel: 'Serializable' });
+
+    const view = await this.getRole(id);
     await this.notifyHolders(id);
     return view;
   }
@@ -384,7 +375,7 @@ export class RoleService {
   // ── assignment ────────────────────────────────────────────
 
   /** Assign a role to many users. Per-user failures are reported, not
-   *  thrown (same contract as claimsBulkGrant) — one bad id must not
+   *  thrown — one bad id must not
    *  discard the batch.
    *
    *  Namespace gate (docs/06): a user may only receive a role if they hold
@@ -406,14 +397,9 @@ export class RoleService {
     assignedIds: string[];
     skipped: Array<{ userId: string; reason: string }>;
   }> {
-    const role = await this.prisma.role.findUnique({
-      where: { id: roleId },
-      include: { claims: { select: { claimKey: true } } },
-    });
+    const role = await this.prisma.role.findUnique({ where: { id: roleId } });
     if (!role) throw new ClaimNotFoundError(`role '${roleId}' not found`);
-    if (role.claims.length === 0) throw new ClaimValidationError(`role '${roleId}' has no claims`);
-
-    const needed = [namespaceOf(role.claims.map((c) => c.claimKey))];
+    const needed = [role.namespace];
 
     const unique = [...new Set(userIds.filter((id) => typeof id === 'string' && id.trim()))];
     if (unique.length === 0) throw new ClaimValidationError('userIds must not be empty');
@@ -422,7 +408,7 @@ export class RoleService {
     const byId = new Map(users.map((u) => [u.id, u]));
 
     // Membership gate for the batch — one query, not N (same shape as
-    // claimsBulkGrant): rows for THIS role's namespace only, then the
+    // direct pattern write: rows for THIS role's namespace only, then the
     // per-user diff decides who is missing it.
     const memberships = await this.prisma.userNamespace.findMany({
       where: { userId: { in: unique }, service: { in: needed } },
@@ -489,6 +475,7 @@ export class RoleService {
   private toView(r: {
     id: string;
     name: string;
+    namespace: string;
     description: string | null;
     createdAt: Date;
     updatedAt: Date;
@@ -499,9 +486,9 @@ export class RoleService {
     return {
       id: r.id,
       name: r.name,
-      namespace: namespaceOf(keys),
+      namespace: r.namespace,
       description: r.description,
-      claims: keys.sort(),
+      claims: normalizeClaimPattern(keys),
       userCount: r._count.users,
       createdAt: r.createdAt,
       updatedAt: r.updatedAt,
@@ -514,20 +501,24 @@ export class RoleService {
     }
   }
 
-  /** Same catalog rules as a direct grant — roles cannot smuggle a key
-   *  the grant path would reject (retired / not-in-catalog full keys are
-   *  refused; shorter keys are wildcard grants and must at least exist in
-   *  the catalog under their service[/controller]). */
-  private assertRoleClaim(claimKey: string): Promise<void> {
-    return assertGrantable(this.prisma, claimKey);
-  }
-
   private async notifyHolders(roleId: string): Promise<void> {
-    const holders = await this.prisma.userRole.findMany({
+    const groupAssignments = await this.prisma.adGroupRole.findMany({
       where: { roleId },
-      select: { userId: true },
+      select: { adGroup: { select: { source: true, groupKey: true, localMembers: { select: { userId: true } } } } },
     });
-    for (const h of holders) await this.notifyClaimsUpdated(h.userId);
+    const adKeys = groupAssignments.filter((row) => row.adGroup.source === 'ad').map((row) => row.adGroup.groupKey);
+    const [direct, observed] = await Promise.all([
+      this.prisma.userRole.findMany({ where: { roleId }, select: { userId: true } }),
+      adKeys.length > 0
+        ? this.prisma.userAdGroup.findMany({ where: { groupKey: { in: adKeys } }, select: { userId: true } })
+        : Promise.resolve([]),
+    ]);
+    const userIds = new Set(direct.map((row) => row.userId));
+    for (const row of observed) userIds.add(row.userId);
+    for (const assignment of groupAssignments) {
+      for (const member of assignment.adGroup.localMembers) userIds.add(member.userId);
+    }
+    for (const userId of userIds) await this.notifyClaimsUpdated(userId);
   }
 
   private async notifyClaimsUpdated(userId: string): Promise<void> {

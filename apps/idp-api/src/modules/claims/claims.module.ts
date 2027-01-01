@@ -4,7 +4,6 @@ import { EffectiveClaimsService } from './services/effective-claims.service.js';
 import { ClaimsServiceContract } from './contracts/claims-service.contract.js';
 import { ClaimCatalogController } from './controllers/claim-catalog.controller.js';
 import { GrantController } from './controllers/grant.controller.js';
-import { BulkGrantController } from './controllers/bulk-grant.controller.js';
 import { RoleController } from './controllers/role.controller.js';
 import { RoleService } from './services/role.service.js';
 import { BrokerConsumersService } from './services/broker-consumers.service.js';
@@ -13,7 +12,7 @@ import { BrokerModule } from '#common/infrastructure/broker/broker.module.js';
 
 @Module({
   imports: [BrokerModule],
-  controllers: [ClaimCatalogController, GrantController, BulkGrantController, RoleController],
+  controllers: [ClaimCatalogController, GrantController, RoleController],
   providers: [
     { provide: ClaimsServiceContract, useClass: ClaimsService },
     EffectiveClaimsService,

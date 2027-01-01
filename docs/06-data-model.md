@@ -70,7 +70,7 @@ model ClaimCatalogEntry {
   grants Grant[]
 }
 
-/// Admin-granted claims. Raw grant strings ('inventory' | 'inventory.products' | full key).
+/// Direct per-user grants. Group claim patterns live in AdGroupClaim.
 model Grant {
   id         String   @id @default(uuid())
   userId     String
@@ -87,9 +87,9 @@ model Grant {
 }
 
 /// Roles (docs/04): a NAMED, reusable collection of claim keys bound to a
-/// SINGLE namespace (every key's first segment — an hr-admin role may only
-/// carry hr.* claims), assigned to many users instead of granting each
-/// claim per user. The keys UNION with direct grants at mint time
+/// SINGLE stored namespace (an hr-admin role may only carry hr.* claims),
+/// assigned to users or groups instead of granting each claim per user. The
+/// keys UNION with other independent sources at mint time
 /// (claimsGetForUser); the role is re-read at every mint, so editing its
 /// membership is instantly effective for every holder — no per-user grant
 /// rows exist.
@@ -98,6 +98,7 @@ model Grant {
 model Role {
   id          String       @id @default(uuid())
   name        String       @unique // 'hr-editor' — 2-50 chars, slug
+  namespace   String       // remains stable when the claim pattern is empty
   description String?
   claims      RoleClaim[]
   users       UserRole[]
@@ -122,10 +123,9 @@ model RoleClaim {
   @@index([claimKey])
 }
 
-/// User ↔ role assignment. A user may hold ZERO or many roles (each from
-/// any namespace they hold); their keys union with each other and with
-/// direct grants at mint time. Deleting a role cascades the assignment
-/// rows away — holders simply lose its keys.
+/// Direct user ↔ role assignment. Group role assignments live in AdGroupRole.
+/// A user may hold ZERO or many direct roles; their keys union with the
+/// independent direct and group sources at mint time.
 model UserRole {
   id         String   @id @default(uuid())
   userId     String
@@ -267,6 +267,7 @@ model AuditEvent {
 
 - **Runtime state is not here.** Authorization codes, `oidc-provider` grants, rotated refresh-token families and the deny-list live in **Redis** (via an `oidc-provider` adapter); SQL Server holds only durable data. `prisma/seed.ts` seeds the two dev users (`admin`, `jdoe`) only — OIDC clients are registered through the admin console/API and are not seeded.
 - **`Grant.claimKey` vs catalog FK**: grants at `service` / `service.controller` level have no catalog leaf, so the FK is optional; full-key grants resolve to catalog rows. Validation: a grant must be either a known `service`, a known `service.controller` pair, or an **approved** full key.
-- **AD groups** — directory groups arrive via `memberOf` at AD login and directory sync and are persisted as last-observed membership (`UserAdGroup`). Groups are **auto-provisioned** (`AdGroup` rows, matched by lowercased CN) as soon as they are seen in login or sync `memberOf` — no manual add; admins only edit a group's `AdGroupNamespace` / `AdGroupRole` / `AdGroupClaim` rows and its `active`/`disabled` status. Active group assignments are applied to members at login/sync with provenance `group-rule` (namespace first, then roles, then claims); rule edits (namespaces/roles/claims/status) on a group also re-apply immediately to its already-observed members (`UserAdGroup` matches for AD groups, `LocalGroupMember` for local groups). A disabled group's rules stop applying but never block login. **Local groups** (`AdGroup.source='local'`) are created manually; their stored name always carries a ` (local)` postfix (e.g. `Contractors (local)`) so the unique `groupKey` can never collide with an AD group's CN. Their membership lives in `LocalGroupMember` (separate from `UserAdGroup`, so directory sync never touches it); rule edits and member add/remove re-apply to the affected user immediately. AD-provisioned groups cannot be deleted (disable instead).
+- **AD groups** — directory groups arrive via `memberOf` at AD login and directory sync and are persisted as last-observed membership (`UserAdGroup`). Groups are **auto-provisioned** (`AdGroup` rows, matched by lowercased CN) as soon as they are seen in login or sync `memberOf` — no manual add; admins edit `AdGroupNamespace`, `AdGroupRole`, and `AdGroupClaim` source rows plus the group's active/disabled state. Group role and claim rules are read for current members at token mint; they are never copied into `Grant` or `UserRole`. Only group-derived namespace membership is reconciled into `UserNamespace` with `assignedBy='group-rule'`. Rule edits, membership changes, and group status changes publish claims-updated events to affected users. A disabled group's rules stop applying but never block login. **Local groups** (`AdGroup.source='local'`) are created manually; their stored name always carries a ` (local)` postfix (e.g. `Contractors (local)`) so the unique `groupKey` can never collide with an AD group's CN. Their membership lives in `LocalGroupMember` (separate from `UserAdGroup`, so directory sync never touches it). AD-provisioned groups cannot be deleted (disable instead).
+- **Claim source pattern writes** — direct user grants, role claims, and group claims are each replaced with a full `PUT` for one source. Each write validates and removes descendants covered by an explicit ancestor in that same source. Complete leaf sets stay intact and may reduce to a wildcard only after all user sources are unioned at token mint.
 - **SQL Server** — the schema targets `sqlserver` via `@prisma/adapter-mssql`; list-like fields (redirect URIs, client IDs, JSON blobs) are stored as `NVARCHAR` JSON strings, all string columns carry explicit `@db.NVarChar` lengths, and the `(source, externalId)` unique index is filtered to `externalId IS NOT NULL` so multiple local users (NULL `externalId`) coexist.
 - Migrations: `prisma migrate dev` for dev; prod migration strategy follows the template's `docker-entrypoint.sh` flow.

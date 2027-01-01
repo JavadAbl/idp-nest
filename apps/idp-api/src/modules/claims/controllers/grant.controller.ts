@@ -1,7 +1,6 @@
-import { Controller, Get, Post, Delete, Param, Body, HttpCode, HttpStatus } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Param, Put, UseGuards } from '@nestjs/common';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { ClaimsServiceContract } from '../contracts/claims-service.contract.js';
-import { UseGuards } from '@nestjs/common';
 import { AdminGuard, ADMIN_CLAIMS } from '#common/guards/admin.guard.js';
 import { RequireAdminClaim } from '#common/guards/require-admin-claim.decorator.js';
 import { mapClaimErrors } from './claim-errors.js';
@@ -19,15 +18,14 @@ export class GrantController {
   ) {}
 
   @Get()
-  @ApiOperation({ summary: "Raw grants of a user (admin)" })
+  @ApiOperation({ summary: "Direct grants of a user (admin); role and group sources are separate" })
   claimsListForUser(@Param('userId') userId: string) {
     return this.claimsService.claimsListForUser(userId);
   }
 
   @Get('effective')
   @ApiOperation({
-    summary:
-      'Effective permissions of a user: grants + provenance (admin / AD group-rule / broker) + catalog status',
+    summary: 'All direct, role, and group claim contributions with source identity and catalog status',
   })
   async getEffectiveClaims(@Param('userId') userId: string) {
     const view = await this.effectiveClaims.effectiveClaimsForUser(userId);
@@ -35,22 +33,23 @@ export class GrantController {
     return view;
   }
 
-  @Post()
-  @HttpCode(HttpStatus.NO_CONTENT)
-  @ApiOperation({ summary: 'Grant a claim at any level: service | service.controller | full key' })
-  async claimGrant(
+  @Put('direct/:namespace')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Replace the complete direct grant pattern for one user namespace' })
+  async setDirectClaims(
     @Param('userId') userId: string,
-    @Body() body: { claimKey: string; reason?: string },
-  ): Promise<void> {
-    await mapClaimErrors(() => this.claimsService.claimGrant(userId, body.claimKey, 'bootstrap-admin', body.reason));
-  }
-
-  @Delete(':claimKey')
-  @HttpCode(HttpStatus.NO_CONTENT)
-  @ApiOperation({ summary: 'Revoke a grant' })
-  async claimRevoke(@Param('userId') userId: string, @Param('claimKey') claimKey: string): Promise<void> {
-    // Unknown user → 404 (a revoke on a non-existent user is a dead reference,
-    // not a server fault); unknown claim key on a real user is a no-op (idempotent).
-    await mapClaimErrors(() => this.claimsService.claimRevoke(userId, claimKey));
+    @Param('namespace') namespace: string,
+    @Body() body: { claimKeys?: unknown; expectedClaims?: unknown; reason?: string },
+  ) {
+    return mapClaimErrors(() =>
+      this.claimsService.claimsSetDirectForUser(
+        userId,
+        namespace,
+        body?.claimKeys,
+        'bootstrap-admin',
+        body?.expectedClaims,
+        body?.reason ?? 'admin console direct grants',
+      ),
+    );
   }
 }

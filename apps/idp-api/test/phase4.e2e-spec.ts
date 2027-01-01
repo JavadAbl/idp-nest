@@ -203,7 +203,7 @@ describe('IdP Phase 4 (e2e)', () => {
 
   // ── 1) AD group → namespaces/roles/claims ──────────────────
 
-  it('group rule: AD login applies the group claim as a group-rule grant', async () => {
+  it('group rule: AD login resolves the group claim source without copying it to Grant', async () => {
     // 'Domain Users' is the dev fixture group for jdoe.
     const create = await request(app.getHttpServer())
       .post('/api/ad-groups')
@@ -215,16 +215,19 @@ describe('IdP Phase 4 (e2e)', () => {
     const updated = await request(app.getHttpServer())
       .patch(`/api/ad-groups/${groupId}`)
       .set('authorization', `Bearer ${adminToken}`)
-      .send({ namespaces: [SALES_CLIENT.namespace], claimKeys: ['sales.deals.list'] });
+      .send({ namespaces: [SALES_CLIENT.namespace] });
     expect(updated.status).toBe(200);
+    await request(app.getHttpServer())
+      .put(`/api/ad-groups/${groupId}/claims`)
+      .set('authorization', `Bearer ${adminToken}`)
+      .send({ claimKeys: ['sales.deals.list'] })
+      .expect(200);
 
     const login = await interactionLogin('jdoe', 'domain-password-123');
     expect(login.status).toBe(200);
     expect(login.tokens?.access_token).toBeTruthy();
 
-    const grants = await prisma.grant.findMany({ where: { userId: jdoeId } });
-    const applied = grants.find((g) => g.claimKey === 'sales.deals.list');
-    expect(applied?.grantedBy).toBe('group-rule');
+    expect(await prisma.grant.count({ where: { userId: jdoeId, grantedBy: 'group-rule' } })).toBe(0);
 
     // observed membership is recorded for the console's discovered/members views
     const membership = await prisma.userAdGroup.findFirst({ where: { userId: jdoeId, groupKey: 'domain users' } });
@@ -236,7 +239,7 @@ describe('IdP Phase 4 (e2e)', () => {
     const count = await prisma.grant.count({
       where: { userId: jdoeId, claimKey: 'sales.deals.list' },
     });
-    expect(count).toBe(1);
+    expect(count).toBe(0);
   });
 
   it('group-rule validation failures are 400s with messages, unknown id deletes are 404s', async () => {
@@ -250,7 +253,7 @@ describe('IdP Phase 4 (e2e)', () => {
     )!.id;
 
     const badKey = await request(app.getHttpServer())
-      .patch(`/api/ad-groups/${groupId}`)
+      .put(`/api/ad-groups/${groupId}/claims`)
       .set('authorization', `Bearer ${adminToken}`)
       .send({ claimKeys: ['BAD KEY'] });
     expect(badKey.status).toBe(400);

@@ -44,9 +44,8 @@ import {
  * membership changes / rule edits).
  * Disabling a group turns its rules off — it never blocks login.
  *
- * Anything a group grants is tagged 'group-rule'; admin/manual assignments
- * are never touched, and leaving the group (or disabling it) removes only
- * the group-derived rows.
+ * Group claim patterns and role assignments remain independent source rules;
+ * users keep overlapping direct and role contributions when a group changes.
  */
 export function AdGroupsPage() {
   const { toast } = useToast();
@@ -190,12 +189,13 @@ export function AdGroupsPage() {
         status: editForm.status,
         namespaces: editForm.namespaces,
         roleIds: editForm.roleIds,
-        claimKeys: editForm.claimKeys,
       });
+      const sameClaims = JSON.stringify([...editing.claims].sort()) === JSON.stringify([...editForm.claimKeys].sort());
+      if (!sameClaims) await api.setAdGroupClaims(editing.id, editForm.claimKeys, editing.claims);
       toast(
         editing.source === 'local'
           ? 'local group saved — rules re-applied to its members immediately'
-          : 'AD group saved — applies to members at their next AD login',
+          : 'AD group saved — source rules now apply to observed members',
         'ok',
       );
       setEditing(null);
@@ -769,7 +769,7 @@ export function AdGroupsPage() {
           }
         >
           <p className="hint">
-            Members keep any admin-assigned namespaces, roles, and claims. Only group-derived rows are affected.
+            Members keep their independent direct grants and role assignments. Group rules stay in group sources and apply while the group is active.
           </p>
         </Modal>
       )}

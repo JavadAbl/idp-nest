@@ -165,8 +165,9 @@ model Grant {
 /// Admin-defined role (docs/04): a NAMED, reusable collection of claim
 /// keys — the renamed claim bundle. A role is bound to ONE namespace: every
 /// claim key it holds must share the same first segment (an hr-admin role
-/// can only carry hr.* claims), so 'which namespace' is answerable from
-/// the role alone. Assigning a role to a user makes every key in it travel
+/// can only carry hr.* claims). Its namespace is stored separately from the
+/// claim pattern, so clearing a pattern does not change role ownership.
+/// Assigning a role to a user makes every key in it travel
 /// in that user's tokens — WITHOUT writing per-user Grant rows. The point:
 /// grant a curated set once ('hr-editor', 'auditor') and assign it to many
 /// users; editing the role's membership re-propagates to ALL holders on
@@ -176,6 +177,8 @@ model Role {
   /// Short slug shown in the console: 'hr-editor', 'auditor' (2-50 chars,
   /// lowercase letters/digits/dashes — same grammar as scope names).
   name        String      @unique @db.NVarChar(100)
+  /// Namespace ownership remains stable even when the role's claim pattern is cleared.
+  namespace   String      @db.NVarChar(100)
   description String?     @db.NVarChar(500)
   claims      RoleClaim[]
   users       UserRole[]
@@ -398,8 +401,8 @@ model AdGroupNamespace {
   @@index([service])
 }
 
-/// AD group ↔ role assignment: active members receive the role (UserRole
-/// assignedBy 'group-rule') when they hold the role's namespace.
+/// AD group ↔ role assignment: active members receive this role source when
+/// they hold the role's namespace. It is resolved at token mint time.
 model AdGroupRole {
   id        String   @id @default(uuid()) @db.NVarChar(36)
   adGroupId String   @db.NVarChar(36)
@@ -412,8 +415,8 @@ model AdGroupRole {
   @@index([roleId])
 }
 
-/// AD group ↔ direct claim assignment: active members receive the grant
-/// (grantedBy 'group-rule') when they hold the claim's namespace.
+/// AD group ↔ direct claim source: active members receive this claim pattern
+/// when they hold the claim's namespace. It is resolved at token mint time.
 model AdGroupClaim {
   id        String   @id @default(uuid()) @db.NVarChar(36)
   adGroupId String   @db.NVarChar(36)

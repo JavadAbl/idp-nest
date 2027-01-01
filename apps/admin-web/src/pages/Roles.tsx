@@ -30,7 +30,7 @@ import {
  * carry hr.* claims). Define a curated set once ('hr-editor' →
  * hr.employees.list + update), then assign it to many users — instead of
  * granting each claim per user. A user may hold zero or many roles. The
- * role's keys union with direct grants at mint time, so editing a role
+ * role's keys union with direct, role, and group sources at mint time, so editing a role
  * re-propagates to every holder on their next token.
  *
  * Claim keys are chosen in the catalog tree (ClaimTreePicker), not typed:
@@ -114,8 +114,8 @@ export function RolesPage() {
    * full leaf. The server still re-checks against the catalog — this is the
    * same contract, minus the typing.
    */
-  function validClaims(claims: string[]): string | null {
-    if (claims.length === 0) return 'pick at least one claim in the catalog tree';
+  function validClaims(claims: string[], requireClaims = true): string | null {
+    if (requireClaims && claims.length === 0) return 'pick at least one claim in the catalog tree';
     // single-namespace rule (docs/04): every key's first segment must be
     // the same — an hr-admin role can only have hr.* claims. Refused here
     // before the round-trip; the server enforces the same contract.
@@ -165,16 +165,17 @@ export function RolesPage() {
       setEditError(NAME_HELP);
       return;
     }
-    const claimsErr = validClaims(editForm.claims);
+    const claimsErr = validClaims(editForm.claims, false);
     if (claimsErr) { setEditError(claimsErr); return; }
     setBusy(true);
     try {
       await api.updateRole(editing.id, {
         name: editForm.name.trim(),
         description: editForm.description.trim() || null,
-        claimKeys: editForm.claims,
       });
-      toast(`role '${editing.name}' updated — holders' next tokens follow immediately`, 'ok');
+      const sameClaims = JSON.stringify([...editing.claims].sort()) === JSON.stringify([...editForm.claims].sort());
+      if (!sameClaims) await api.setRoleClaims(editing.id, editForm.claims, editing.claims);
+      toast(`role '${editing.name}' updated — holders' next tokens use the new source pattern`, 'ok');
       setEditing(null);
       await load();
     } catch (err) {
@@ -443,7 +444,7 @@ export function RolesPage() {
 
           {formError && <Alert severity="error" role="alert">{formError}</Alert>}
 
-          <p className="hint">a role holds claims of a single namespace only; the keys union with direct grants at mint time, and editing the role re-propagates to every holder on their next token</p>
+          <p className="hint">a role holds claims of a single namespace only; the keys union with all user sources at mint time, and editing the role re-propagates to every holder on their next token</p>
         </Modal>
       )}
 
@@ -503,7 +504,7 @@ export function RolesPage() {
       {assigning && (
         <Modal
           title={`Assign ${assigning.name}`}
-          description={`${assigning.claims.length} claim${assigning.claims.length === 1 ? '' : 's'} in namespace ${assigning.namespace} — the keys union with each user's direct grants at mint time`}
+          description={`${assigning.claims.length} claim${assigning.claims.length === 1 ? '' : 's'} in namespace ${assigning.namespace} — the keys union with each user's other sources at mint time`}
           size="lg"
           onClose={() => setAssigning(null)}
         >
@@ -597,7 +598,7 @@ export function RolesPage() {
           </Paper>
 
           <p className="hint">
-            the role's keys union with the user's direct grants at mint time — no per-user grant rows are
+            the role's keys union with the user's other sources at mint time — no per-user grant rows are
             written. Assigning requires the user to hold the role's namespace ({assigning.namespace});
             a user may hold zero or many roles
           </p>
